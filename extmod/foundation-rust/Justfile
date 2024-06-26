@@ -17,14 +17,14 @@ build:
 
 # Lint the crate.
 lint:
-    cargo clippy --locked --target thumbv7em-none-eabihf
+    CC=arm-none-eabi-gcc cargo clippy --locked --target thumbv7em-none-eabihf
     cargo fmt --check
     cbindgen --config cbindgen.toml \
              --crate foundation \
              --output include/foundation.h \
              --verify
-    cargo test --locked --features std
+    CC=gcc cargo test --locked --features std
 
 # Print size information
 sizes:
-    cargo run --locked --features std
+    CC=gcc cargo run --locked --features std
