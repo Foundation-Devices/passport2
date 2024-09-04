@@ -412,7 +412,7 @@ class ExtSettings:
             sf.read(pos, buf)
             if set(buf) == {0xff}:
                 # blank
-                return sf, pos
+                return pos
 
         victim = options[0]
 
@@ -422,7 +422,7 @@ class ExtSettings:
 
         self.erase_cache_entry(victim)
 
-        return sf, victim
+        return victim
 
     def erase_cache_entry(self, start_pos):
         from common import sf
@@ -458,10 +458,10 @@ class ExtSettings:
         self.current['_revision'] = self.current.get('_revision', 1) + 1
         data = self._serialize_current()
 
-        _, pos = self.find_spot(self.my_pos)
+        pos = self.find_spot(self.my_pos)
         self.save_impl(pos, data=data, erase_old_pos=erase_old_pos)
 
-        # print('save(): sf={}, pos={}'.format(sf, pos))
+        # print('save(): pos={}'.format(pos))
 
     def _serialize_current(self):
         # Into the buffer load() reads through. Saves and loads never overlap.
