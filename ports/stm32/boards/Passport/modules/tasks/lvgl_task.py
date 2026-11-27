@@ -8,6 +8,9 @@ from utime import ticks_ms
 import lvgl as lv
 import passport
 
+# Made up front, so that restarting after running out of memory needs no allocation.
+_system = passport.System()
+
 
 async def lvgl_task():
     """
@@ -39,8 +42,8 @@ _last_tick = None
 
 
 def draw():
-    """Run LVGL's timers and redraw what changed. Also called by code that keeps the
-    loop busy for a long time (see progress.py)."""
+    """Run LVGL's timers: input, animations and redrawing the screen. Also called by code
+    that keeps the loop busy for a long time (see progress.py)."""
 
     global _last_tick
 
@@ -51,4 +54,15 @@ def draw():
             lv.tick_inc(new_tick - _last_tick)
         _last_tick = new_tick
 
-    lv.timer_handler()
+    try:
+        lv.timer_handler()
+    except BaseException as e:
+        # An exception that leaves lv_timer_handler() partway, such as a MemoryError
+        # while drawing, leaves it marked as running, so it never runs again: the
+        # screen and the keys freeze. Nothing can undo that, so restart.
+        try:
+            import sys
+            sys.print_exception(e)
+        except BaseException:
+            pass
+        _system.reset()
