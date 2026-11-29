@@ -29,6 +29,10 @@ class Camera(View):
 
     Keep this in mind when using animations with the camera component.
 
+    Between updates the camera captures the next frame into that same buffer, so
+    nothing may redraw the camera's area then: the widget draws itself at the end
+    of each update.
+
     When running on the simulator, the display driver is not changed.
     The camera framebuffer is used directly with the LVGL canvas.
     """
@@ -74,7 +78,8 @@ class Camera(View):
             if self.content_width is None or self.content_height is None:
                 return
 
-        # Take the camera image.
+        # Take the camera image: the one started at the end of the last update, so the
+        # camera captured it while that update decoded the frame before.
         camera.snapshot()
 
         # Hook method, used to convert image to grayscale before giving LVGL
@@ -82,13 +87,17 @@ class Camera(View):
         self.hook()
 
         if passport.IS_COLOR or passport.IS_SIMULATOR:
-            # Resize the framebuffer and invalidate the widget contents, so it gets redrawn.
+            # Resize the framebuffer and draw it now, because the next capture reuses the
+            # buffer: nothing may draw the camera's area again until the next update.
             camera.resize(self.content_width, self.content_height)
             self.lvgl_root.invalidate()
+            lv.refr_now(None)
         else:  # MONO device
             # Update the viewfinder using the grayscale image in the QR framebuffer
             import passport_lv
             passport_lv.lcd.update_viewfinder_direct(qr.framebuffer, self.HOR_RES, self.VER_RES)
+
+        camera.start_snapshot()
 
     def enable(self):
         """Enable the camera"""

@@ -196,10 +196,14 @@ HAL_StatusTypeDef camera_init(void);
 // Turn on the camera.
 HAL_StatusTypeDef camera_on(void);
 
-// Turn off the camera.
+// Turn off the camera, stopping any capture that is still running.
 HAL_StatusTypeDef camera_off(void);
 
-// Take a snapshot using the camera.
+// Start capturing the next frame into the camera framebuffer, without waiting for it.
+HAL_StatusTypeDef camera_snapshot_start(void);
+
+// Take a snapshot using the camera: wait for the capture camera_snapshot_start() began,
+// or start one and wait for it.
 HAL_StatusTypeDef camera_snapshot(void);
 
 #endif /* __CAMERA_OVM7960_H */

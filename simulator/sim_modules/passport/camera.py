@@ -36,6 +36,10 @@ def disable():
     cam_cmd_wx.write(b"disable\n")
 
 
+def start_snapshot():
+    """Start capturing the next frame. The simulator captures it in snapshot() instead."""
+
+
 def snapshot():
     """Take an snapshot of the camera"""
 
