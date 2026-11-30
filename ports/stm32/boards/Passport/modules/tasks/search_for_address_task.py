@@ -27,49 +27,55 @@ async def search_for_address_task(
     from uasyncio import sleep_ms
 
     try:
-        with stash.SensitiveValues() as sv:
-            if wallet_policy:
-                import chains
-                chain = chains.current_chain()
-                indexes = range(start_address_idx, start_address_idx + max_to_check)
-                if reverse:
-                    indexes = reversed(indexes)
-                for curr_idx in indexes:
-                    derived = wallet_policy.derive(1 if is_change else 0, curr_idx, chain)
-                    if derived.address == address:
-                        await on_done(curr_idx, wallet_policy.name, None)
-                        return
-                    await sleep_ms(1)
-            elif multisig_wallet:
-                # NOTE: Can't easily reverse order here, so this is slightly less efficient
-                for (curr_idx, paths, curr_address, script) in multisig_wallet.yield_addresses(
-                    start_address_idx,
-                    max_to_check,
-                        change_idx=1 if is_change else 0):
-                    # print('Multisig: curr_idx={}: paths={} curr_address = {}'.format(curr_idx, paths, curr_address))
+        if wallet_policy:
+            import chains
+            chain = chains.current_chain()
+            indexes = range(start_address_idx, start_address_idx + max_to_check)
+            if reverse:
+                indexes = reversed(indexes)
+            for curr_idx in indexes:
+                derived = wallet_policy.derive(1 if is_change else 0, curr_idx, chain)
+                if derived.address == address:
+                    await on_done(curr_idx, wallet_policy.name, None)
+                    return
+                await sleep_ms(1)
+        elif multisig_wallet:
+            # NOTE: Can't easily reverse order here, so this is slightly less efficient
+            for (curr_idx, paths, curr_address, script) in multisig_wallet.yield_addresses(
+                start_address_idx,
+                max_to_check,
+                    change_idx=1 if is_change else 0):
+                # print('Multisig: curr_idx={}: paths={} curr_address = {}'.format(curr_idx, paths, curr_address))
 
-                    if curr_address == address:
-                        # NOTE: Paths are the full paths of the addresses of each signer
-                        await on_done(curr_idx, paths, None)
-                        return
-                    await sleep_ms(1)
+                if curr_address == address:
+                    # NOTE: Paths are the full paths of the addresses of each signer
+                    await on_done(curr_idx, paths, None)
+                    return
+                await sleep_ms(1)
 
-            else:
-                r = range(start_address_idx, start_address_idx + max_to_check)
-                if reverse:
-                    r = reversed(r)
+        else:
+            from utils import public_chain_node
 
-                for curr_idx in r:
+            r = range(start_address_idx, start_address_idx + max_to_check)
+            if reverse:
+                r = reversed(r)
+
+            # Each address is one public derivation below the chain's node, instead of a
+            # derivation from the master key: faster, and no private key per address.
+            # Only that node needs the seed, so the seed and the private nodes are wiped
+            # before the search starts.
+            with stash.SensitiveValues() as sv:
+                chain_node = public_chain_node(sv, path, is_change)
+                chain = sv.chain
+            for curr_idx in r:
+                node = chain_node.clone()
+                node.derive(curr_idx, True)
+                curr_address = chain.address(node, addr_type)
+                if curr_address == address:
                     addr_path = '{}/{}/{}'.format(path, is_change, curr_idx)  # Zero for non-change address
-                    # print('Singlesig: addr_path={}'.format(addr_path))
-                    node = sv.derive_path(addr_path)
-                    curr_address = sv.chain.address(node, addr_type)
-                    # print('           curr_idx={}: path={} addr_type={} curr_address = {}'.format(curr_idx, addr_path,
-                    #       addr_type, curr_address))
-                    if curr_address == address:
-                        await on_done(curr_idx, addr_path, None)
-                        return
-                    await sleep_ms(1)
+                    await on_done(curr_idx, addr_path, None)
+                    return
+                await sleep_ms(1)
 
         await on_done(-1, None, Error.ADDRESS_NOT_FOUND)
     except Exception as e:

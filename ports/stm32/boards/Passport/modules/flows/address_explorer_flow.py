@@ -34,6 +34,9 @@ class AddressExplorerFlow(Flow):
         self.deriv_path = None
         self.is_change = None
         self.index = 0
+        # The chain of addresses being browsed, and what it was made for.
+        self.addresses = None
+        self.addresses_for = None
 
     async def choose_sig_type(self):
         from pages import SinglesigMultisigChooserPage
@@ -153,7 +156,7 @@ Right: +1'''
         self.goto(self.explore)
 
     async def explore(self):
-        from utils import stylize_address, get_single_address
+        from utils import stylize_address, AddressChain
         from pages import ShowQRPage, AddressExplorerPage
         import microns
         from public_constants import MARGIN_FOR_ADDRESSES
@@ -163,14 +166,13 @@ Right: +1'''
                 self.address = self.wallet_policy.derive(
                     1 if self.is_change else 0, self.index, self.chain).address
             else:
-                self.address = get_single_address(self.xfp,
-                                                  self.chain,
-                                                  self.index,
-                                                  self.is_multisig,
-                                                  self.multisig_wallet,
-                                                  self.is_change,
-                                                  self.deriv_path,
-                                                  self.addr_type)
+                # Derived once per chain, so stepping between addresses doesn't read
+                # the seed or derive from the master key each time.
+                wanted = (self.is_multisig, self.multisig_wallet, self.is_change, self.deriv_path, self.addr_type)
+                if self.addresses_for != wanted:
+                    self.addresses = AddressChain(self.chain, *wanted)
+                    self.addresses_for = wanted
+                self.address = self.addresses.address(self.index)
         except Exception as e:
             # TODO: make error page
             self.set_result(False)

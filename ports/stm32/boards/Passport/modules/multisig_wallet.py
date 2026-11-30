@@ -445,37 +445,37 @@ class MultisigWallet:
         # user the resulting addresses because we cannot be certain
         # they are valid and could be signed. And yet, dont blank too many
         # spots or else an attacker could grid out a suitable replacement.
-        ch = self.chain
+        nodes = self.chain_nodes(change_idx)
 
-        assert self.addr_fmt, 'no addr fmt known'
-
-        # setup
-        nodes = []
-        paths = []
-        for xfp, deriv, xpub in self.xpubs:
-            # print('xfp={}'.format(xfp))
-            # print('deriv={}'.format(deriv))
-            # print('xpub={}'.format(xpub))
-            # load bip32 node for each cosigner, derive /0/ based on change idx
-            node = ch.deserialize_node(xpub, AF_P2SH)
-            node.derive(change_idx, True)
-            nodes.append(node)
-
-            # indicate path used (for UX)
-            path = "(m=%s)/%s/%d/{idx}" % (xfp2str(xfp), deriv, change_idx)
-            paths.append(path)
+        # indicate path used (for UX)
+        paths = ["(m=%s)/%s/%d/{idx}" % (xfp2str(xfp), deriv, change_idx)
+                 for xfp, deriv, _ in self.xpubs]
 
         idx = start_idx
         while count:
-            # make the redeem script, convert into address
-            script = make_redeem_script(self.M, nodes, idx)  # idx is the address index
-            addr = ch.p2sh_address(self.addr_fmt, script)
-            # addr = addr[0:12] + '___' + addr[12+3:]
+            addr, script = self.address_at(nodes, idx)
 
             yield idx, [p.format(idx=idx) for p in paths], addr, script
 
             idx += 1
             count -= 1
+
+    def chain_nodes(self, change_idx):
+        # Each cosigner's public node for one chain: receive (0) or change (1). Every
+        # address of that chain is then one public derivation per cosigner below these.
+        assert self.addr_fmt, 'no addr fmt known'
+
+        nodes = []
+        for xfp, deriv, xpub in self.xpubs:
+            node = self.chain.deserialize_node(xpub, AF_P2SH)
+            node.derive(change_idx, True)
+            nodes.append(node)
+        return nodes
+
+    def address_at(self, nodes, idx):
+        # The address and script at idx, below the nodes from chain_nodes().
+        script = make_redeem_script(self.M, nodes, idx)
+        return self.chain.p2sh_address(self.addr_fmt, script), script
 
     def validate_script(self, redeem_script, subpaths=None, xfp_paths=None, same_suffix=False):
         # Check we can generate all pubkeys in the redeem script, raise on errors.
