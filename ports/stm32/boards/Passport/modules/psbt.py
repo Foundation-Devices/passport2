@@ -343,7 +343,7 @@ class psbtOutputProxy(psbtProxy):
     no_keys = {PSBT_OUT_REDEEM_SCRIPT, PSBT_OUT_WITNESS_SCRIPT,
                PSBT_OUT_TAP_INTERNAL_KEY, PSBT_OUT_TAP_TREE}
     blank_flds = ('unknowns', 'subpaths', 'redeem_script', 'witness_script',
-                  'is_change', 'num_our_keys', 'tap_internal_key', 'tap_tree',
+                  'is_change', 'change_key', 'num_our_keys', 'tap_internal_key', 'tap_tree',
                   'tap_subpaths', 'policy_branch', 'policy_address_index')
 
     def __init__(self, fd, idx):
@@ -438,18 +438,33 @@ class psbtOutputProxy(psbtProxy):
             self.is_change = False
             return
 
-        if self.subpaths and len(self.subpaths) == 1:
-            # p2pk, p2pkh, p2wpkh cases
-            expect_pubkey, = self.subpaths.keys()
-            single_key_path = next(iter(self.subpaths.values()))
+        # Each kind of output script has its own derivation map: a Taproot output's
+        # x-only key is in PSBT_OUT_TAP_BIP32_DERIVATION, any other output's keys are
+        # in PSBT_OUT_BIP32_DERIVATION. Only the map for this output's script can make
+        # it change. One of our keys in the other map is fraud: the change check could
+        # otherwise derive that key, while the output pays a different one.
+        is_taproot = addr_type == 'p2tr'
+        if is_taproot:
+            keys = {pubkey: path for pubkey, (path, _) in (self.tap_subpaths or {}).items()}
+            other_paths = (self.subpaths or {}).values()
+        else:
+            keys = self.subpaths or {}
+            other_paths = [path for path, _ in (self.tap_subpaths or {}).values()]
+        if any(path and path[0] in (my_xfp, swab32(my_xfp)) for path in other_paths):
+            raise FraudulentChangeOutput(out_idx, CHANGE_WRONG_ACCOUNT_TYPE)
+
+        if len(keys) == 1:
+            # p2pk, p2pkh, p2wpkh, p2tr cases
+            (expect_pubkey, single_key_path), = keys.items()
+            if not single_key_path or single_key_path[0] not in (my_xfp, swab32(my_xfp)):
+                # Someone else's key, so not our change.
+                return
             expected_addr_format = expected_single_sig_addr_format(single_key_path)
-            is_script_wallet_path = len(single_key_path) >= 2 and \
+            is_script_wallet_path = not is_taproot and len(single_key_path) >= 2 and \
                 (single_key_path[1] & 0x7fffffff) in (45, 48)
-        elif self.tap_subpaths and len(self.tap_subpaths) == 1:
-            expect_pubkey, = self.tap_subpaths.keys()
-            tap_path, _ = next(iter(self.tap_subpaths.values()))
-            expected_addr_format = expected_single_sig_addr_format(tap_path)
-            is_script_wallet_path = False
+        elif is_taproot:
+            # Passport only solves single-key Taproot outputs.
+            return
         else:
             # P2WSH/P2SH cases need the full set of pubkeys.  Registered wallet
             # policies can reconstruct the output script from those exact
@@ -597,7 +612,9 @@ class psbtOutputProxy(psbtProxy):
         if pkh != expect_pkh:
             raise FraudulentChangeOutput(out_idx, CHANGE_ADDRESS_NOT_OURS)
 
-        # We will check pubkey value at the last second, during signing.
+        # Before the review, double_check_psbt_change_task derives this exact key to
+        # prove it's ours.
+        self.change_key = expect_pubkey
         self.is_change = True
 
 

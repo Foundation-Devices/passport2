@@ -29,11 +29,21 @@ async def double_check_psbt_change_task(on_done, psbt):
                 oup = psbt.outputs[out_idx]
 
                 good = 0
-                if oup.subpaths:
-                    for pubkey, subpath in oup.subpaths.items():
+                if oup.change_key:
+                    # A single-key output: derive exactly the key validation matched to
+                    # the output script. A 32-byte key is Taproot's x-only form.
+                    taproot = len(oup.change_key) == 32
+                    if taproot:
+                        subpath, _ = oup.tap_subpaths[oup.change_key]
+                    else:
+                        subpath = oup.subpaths[oup.change_key]
+                    pubkey = sv.derive_path(keypath_to_str(subpath)).public_key()
+                    if (pubkey[1:] if taproot else pubkey) == oup.change_key:
+                        good += 1
+                else:
+                    # Multisig: of the N paths, exactly one will be our key.
+                    for pubkey, subpath in (oup.subpaths or {}).items():
                         if subpath[0] != psbt.my_xfp and subpath[0] != swab32(psbt.my_xfp):
-                            # For multisig, will be N paths, and exactly one will be our key.
-                            # For single-signer, should always be my XFP.
                             continue
 
                         # Derive actual pubkey from private
@@ -42,16 +52,6 @@ async def double_check_psbt_change_task(on_done, psbt):
 
                         # check the pubkey of this BIP32 node
                         if pubkey == node.public_key():
-                            good += 1
-                elif oup.tap_subpaths:
-                    for pubkey, (tap_subpath, tap_hashes) in oup.tap_subpaths.items():
-                        if tap_subpath[0] != psbt.my_xfp and tap_subpath[0] != swab32(psbt.my_xfp):
-                            continue
-
-                        skp = keypath_to_str(tap_subpath)
-                        node = sv.derive_path(skp)
-
-                        if pubkey == node.public_key()[1:]:
                             good += 1
 
                 if not good:

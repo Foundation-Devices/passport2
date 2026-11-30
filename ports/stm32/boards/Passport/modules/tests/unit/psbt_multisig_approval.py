@@ -58,12 +58,17 @@ class MockOutput:
     def __init__(self, path, key):
         self.subpaths = {}
         self.tap_subpaths = {}
+        # The key validation matched to a single-key output script, as it records it.
+        self.change_key = None
         if path == PATHS[1]:
             self.tap_subpaths[key[1:]] = (str_to_keypath(MY_XFP, path), [])
+            self.change_key = key[1:]
         else:
             if path == PATHS[2]:
                 # The other cosigner must not be mistaken for our ownership proof.
                 self.subpaths[b'\x03' + OTHER_KEY[1:]] = str_to_keypath(0xabcdef01, path)
+            else:
+                self.change_key = key
             self.subpaths[key] = str_to_keypath(MY_XFP, path)
 
 
@@ -217,6 +222,17 @@ async def run_tests():
                 else:
                     assert result is None
                     assert events == ['verify', path, 'clear', 'error']
+
+        # The check derives the key validation matched to the output, not any entry of
+        # ours: a genuine BIP32 entry beside a Taproot key that isn't ours proves nothing.
+        events.clear()
+        flow = MockSignFlow(needs_approval=False)
+        decoy = MockOutput(PATHS[0], OWNED_KEYS[0])
+        decoy.tap_subpaths[OTHER_KEY[1:]] = (str_to_keypath(MY_XFP, PATHS[1]), [])
+        decoy.change_key = OTHER_KEY[1:]
+        flow.psbt.outputs = [decoy]
+        assert await flow.run() is None
+        assert events == ['verify', PATHS[1], 'clear', 'error']
 
         common.settings = MockSettings()
         assert get_multisig_policy() == MUSIG_ASK
