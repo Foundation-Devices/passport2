@@ -107,9 +107,11 @@ class ScanQRPage(Page):
     def update(self):
         if self.is_attached():
             try:
-                self.camera.update()
-
+                # Before the camera update, which redraws the page: after it the camera is
+                # capturing into the buffer the viewfinder is drawn from.
                 self.progress_label.set_text(progress_text(self.camera.estimated_percent_complete()))
+
+                self.camera.update()
 
                 num_frames = self.camera.num_frames()
                 if self.max_frames is not None and num_frames > self.max_frames:

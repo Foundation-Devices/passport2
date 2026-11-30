@@ -43,10 +43,12 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_passport_camera_enable_obj, mod_passport_ca
 ///     Turn off the camera.
 ///     """
 STATIC mp_obj_t mod_passport_camera_disable(void) {
-    HAL_StatusTypeDef status = HAL_OK;
+    // Stop the camera before the display takes the framebuffer back: a capture started
+    // by start_snapshot() would otherwise keep writing into it.
+    HAL_StatusTypeDef status = camera_off();
 
     framebuffer_camera_unlock();
-    if ((status = camera_off()) != HAL_OK) {
+    if (status != HAL_OK) {
         mp_hal_raise(status);
         return mp_const_none;
     }
@@ -54,9 +56,25 @@ STATIC mp_obj_t mod_passport_camera_disable(void) {
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_passport_camera_disable_obj, mod_passport_camera_disable);
 
+/// def start_snapshot() -> None:
+///     """
+///     Start capturing the next frame without waiting for it, so the last one can be
+///     processed meanwhile. The capture writes the camera framebuffer: nothing may read
+///     it, nor LVGL draw from it, until snapshot() returns.
+///     """
+STATIC mp_obj_t mod_passport_camera_start_snapshot(void) {
+    HAL_StatusTypeDef status = HAL_OK;
+
+    if ((status = camera_snapshot_start()) != HAL_OK) {
+        mp_hal_raise(status);
+    }
+    return mp_const_none;
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_passport_camera_start_snapshot_obj, mod_passport_camera_start_snapshot);
+
 /// def snapshot(self) -> None:
 ///     """
-///     Start a snapshot and wait for it to finish, then convert and copy it into the provided image buffers.
+///     Wait for the frame start_snapshot() began capturing, or capture one now.
 ///     """
 STATIC mp_obj_t mod_passport_camera_snapshot(void) {
     HAL_StatusTypeDef status = HAL_OK;
@@ -67,8 +85,8 @@ STATIC mp_obj_t mod_passport_camera_snapshot(void) {
         return mp_const_none;
     }
 
-    // SAFETY: framebuffer_camera() is valid as camera_snapshot() checks
-    // that the address is not NULL.
+    // SAFETY: framebuffer_camera() is valid as camera_snapshot_start() checks
+    // that the address is not NULL, and it stays valid until disable().
     uint16_t *framebuffer = framebuffer_camera();
 
     // Remove vertical line from the camera.
@@ -153,6 +171,7 @@ STATIC const mp_rom_map_elem_t mod_passport_camera_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_VER_RES), MP_ROM_INT(CAMERA_VER_RES)},
     {MP_ROM_QSTR(MP_QSTR_enable), MP_ROM_PTR(&mod_passport_camera_enable_obj)},
     {MP_ROM_QSTR(MP_QSTR_disable), MP_ROM_PTR(&mod_passport_camera_disable_obj)},
+    {MP_ROM_QSTR(MP_QSTR_start_snapshot), MP_ROM_PTR(&mod_passport_camera_start_snapshot_obj)},
     {MP_ROM_QSTR(MP_QSTR_snapshot), MP_ROM_PTR(&mod_passport_camera_snapshot_obj)},
     {MP_ROM_QSTR(MP_QSTR_resize), MP_ROM_PTR(&mod_passport_camera_resize_obj)},
     {MP_ROM_QSTR(MP_QSTR_framebuffer), MP_ROM_PTR(&mod_passport_camera_framebuffer_obj)},

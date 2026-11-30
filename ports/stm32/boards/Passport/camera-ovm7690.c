@@ -36,6 +36,7 @@
  * Rev.:    1.0.0
  *----------------------------------------------------------------------------*/
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -186,6 +187,9 @@ static DMA_HandleTypeDef  hdma;
 static DCMI_HandleTypeDef hdcmi;
 static I2C_HandleTypeDef  hi2c1;
 static TIM_HandleTypeDef  tim3;
+
+// A capture is filling the camera framebuffer.
+static bool _capturing = false;
 
 static HAL_StatusTypeDef _camera_read(uint8_t reg, uint8_t* data) {
     HAL_StatusTypeDef ret = HAL_OK;
@@ -451,7 +455,10 @@ HAL_StatusTypeDef camera_off(void) {
     HAL_StatusTypeDef ret = HAL_OK;
     uint8_t           val = 0;
 
-    if ((ret = HAL_DCMI_Stop(&hdcmi)) != HAL_OK) {
+    // Stops the DMA even when it reports an error.
+    ret        = HAL_DCMI_Stop(&hdcmi);
+    _capturing = false;
+    if (ret != HAL_OK) {
         // printf("[%s] HAL_DCMI_Stop() failed\n", __func__);
         return ret;
     }
@@ -470,17 +477,18 @@ HAL_StatusTypeDef camera_off(void) {
     return HAL_OK;
 }
 
-HAL_StatusTypeDef camera_snapshot(void) {
+HAL_StatusTypeDef camera_snapshot_start(void) {
     HAL_StatusTypeDef ret              = HAL_OK;
     uint16_t*         framebuffer_addr = NULL;
+
+    if (_capturing) {
+        return HAL_OK;
+    }
 
     if ((framebuffer_addr = framebuffer_camera()) == NULL) {
         // printf("[%s] framebuffer_camera() failed\n", __func__);
         return HAL_ERROR;
     }
-
-    // uint32_t total_start = HAL_GetTick();
-    // uint32_t total_end = 0;
 
     // Clear any current interrupts
     _camera_dcmi_clear_int();
@@ -492,6 +500,20 @@ HAL_StatusTypeDef camera_snapshot(void) {
         return ret;
     }
 
+    _capturing = true;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef camera_snapshot(void) {
+    HAL_StatusTypeDef ret = HAL_OK;
+
+    // uint32_t total_start = HAL_GetTick();
+    // uint32_t total_end = 0;
+
+    if ((ret = camera_snapshot_start()) != HAL_OK) {
+        return ret;
+    }
+
     /* Poll for frame completion */
     uint16_t count = 0;
     while (!(hdcmi.Instance->RISR & DCMI_IT_FRAME)) {
@@ -499,6 +521,7 @@ HAL_StatusTypeDef camera_snapshot(void) {
         ++count;
         if (count > 1000) {
             // printf("[%s] frame complete did not occur in 1 second\n", __func__);
+            _capturing = false;
             if ((ret = HAL_DCMI_Stop(&hdcmi)) != HAL_OK) {
                 // printf("[%s] HAL_DCMI_Stop() failed\n", __func__);
                 return ret;
@@ -508,6 +531,7 @@ HAL_StatusTypeDef camera_snapshot(void) {
     }
     // printf("[%s] frame complete in %d milliseconds\n", __func__, count);
 
+    _capturing = false;
     if ((ret = HAL_DCMI_Stop(&hdcmi)) != HAL_OK) {
         // printf("[%s] HAL_DCMI_Stop() failed\n", __func__);
         return ret;
