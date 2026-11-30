@@ -239,7 +239,6 @@ class PinAttempt:
         return self.secret
 
     async def new_main_secret(self, raw_secret, chain=None):
-        from common import settings, flash_cache
         import stash
 
         # Recalculate xfp/xpub values (depends both on secret and chain)
@@ -251,11 +250,5 @@ class PinAttempt:
         # TODO: Is this comment still accurate?
         # We shouldn't need to save this anymore since we are dynamically managing xfp and xpub
         # settings.save(True)
-
-        # Set the key for the flash cache (cache was inaccessible prior to user logging in)
-        flash_cache.set_key(new_secret=raw_secret)
-
-        # Need to save out flash cache with the new secret or else we won't be able to read it back later
-        flash_cache.save()
 
 # EOF

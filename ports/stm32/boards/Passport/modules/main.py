@@ -92,7 +92,9 @@ def go():
     # print('Loading settings...')
     common.settings.load()
     # print('=====\nDONE!\n=====')
-    # Initialize the external flash cache
+    # Initialize the external flash cache. It holds only hashed outpoints and their amounts,
+    # which the xpubs in the settings already reveal, so like the settings it isn't keyed to
+    # the seed: it keeps the default all-zero key, and reads back from boot.
     from ext_settings import ExtSettings
     from constants import FLASH_CACHE_START, FLASH_CACHE_END, FLASH_CACHE_SLOT_SIZE
     common.flash_cache = ExtSettings(

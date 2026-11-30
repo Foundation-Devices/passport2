@@ -103,48 +103,25 @@ class ExtSettings:
         self.temporary_settings = {}
         self.temporary_overrides = {}
 
-        # NOTE: We don't load the settings initially since we don't have the AES key until
-        #       the user logs in successfully.
-        # self.load()
+        # Not loaded here: the caller sets the key first, if it uses one, then calls load().
 
     def get_aes(self, pos):
         # Build AES key for en/decrypt of specific block.
         # Include the slot number as part of the initial counter (CTR)
         return trezorcrypto.aes(trezorcrypto.aes.CTR, self.aes_key, ustruct.pack('<4I', 4, 3, 2, pos))
 
-    def set_key(self, new_secret=None):
-        from common import pa
-        from stash import blank_object
+    def set_key(self, new_secret):
+        # hash up the secret... without decoding it or similar
+        assert len(new_secret) >= 32
 
-        key = None
-        mine = False
+        s = trezorcrypto.sha256(new_secret)
 
-        if not new_secret:
-            if pa.is_successful() or pa.is_secret_blank():
-                # read secret and use it.
-                new_secret = pa.fetch()
-                mine = True
+        for round in range(5):
+            s.update('pad')
 
-        if new_secret:
-            # print('====> new_secret={}'.format(new_secret))
-            # hash up the secret... without decoding it or similar
-            assert len(new_secret) >= 32
+            s = trezorcrypto.sha256(s.digest())
 
-            s = trezorcrypto.sha256(new_secret)
-
-            for round in range(5):
-                s.update('pad')
-
-                s = trezorcrypto.sha256(s.digest())
-
-            key = s.digest()
-
-            if mine:
-                blank_object(new_secret)
-
-            # for restore from backup case, or when changing (created) the seed
-            self.aes_key = key
-            # print('====> aes_key={}'.format(self.aes_key))
+        self.aes_key = s.digest()
 
     def load(self):
         # Search all slots for any we can read, decrypt that,
