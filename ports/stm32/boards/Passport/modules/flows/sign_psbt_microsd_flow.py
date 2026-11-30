@@ -65,6 +65,9 @@ class SignPsbtMicroSDFlow(Flow):
 
         gc.collect()  # Try to avoid excessive fragmentation
 
+        import heaplog
+        heaplog.mark('flow_start')
+
         # TODO: Pass on_progress function as the first argument if we want progress or remove it
         (self.psbt_len, self.output_encoder, error) = await spinner_task(
             'Parsing transaction',
@@ -171,4 +174,6 @@ class SignPsbtMicroSDFlow(Flow):
                            card_header={'title': 'Signature added'},
                            right_micron=microns.Checkmark, icon=LARGE_ICON_SUCCESS,
                            icon_color=DEFAULT_LARGE_ICON_COLOR,).show()
+        import heaplog
+        heaplog.mark('flow_end')
         self.set_result(self.psbt)

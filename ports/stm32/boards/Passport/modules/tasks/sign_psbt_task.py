@@ -20,9 +20,11 @@ async def sign_psbt_task(on_done, psbt):
     from foundation import secp256k1
     from taproot import taproot_sign_key
     from psbt import derive_from_parent, _InputTable
+    import heaplog
     import history
     import progress
 
+    heaplog.mark('sign_start', 'inputs=%d' % psbt.num_inputs)
     try:
         with stash.SensitiveValues() as sv:
             error_msg = None
@@ -50,6 +52,8 @@ async def sign_psbt_task(on_done, psbt):
                 # one costs time without saving memory.
                 if in_idx % 10 == 0:
                     gc.collect()
+                if in_idx % 100 == 0:
+                    heaplog.mark('signing', 'input=%d' % in_idx)
 
                 inp = psbt.inputs[in_idx]
 
@@ -185,6 +189,7 @@ async def sign_psbt_task(on_done, psbt):
                         yield txi.prevout, inp.amount, in_idx
 
         history.OutptValueCache.record_amounts(signed_amounts())
+        heaplog.mark('sign_done')
 
         # All went well, so just fall through and call on_done()
 
@@ -202,10 +207,12 @@ async def sign_psbt_task(on_done, psbt):
         error_msg = e.args[0] if e.args else 'Unable to sign transaction.'
         error_code = Error.PSBT_FATAL_ERROR
     except MemoryError as e:
+        heaplog.error('sign_out_of_memory', e)
         # print('MemoryError: {}'.format(e))
         error_msg = 'Transaction is too complex.'
         error_code = Error.OUT_OF_MEMORY_ERROR
     except BaseException as e:
+        heaplog.error('sign_failed', e)
         # print('BaseException: {}'.format(e))
         error_msg = 'Invalid PSBT.'
         error_code = Error.PSBT_FATAL_ERROR

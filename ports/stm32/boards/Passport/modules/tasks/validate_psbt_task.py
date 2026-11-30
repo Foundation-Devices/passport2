@@ -20,6 +20,7 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
     from public_constants import TXN_INPUT_OFFSET
     from sffile import SFFile
     import gc
+    import heaplog
     import history
     import progress
 
@@ -31,6 +32,8 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
         # Shares of the progress shown, from timings on the device: checking the
         # inputs' previous transactions and keys takes most of the time.
         if psbt is None:
+            heaplog.reset()
+            heaplog.mark('validate_start', 'len=%d' % psbt_len)
             progress.phase(0, 6)
             history.load()
             # Read TXN from SPI Flash (we put it there whether it came from a QR code or an SD card)
@@ -38,15 +41,18 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
                 psbt = psbtObject.read_psbt(fd)
 
             gc.collect()
+            heaplog.mark('read', 'inputs=%d' % psbt.num_inputs)
             progress.phase(6, 24)
             await psbt.validate()
             psbt.find_multisig_wallet()
             gc.collect()
+            heaplog.mark('validated')
             if psbt.multisig_import_needs_approval:
                 return
         progress.phase(24, 84)
         psbt.consider_inputs()
         gc.collect()
+        heaplog.mark('inputs_considered')
         progress.phase(84, 85)
         psbt.consider_keys()
         gc.collect()
@@ -55,6 +61,7 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
         gc.collect()
         progress.phase(88, 100)
         psbt.consider_outputs()
+        heaplog.mark('validate_done')
 
         # All went well!
     except FraudulentChangeOutput as e:
@@ -66,10 +73,12 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
         error_msg = e.args[0]
         error_code = Error.PSBT_FATAL_ERROR
     except MemoryError as e:
+        heaplog.error('validate_out_of_memory', e)
         # print('validate_psbt_task 3')
         error_msg = 'Transaction is too complex: {}'.format(e)
         error_code = Error.OUT_OF_MEMORY_ERROR
     except BaseException as e:
+        heaplog.error('validate_failed', e)
         # print('validate_psbt_task 4')
         error_msg = 'Invalid PSBT: {}'.format(e)
         error_code = Error.PSBT_FATAL_ERROR

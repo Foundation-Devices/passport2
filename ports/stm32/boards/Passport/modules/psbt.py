@@ -13,6 +13,7 @@ from ustruct import unpack_from, unpack, pack, pack_into
 from utils import xfp2str, B2A, keypath_to_str, swab32
 import trezorcrypto
 import gc
+import heaplog
 import history
 import progress
 import sys
@@ -2000,6 +2001,8 @@ class psbtObject(psbtProxy):
         for idx, txin in self.input_iter():
             if idx % _GC_EVERY == 0:
                 gc.collect()
+            if idx % 100 == 0:
+                heaplog.mark('validate', 'input=%d' % idx)
             inp = self.inputs[idx]
             # Spends a script: a witness script, or a redeem script other than P2WPKH's.
             if over_script_cap and (inp.witness_script or
@@ -2247,6 +2250,8 @@ class psbtObject(psbtProxy):
         for i, txi in self.input_iter():
             if i % _GC_EVERY == 0:
                 gc.collect()
+            if i % 100 == 0:
+                heaplog.mark('consider', 'input=%d' % i)
             progress.step()
             # Reject repeated spends before review/signing, regardless of
             # ownership or amount. Otherwise post-sign recording can persist

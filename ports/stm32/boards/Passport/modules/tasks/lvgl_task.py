@@ -65,4 +65,9 @@ def draw():
             sys.print_exception(e)
         except BaseException:
             pass
+        try:
+            import heaplog
+            heaplog.error('draw_failed', e)
+        except BaseException:
+            pass
         _system.reset()
