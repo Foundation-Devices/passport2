@@ -172,6 +172,10 @@ def test_multisig_cosigner_cache(test):
     assert test('multisig_cosigner_cache.py') == b'OK'
 
 
+def test_multisig_change_suffix(test):
+    assert test('multisig_change_suffix.py') == b'OK'
+
+
 def test_multisig_xpub_validation(test):
     assert test('multisig_xpub_validation.py') == b'OK'
 

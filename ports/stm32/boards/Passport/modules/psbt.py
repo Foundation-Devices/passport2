@@ -658,6 +658,8 @@ class psbtOutputProxy(psbtProxy):
 
         # Figure out what the hashed addr should be
         pkh = addr_or_pubkey
+        # Whether an output proven ours is change, or a payment shown for review.
+        is_change = True
 
         if addr_type == 'p2sh':
             # P2SH or Multisig output
@@ -728,11 +730,18 @@ class psbtOutputProxy(psbtProxy):
                 # - BIP45, BIP67 rules applied
                 # - p2sh-p2wsh needs witness script here, not redeem script value
                 # - if details provided in output section, must our match multisig wallet
+                # - every cosigner's key must be on the same suffix (SFT-8765)
                 try:
-                    active_multisig.validate_script(witness_script or redeem_script,
-                                                    subpaths=self.subpaths)
+                    suffix = active_multisig.validate_script(witness_script or redeem_script,
+                                                             subpaths=self.subpaths, same_suffix=True)
                 except BaseException:
                     raise FraudulentChangeOutput(out_idx, CHANGE_MULTISIG_SETUP_MISMATCH)
+
+                # Change only where wallets look for it. Anywhere else, the output is ours
+                # but shown as a payment for review, as for single-sig paths we don't
+                # recognise. Either way, the checks below must prove the script is the
+                # one the output pays, or the output is refused.
+                is_change = active_multisig.scans_change(suffix)
 
                 if is_segwit:
                     # p2wsh case
@@ -742,7 +751,7 @@ class psbtOutputProxy(psbtProxy):
                     if expect_wsh != addr_or_pubkey:
                         raise FraudulentChangeOutput(out_idx, CHANGE_ADDRESS_NOT_OURS)
 
-                    self.is_change = True
+                    self.is_change = is_change
                     return
 
                 if witness_script:
@@ -782,7 +791,7 @@ class psbtOutputProxy(psbtProxy):
         # Before the review, double_check_psbt_change_task derives this exact key to
         # prove it's ours.
         self.change_key = expect_pubkey
-        self.is_change = True
+        self.is_change = is_change
 
 
 # Track details of each input of PSBT
