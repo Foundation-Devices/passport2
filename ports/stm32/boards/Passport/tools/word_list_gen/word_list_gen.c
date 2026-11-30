@@ -97,7 +97,7 @@ void make_num_pairs_array(const char** words, char* prefix) {
     printf("  uint16_t offsets;\n");
     printf("} word_info_t;\n\n");
 
-    printf("word_info_t %s_word_info[] = {\n", prefix);
+    printf("const word_info_t %s_word_info[] = {\n", prefix);
 
     // Allocate a parallel array
     word_info_t* output = malloc(sizeof(word_info_t) * NUM_WORDS);

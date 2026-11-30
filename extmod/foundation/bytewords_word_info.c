@@ -9,7 +9,7 @@ typedef struct {
     uint16_t offsets;
 } word_info_t;
 
-word_info_t bytewords_word_info[] = {
+const word_info_t bytewords_word_info[] = {
     {2225, 0x4900},  // back
     {2243, 0x2800},  // acid
     {2253, 0x1900},  // able

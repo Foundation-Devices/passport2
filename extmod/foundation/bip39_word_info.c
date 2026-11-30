@@ -9,7 +9,7 @@ typedef struct {
     uint16_t offsets;
 } word_info_t;
 
-word_info_t bip39_word_info[] = {
+const word_info_t bip39_word_info[] = {
     {224, 0x4000},       // bag
     {226, 0x8400},       // can
     {227, 0x4800},       // bar
