@@ -71,7 +71,7 @@ def psbt_module(monkeypatch):
     module('sffile', SizerFile=object)
     module('passport', mem=types.SimpleNamespace(psbt_records=lambda: bytearray(24 * 1024),
                                                  camera_uses=lambda: 0))
-    module('constants', PSBT_MAX_SIZE=1024 * 1024)
+    module('constants', PSBT_MAX_SIZE=1024 * 1024, PSBT_MAX_INPUTS=1500, PSBT_MAX_SCRIPT_INPUTS=1000)
     module('multisig_wallet', MultisigWallet=object,
            disassemble_multisig_mn=lambda _: (1, 2))
     module('taproot', output_script=lambda *args: b'', tagged_hash=lambda *args: b'')

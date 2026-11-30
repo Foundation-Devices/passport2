@@ -334,6 +334,11 @@ class _NoEntries:
 
 _NO_ENTRIES = _NoEntries()
 
+# What a PSBT over either input cap shows. No number: the cap that holds depends on the
+# inputs' script types.
+TOO_MANY_INPUTS = ('This transaction has too many inputs for Passport to sign.\n\n'
+                   'Split it into smaller transactions in your wallet coordinator and try again.')
+
 
 class psbtProxy:
     # store offsets to values, but track the keys in-memory.
@@ -869,6 +874,11 @@ def _flag(bit):
                     lambda self, on: self._tbl.set_flag(self._idx, bit, on))
 
 
+def _is_p2wpkh(redeem_script):
+    # Witness version 0 and a 20-byte push: P2WPKH nested in P2SH.
+    return len(redeem_script) == 22 and redeem_script[0] == 0 and redeem_script[1] == 20
+
+
 class _SigStore:
     # Signatures added while signing, appended to 1 KB chunks. A reference is the
     # chunk index in the top 16 bits and the offset in the bottom 16.
@@ -1369,7 +1379,7 @@ class psbtInputProxy(psbtProxy):
             if self.witness_script:
                 # multiple keys involved, we probably can't do the finalize step
                 flags |= _F_SEGWIT | _F_MULTISIG
-            elif len(redeem_script) == 22 and redeem_script[0] == 0 and redeem_script[1] == 20:
+            elif _is_p2wpkh(redeem_script):
                 # it's actually segwit p2pkh inside p2sh
                 addr_type = 'p2sh-p2wpkh'
                 addr = redeem_script[2:22]
@@ -1860,11 +1870,7 @@ class psbtObject(psbtProxy):
         # Read at the call: Gen 1 devices set their own limit at startup.
         from constants import PSBT_MAX_INPUTS
         if num_in > PSBT_MAX_INPUTS:
-            # No number: the limit that holds depends on the script type, and only
-            # single-sig and 2-of-3 multisig were measured.
-            raise FatalPSBTIssue('This transaction has too many inputs for Passport to sign.\n\n'
-                                 'Split it into smaller transactions in your wallet coordinator '
-                                 'and try again.')
+            raise FatalPSBTIssue(TOO_MANY_INPUTS)
 
         self.num_inputs = num_in
         # print('self.num_inputs = {}'.format(self.num_inputs ))
@@ -2026,12 +2032,27 @@ class psbtObject(psbtProxy):
         #
         assert self.txn[1] > 63, 'too short'
 
+        # Inputs that spend a script have a lower cap. Past it, the first such input
+        # settles it: refuse there, before validating it or any input after it.
+        # Read at the call: Gen 1 devices set their own limit at startup.
+        from constants import PSBT_MAX_SCRIPT_INPUTS
+        over_script_cap = self.num_inputs > PSBT_MAX_SCRIPT_INPUTS
+
         # this parses the input TXN in-place
         progress.count(self.num_inputs)
         for idx, txin in self.input_iter():
             if idx % _GC_EVERY == 0:
                 gc.collect()
-            self.inputs[idx].validate(idx, txin, self.my_xfp)
+            inp = self.inputs[idx]
+            # Spends a script: a witness script, or a redeem script other than P2WPKH's,
+            # by the rule signing uses. Only one of 22 bytes can be P2WPKH's, so only
+            # those are read.
+            redeem = inp.redeem_script
+            if over_script_cap and (inp.witness_script or (redeem and (
+                    redeem[1] != 22 or not _is_p2wpkh(inp.get(redeem))))):
+                raise FatalPSBTIssue(TOO_MANY_INPUTS)
+            inp.validate(idx, txin, self.my_xfp)
+            del inp
             progress.step()
 
         if isinstance(self.inputs, _InputTable):
