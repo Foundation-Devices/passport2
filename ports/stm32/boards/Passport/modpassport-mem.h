@@ -75,6 +75,15 @@ STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_psbt_tmp256_obj,
                                mod_passport_mem_psbt_tmp256,
                                sizeof(mod_passport_mem_psbt_tmp256));
 
+/// psbt_outpoints: bytearray
+///     The PSBT input check's table of the outpoints seen: a 2 KB bitmap, then 2 bytes
+///     per input, for up to 1536 inputs, at least PSBT_MAX_INPUTS. Once a large PSBT's
+///     inputs are read, the heap can have plenty free but no block of 256 bytes.
+STATIC MP_SRAM4 uint8_t mod_passport_mem_psbt_outpoints[5 * 1024];
+STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_psbt_outpoints_obj,
+                               mod_passport_mem_psbt_outpoints,
+                               sizeof(mod_passport_mem_psbt_outpoints));
+
 /// fw_header: bytearray
 ///     The header of the firmware update being installed, kept for the whole update.
 ///     Late in a session the heap may have no free block of this size.
@@ -118,6 +127,7 @@ STATIC const mp_rom_map_elem_t mod_passport_mem_globals_table[] = {
         {MP_ROM_QSTR(MP_QSTR_ext_settings_buf), MP_ROM_PTR(&mod_passport_mem_ext_settings_buf_obj)},
         {MP_ROM_QSTR(MP_QSTR_tmp_buf), MP_ROM_PTR(&mod_passport_mem_tmp_buf_obj)},
         {MP_ROM_QSTR(MP_QSTR_psbt_tmp256), MP_ROM_PTR(&mod_passport_mem_psbt_tmp256_obj)},
+        {MP_ROM_QSTR(MP_QSTR_psbt_outpoints), MP_ROM_PTR(&mod_passport_mem_psbt_outpoints_obj)},
         {MP_ROM_QSTR(MP_QSTR_fw_header), MP_ROM_PTR(&mod_passport_mem_fw_header_obj)},
         {MP_ROM_QSTR(MP_QSTR_qrcode_buffer), MP_ROM_PTR(&mod_passport_mem_passport_qrcode_buffer_obj)},
         {MP_ROM_QSTR(MP_QSTR_qrcode_modules_buffer), MP_ROM_PTR(&mod_passport_mem_qrcode_modules_buffer_obj)},

@@ -203,9 +203,23 @@ def _skip_map(fd):
         fd.seek(vs, 1)
 
 
-# Each input's 16-bit outpoint tag, in 256-byte pieces. Only inputs whose tags match
-# need the exact check from flash.
-_TAGS_PER_PIECE = const(128)
+# Bits in consider_inputs()'s table of outpoints seen (2 KB). With 500 inputs, about 8
+# of them share a bit with an earlier input and get the exact check.
+_PREVOUT_BITS = const(16384)
+
+
+def _outpoint_table(count):
+    # consider_inputs()'s table of the outpoints seen: a bitmap of _PREVOUT_BITS, cleared,
+    # then each input's 16-bit tag. Only inputs whose tags match need the exact check
+    # from flash. The table is kept outside the heap: once a large PSBT's inputs are
+    # read, the heap can have plenty free but no block of 256 bytes.
+    table = memoryview(mem.psbt_outpoints)
+    prevouts = table[:_PREVOUT_BITS // 8]
+    for i in range(_PREVOUT_BITS // 8):
+        prevouts[i] = 0
+    tags = table[_PREVOUT_BITS // 8:_PREVOUT_BITS // 8 + 2 * count]
+    assert len(tags) == 2 * count, 'too many inputs'
+    return prevouts, tags
 
 
 def _prevout_tag(prevout):
@@ -217,15 +231,9 @@ def _prevout_tag(prevout):
 def _tag_before(tags, idx, tag):
     # True if an input before idx has this tag. Reads only the tags in memory.
     lo, hi = tag & 0xff, tag >> 8
-    left = idx
-    for piece in tags:
-        if left <= 0:
-            break
-        end = min(left, _TAGS_PER_PIECE) * 2
-        left -= _TAGS_PER_PIECE
-        for off in range(0, end, 2):
-            if piece[off] == lo and piece[off + 1] == hi:
-                return True
+    for off in range(0, idx * 2, 2):
+        if tags[off] == lo and tags[off + 1] == hi:
+            return True
     return False
 
 
@@ -805,11 +813,6 @@ _REC_SIZE = const(16)
 # Inputs between explicit garbage collections in the per-input loops. Each one takes
 # about 18 ms on the device, and the loops no longer keep anything per input.
 _GC_EVERY = const(10)
-
-# Bits in consider_inputs()'s table of outpoints seen (2 KB, in 256-byte pieces). With
-# 500 inputs, about 8 of them share a bit with an earlier input and get the exact check.
-_PREVOUT_BITS = const(16384)
-_PREVOUT_PIECE_BITS = const(2048)
 
 # Input records per chunk of the table (256 bytes). After other work the heap can
 # have plenty free but no large block, so nothing here asks for one.
@@ -2232,10 +2235,7 @@ class psbtObject(psbtProxy):
         # One bit per digest of each outpoint seen so far, in a table of fixed size: a
         # set grows by reallocating, and the heap may have no free block big enough
         # for it. A digest already marked is checked exactly against earlier inputs.
-        prevouts = [bytearray(_PREVOUT_PIECE_BITS // 8)
-                    for _ in range(_PREVOUT_BITS // _PREVOUT_PIECE_BITS)]
-        tags = [bytearray(_TAGS_PER_PIECE * 2)
-                for _ in range((self.num_inputs + _TAGS_PER_PIECE - 1) // _TAGS_PER_PIECE)]
+        prevouts, tags = _outpoint_table(self.num_inputs)
 
         # Shares of this phase for the passes over the inputs below.
         progress.part(0, 70)
@@ -2248,16 +2248,13 @@ class psbtObject(psbtProxy):
             # ownership or amount. Otherwise post-sign recording can persist
             # the first claimed amount before a conflicting duplicate fails.
             bit = ((txi.prevout.hash & 0x3fffffff) ^ (txi.prevout.n * 40503)) % _PREVOUT_BITS
-            piece = prevouts[bit // _PREVOUT_PIECE_BITS]
-            byte, mask = (bit % _PREVOUT_PIECE_BITS) >> 3, 1 << (bit & 7)
-            if piece[byte] & mask and _spent_before(self, i, txi.prevout, tags):
+            byte, mask = bit >> 3, 1 << (bit & 7)
+            if prevouts[byte] & mask and _spent_before(self, i, txi.prevout, tags):
                 raise FatalPSBTIssue('Duplicate input #%d' % i)
-            piece[byte] |= mask
+            prevouts[byte] |= mask
             tag = _prevout_tag(txi.prevout)
-            tag_piece = tags[i // _TAGS_PER_PIECE]
-            tag_off = (i % _TAGS_PER_PIECE) * 2
-            tag_piece[tag_off] = tag & 0xff
-            tag_piece[tag_off + 1] = tag >> 8
+            tags[i * 2] = tag & 0xff
+            tags[i * 2 + 1] = tag >> 8
             inp = self.inputs[i]
             if inp.fully_signed:
                 self.presigned_inputs.add(i)
