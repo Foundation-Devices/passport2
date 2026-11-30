@@ -142,11 +142,11 @@ typedef struct {
     uint32_t r0, r1, r2, r3, r12, lr, pc, xpsr;
 } ExceptionRegisters_t;
 
-#ifdef MICROPY_PASSPORT
-int pyb_hard_fault_debug = 1;
-#else
+// A hard fault restarts at once, unless fault debugging is on (pyb.fault_debug(True)),
+// which prints the registers and stack first. Passport relies on that restart: reading a
+// damaged stack frame for the dump could fault again inside the handler, which locks the
+// Cortex-M7 up for good.
 int pyb_hard_fault_debug = 0;
-#endif /* MICROPY_PASSPORT */
 
 void HardFault_C_Handler(ExceptionRegisters_t *regs) {
     if (!pyb_hard_fault_debug) {
