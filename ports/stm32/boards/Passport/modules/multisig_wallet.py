@@ -30,6 +30,10 @@ import trezorcrypto
 # so a PSBT spread over many branches can't fill the heap.
 _MAX_COSIGNER_NODES = const(48)
 
+# The BIP45 cosigner index of the branch all cosigners share, as Copay and other BitPay
+# wallets use it, besides one branch per cosigner.
+BIP45_SHARED_COSIGNER = 0x7fffffff
+
 
 def disassemble_multisig_mn(redeem_script):
     # pull out just M and N from script. Simple, faster, no memory.
@@ -473,16 +477,20 @@ class MultisigWallet:
             idx += 1
             count -= 1
 
-    def validate_script(self, redeem_script, subpaths=None, xfp_paths=None):
+    def validate_script(self, redeem_script, subpaths=None, xfp_paths=None, same_suffix=False):
         # Check we can generate all pubkeys in the redeem script, raise on errors.
         # - working from pubkeys in the script, because duplicate XFP can happen
         #
         # redeem_script: what we expect and we were given
         # subpaths: pubkey => (xfp, *path)
         # xfp_paths: (xfp, *path) in same order as pubkeys in redeem script
+        # same_suffix: require every cosigner's path below its xpub to be the same, as
+        #   for change, and return that suffix. A wallet derives each address's keys
+        #   along one suffix, such as <change>/<index>; a cosigner key elsewhere puts
+        #   the funds where the wallet never looks.
 
-        subpath_help = []
         used = set()
+        suffix = None
         ch = self.chain
 
         M, N, pubkeys = disassemble_multisig(redeem_script)
@@ -548,7 +556,13 @@ class MultisigWallet:
                     #                here, b2a_hex(found_pk), b2a_hex(pubkey)))
                     continue
 
-                subpath_help.append(here)
+                if same_suffix:
+                    if suffix is None:
+                        suffix = path[dp:]
+                    elif path[dp:] != suffix:
+                        raise AssertionError('pk#%d derives along %s, not %s' % (
+                            pk_order + 1, keypath_to_str(path[dp:], 'm/', 0),
+                            keypath_to_str(suffix, 'm/', 0)))
 
                 used.add(xp_idx)
                 break
@@ -568,7 +582,19 @@ class MultisigWallet:
 
         assert len(used) == self.N, 'not all keys used: %d of %d' % (len(used), self.N)
 
-        return subpath_help
+        return suffix
+
+    def scans_change(self, suffix):
+        # Whether wallets look for change at this suffix below the xpubs: <0;1>/index,
+        # or, below BIP45's m/45', cosigner/<0;1>/index. BIP45 discovery looks on one
+        # branch per cosigner, 0 to N-1, and Copay-style wallets on the shared one too.
+        # Change anywhere else would be shown as change, but no wallet would ever find
+        # it (SFT-8765).
+        if len(suffix) == 3 and all(deriv == "m/45'" for _, deriv, _ in self.xpubs):
+            if not (suffix[0] < self.N or suffix[0] == BIP45_SHARED_COSIGNER):
+                return False
+            suffix = suffix[1:]
+        return len(suffix) == 2 and suffix[0] in (0, 1)
 
     def _cosigner_node(self, ch, xp_idx, path):
         # Public node for this cosigner's key at path, or (None, depth) when the xpub

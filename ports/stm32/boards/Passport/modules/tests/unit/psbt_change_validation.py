@@ -6,6 +6,7 @@
 
 from exceptions import (FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
                         CHANGE_MULTISIG_SETUP_MISMATCH, CHANGE_WRONG_ACCOUNT_TYPE)
+from multisig_wallet import MultisigWallet
 from psbt import psbtObject, psbtOutputProxy
 from serializations import CTxOut, hash160
 from taproot import output_script
@@ -113,13 +114,19 @@ class MockPsbt:
 
 
 class OneOfOneMultisig:
-    def validate_script(self, script, subpaths):
+    scans_change = MultisigWallet.scans_change
+    xpubs = [(MY_XFP, "m/48'/0'/0'/2'", None)]
+
+    def validate_script(self, script, subpaths, same_suffix=False):
         assert script == MULTISIG_SCRIPT
         assert subpaths == {PUBKEY: BIP48_SUBPATH}
+        # Change keeps every cosigner on our key's suffix (SFT-8765).
+        assert same_suffix
+        return BIP48_SUBPATH[-2:]
 
 
 class MismatchedMultisig:
-    def validate_script(self, script, subpaths):
+    def validate_script(self, script, subpaths, same_suffix=False):
         raise ValueError('wrong M/N')
 
 
