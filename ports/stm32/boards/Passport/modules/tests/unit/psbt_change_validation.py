@@ -9,6 +9,7 @@ from exceptions import (FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
 from psbt import psbtObject, psbtOutputProxy
 from serializations import CTxOut, hash160
 from taproot import output_script
+from ubinascii import unhexlify
 import trezorcrypto
 
 
@@ -42,6 +43,12 @@ BIP86_INPUT_SUBPATH = [MY_XFP, PURPOSE_86, COIN_0, ACCOUNT_0, 0, 9]
 BIP86_CHANGE_SUBPATH = [MY_XFP, PURPOSE_86, COIN_0, ACCOUNT_0, 1, 8]
 BIP84_SHORT_SUBPATH = [MY_XFP, PURPOSE_84]
 BIP_UNKNOWN_SUBPATH = [MY_XFP, 0x80000000 | 123, COIN_0, ACCOUNT_0, 1, 7]
+# Someone else's keys, at another fingerprint. The x-only key is 2G's.
+OTHER_XFP = 0x0badf00d
+OTHER_TAP_PUBKEY = unhexlify('c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5')
+OTHER_PUBKEY = b'\x02' + OTHER_TAP_PUBKEY
+OTHER_BIP84_SUBPATH = [OTHER_XFP, PURPOSE_84, COIN_0, ACCOUNT_0, 1, 7]
+OTHER_BIP86_SUBPATH = [OTHER_XFP, PURPOSE_86, COIN_0, ACCOUNT_0, 1, 8]
 
 
 class MockOutput:
@@ -54,6 +61,7 @@ class MockOutput:
         self.redeem_script = redeem_script
         self.witness_script = witness_script
         self.is_change = False
+        self.change_key = None
         self._txo = CTxOut(0, script_pubkey)
 
     def parse_subpaths(self, my_xfp):
@@ -209,5 +217,41 @@ validate_must_fail(wrong_tap_metadata_for_segwit,
 wrong_segwit_metadata_for_taproot = MockOutput(TAPROOT_SCRIPT, subpaths={PUBKEY: BIP84_CHANGE_SUBPATH})
 validate_must_fail(wrong_segwit_metadata_for_taproot,
                    CHANGE_WRONG_ACCOUNT_TYPE)
+
+# Change records the key it matched to the output script, for the change check to
+# derive. Multisig change is checked through its script instead.
+assert valid_mixed_segwit_change.change_key == PUBKEY
+assert valid_mixed_taproot_change.change_key == TAP_PUBKEY
+assert one_of_one_change.change_key is None
+
+# Only the derivation map for the output's script can make it change (SFT-8764).
+#
+# The decoy: a P2TR output paying someone else's Taproot key, beside one of our BIP32
+# entries, which the change check would derive instead.
+validate_must_fail(MockOutput(output_script(OTHER_TAP_PUBKEY, None),
+                              subpaths={PUBKEY: BIP84_CHANGE_SUBPATH, OTHER_PUBKEY: OTHER_BIP84_SUBPATH},
+                              tap_subpaths={OTHER_TAP_PUBKEY: (OTHER_BIP86_SUBPATH, [])}),
+                   CHANGE_WRONG_ACCOUNT_TYPE)
+
+# The burn: a P2WPKH output paying the hash of our x-only key, which only a Taproot
+# entry with a BIP84 path describes. No key can spend it.
+validate_must_fail(MockOutput(b'\x00\x14' + hash160(TAP_PUBKEY),
+                              tap_subpaths={TAP_PUBKEY: (BIP84_CHANGE_SUBPATH, [])}),
+                   CHANGE_WRONG_ACCOUNT_TYPE)
+
+# The reverse: a P2WPKH output paying someone else's key, with our key in the Taproot map.
+validate_must_fail(MockOutput(b'\x00\x14' + hash160(OTHER_PUBKEY),
+                              subpaths={OTHER_PUBKEY: OTHER_BIP84_SUBPATH},
+                              tap_subpaths={TAP_PUBKEY: (BIP86_CHANGE_SUBPATH, [])}),
+                   CHANGE_WRONG_ACCOUNT_TYPE)
+
+# Someone else's single key never makes change: the output shows as a payment.
+for script_pubkey, subpaths, tap_subpaths in (
+        (b'\x00\x14' + hash160(OTHER_PUBKEY), {OTHER_PUBKEY: OTHER_BIP84_SUBPATH}, None),
+        (output_script(OTHER_TAP_PUBKEY, None), {OTHER_PUBKEY: OTHER_BIP84_SUBPATH},
+         {OTHER_TAP_PUBKEY: (OTHER_BIP86_SUBPATH, [])})):
+    payment = MockOutput(script_pubkey, subpaths=subpaths, tap_subpaths=tap_subpaths)
+    payment.validate(0, payment._txo, MY_XFP, None)
+    assert payment.is_change is False and payment.change_key is None
 
 return_value.write(b'OK')
