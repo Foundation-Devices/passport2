@@ -277,6 +277,46 @@ def test_legacy_multisig_discovery_still_validates_and_requests_approval(
                       'no_global_xpubs': ['match', 'script']}[discovery])
 
 
+@pytest.mark.parametrize('include_global_xpubs', [False, True])
+def test_wallet_to_import_is_found_before_the_input_checks(
+        monkeypatch, psbt_module, multi_policy_input, include_global_xpubs):
+    # The wallet a PSBT proposes is found at its first multisig input, before
+    # consider_inputs(), so the user is asked while the heap is still in one piece.
+    _, make_input = multi_policy_input
+    psbt, inp, txo = make_input(registered=False, include_global_xpubs=include_global_xpubs)
+    single_sig = psbt_module.psbtInputProxy(io.BytesIO(b'\x00'), 0)
+    psbt.inputs = [single_sig, inp]
+    txin = types.SimpleNamespace(prevout=types.SimpleNamespace(n=0))
+    monkeypatch.setattr(psbt_module.psbtObject, 'input_iter',
+                        lambda self: iter([(0, txin), (1, txin)]))
+    monkeypatch.setattr(psbt_module.psbtInputProxy, 'has_utxo', lambda self: True)
+    loaded = []
+
+    def get_utxo(self, n):
+        loaded.append(self)
+        return txo
+
+    monkeypatch.setattr(psbt_module.psbtInputProxy, 'get_utxo', get_utxo)
+    legacy = types.SimpleNamespace(M=2, N=2, assert_matching=lambda *args: None,
+                                   validate_script=lambda *args, **kwargs: None)
+    namespace = psbt_module.psbtObject.handle_xpubs.__globals__
+    monkeypatch.setitem(namespace, 'disassemble_multisig_mn', lambda _: (2, 2))
+    monkeypatch.setitem(namespace, 'MultisigWallet', types.SimpleNamespace(
+        find_candidates=lambda paths: [], import_from_psbt=lambda m, n, xpubs: (legacy, True)))
+
+    psbt.find_multisig_wallet()
+    if include_global_xpubs:
+        assert psbt.active_multisig is legacy
+        assert psbt.multisig_import_needs_approval
+        # The single-sig input before it isn't loaded.
+        assert loaded == [inp]
+    else:
+        # Without global xpubs there is nothing to import: consider_inputs() finds the
+        # wallet as before.
+        assert psbt.active_multisig is None
+        assert loaded == []
+
+
 @pytest.mark.parametrize('policy_first', [False, True])
 def test_actual_mixed_policy_and_legacy_inputs_still_fail(
         monkeypatch, psbt_module, multi_policy_input, policy_first):

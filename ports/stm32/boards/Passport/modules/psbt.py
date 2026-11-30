@@ -1894,6 +1894,27 @@ class psbtObject(psbtProxy):
         if self.validated_digest is None or flash_digest(self.fd, steps=True) != self.validated_digest:
             raise FatalPSBTIssue('Transaction data changed after it was checked, so it was not signed.')
 
+    def find_multisig_wallet(self):
+        # Find the wallet for the first multisig input we sign, as consider_inputs()
+        # would, but without first checking every input before it. A wallet the PSBT
+        # proposes to import is then known while the heap is still in one piece: after
+        # the input checks, there may be no block left big enough to show its details.
+        from opcodes import OP_CHECKMULTISIG
+
+        if not self.xpubs:
+            # Only the PSBT's global xpubs can propose a wallet to import.
+            return
+
+        for i, txi in self.input_iter():
+            inp = self.inputs[i]
+            # A cheap filter: determine_my_signing_key() decides what the input is.
+            ks = inp.witness_script or inp.redeem_script
+            if not ks or not inp.has_utxo() or inp.get(ks)[-1] != OP_CHECKMULTISIG:
+                continue
+            inp.determine_my_signing_key(i, inp.get_utxo(txi.prevout.n), self.my_xfp, self)
+            if self.active_multisig or self.active_policy:
+                return
+
     def handle_xpubs(self, M, N):
         # Discover a legacy wallet for an input that did not match a registered
         # policy. Global metadata alone must never activate a legacy wallet.

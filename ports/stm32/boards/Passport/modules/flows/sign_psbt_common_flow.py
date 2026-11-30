@@ -40,16 +40,28 @@ class SignPsbtCommonFlow(Flow):
         self.review_page_index = 0
 
     async def validate_psbt(self):
-        (self.psbt, error_msg, error) = await spinner_task('Validating transaction', validate_psbt_task,
-                                                           args=[self.psbt_len], show_progress=True)
-        # print('psbt={} error_msg={} error={}'.format(self.psbt, error_msg, error))
-        if error is not None:
-            await self.show_psbt_error(error_msg)
-            self.set_result(None)
-        else:
-            if self.psbt.active_policy:
-                self.header = 'Policy transaction'
-            self.goto(self.check_multisig_import)
+        from flows import ImportMultisigWalletFlow
+
+        while True:
+            (self.psbt, error_msg, error) = await spinner_task('Validating transaction', validate_psbt_task,
+                                                               args=[self.psbt_len, self.psbt], show_progress=True)
+            # print('psbt={} error_msg={} error={}'.format(self.psbt, error_msg, error))
+            if error is not None:
+                await self.show_psbt_error(error_msg)
+                self.set_result(None)
+                return
+            if not self.psbt.multisig_import_needs_approval:
+                break
+            # Validation stopped before the input checks to ask about the wallet the
+            # PSBT proposes. It finishes once the user accepts it.
+            if not await ImportMultisigWalletFlow(self.psbt.active_multisig).run():
+                self.set_result(None)
+                return
+            self.psbt.multisig_import_needs_approval = False
+
+        if self.psbt.active_policy:
+            self.header = 'Policy transaction'
+        self.goto(self.verify_change)
 
     async def show_psbt_error(self, error_msg):
         from pages import ErrorPage
@@ -60,18 +72,9 @@ class SignPsbtCommonFlow(Flow):
             text = [friendly, 'Technical details\n\n{}'.format(technical)]
         await ErrorPage(text=text).show()
 
-    async def check_multisig_import(self):
-        from flows import ImportMultisigWalletFlow
+    async def verify_change(self):
         from pages import ErrorPage
         from tasks import double_check_psbt_change_task
-
-        # Based on the import mode and whether this already exists, the validation step
-        # will have set this flag.
-        if self.psbt.multisig_import_needs_approval:
-            result = await ImportMultisigWalletFlow(self.psbt.active_multisig).run()
-            if not result:
-                self.set_result(None)
-                return
 
         # Prove ownership before presenting an output as change.
         if any(output.is_change for output in self.psbt.outputs):

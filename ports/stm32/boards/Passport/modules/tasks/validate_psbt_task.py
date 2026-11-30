@@ -10,7 +10,10 @@
 # validate_psbt_task.py - Sign a PSBT that is in external SPI flash
 
 
-async def validate_psbt_task(on_done, psbt_len):
+async def validate_psbt_task(on_done, psbt_len, psbt=None):
+    # When the PSBT proposes a multisig wallet to import, this stops before the input
+    # checks, so the user is asked while the heap is still in one piece. The caller then
+    # calls again with the psbt, to finish.
     from errors import Error
     from exceptions import FraudulentChangeOutput, FatalPSBTIssue
     from psbt import psbtObject
@@ -24,20 +27,23 @@ async def validate_psbt_task(on_done, psbt_len):
     error_code = None
 
     # Do the main validation
-    psbt = None
     try:
         # Shares of the progress shown, from timings on the device: checking the
         # inputs' previous transactions and keys takes most of the time.
-        progress.phase(0, 6)
-        history.load()
-        # Read TXN from SPI Flash (we put it there whether it came from a QR code or an SD card)
-        with SFFile(TXN_INPUT_OFFSET, length=psbt_len) as fd:
-            psbt = psbtObject.read_psbt(fd)
+        if psbt is None:
+            progress.phase(0, 6)
+            history.load()
+            # Read TXN from SPI Flash (we put it there whether it came from a QR code or an SD card)
+            with SFFile(TXN_INPUT_OFFSET, length=psbt_len) as fd:
+                psbt = psbtObject.read_psbt(fd)
 
-        gc.collect()
-        progress.phase(6, 24)
-        await psbt.validate()
-        gc.collect()
+            gc.collect()
+            progress.phase(6, 24)
+            await psbt.validate()
+            psbt.find_multisig_wallet()
+            gc.collect()
+            if psbt.multisig_import_needs_approval:
+                return
         progress.phase(24, 84)
         psbt.consider_inputs()
         gc.collect()
