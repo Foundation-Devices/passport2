@@ -50,6 +50,7 @@ class MockPsbt:
         self.active_policy = None
         self.my_xfp = MY_XFP
         self.outputs = []
+        self.read = False
 
 
 class MockOutput:
@@ -117,6 +118,20 @@ async def mock_spinner_task(_text, task, args=(), **_options):
     return results[0]
 
 
+async def mock_validate_psbt_task(on_done, _psbt_len, psbt):
+    # Handed the flow's stand-in instead of reading a PSBT. Like the real task, it stops
+    # before the input checks while the PSBT's wallet awaits approval.
+    if not psbt.read:
+        psbt.read = True
+        events.append('validate')
+        if psbt.multisig_import_needs_approval:
+            await on_done(psbt, None, None)
+            return
+    assert not psbt.multisig_import_needs_approval
+    events.append('inputs')
+    await on_done(psbt, None, None)
+
+
 async def mock_sign_psbt_task(on_done, _psbt):
     events.append('sign')
     await on_done(None, None)
@@ -137,10 +152,12 @@ class MockSettings:
 
 
 class MockSignFlow(SignPsbtCommonFlow):
-    def __init__(self, needs_approval):
+    def __init__(self, needs_approval, validate=False):
         # Exercise state ordering without rendering pages or accessing device settings.
-        Flow.__init__(self, initial_state=self.check_multisig_import)
+        Flow.__init__(self, initial_state=self.validate_psbt if validate else self.verify_change)
         self.psbt = MockPsbt(needs_approval)
+        self.psbt_len = 0
+        self.header = 'Transaction Info'
         self.cancel_review = False
 
     async def show_transaction_details(self):
@@ -160,6 +177,7 @@ async def run_tests():
         (stash, 'SensitiveValues', MockSensitiveValues),
         (utils, 'spinner_task', mock_spinner_task),
         (sign_psbt_common_flow, 'spinner_task', mock_spinner_task),
+        (sign_psbt_common_flow, 'validate_psbt_task', mock_validate_psbt_task),
         (sign_psbt_task_module, 'sign_psbt_task', mock_sign_psbt_task),
     )
     originals = [(module, name, getattr(module, name)) for module, name, _ in replacements]
@@ -168,21 +186,23 @@ async def run_tests():
         for module, name, replacement in replacements:
             setattr(module, name, replacement)
 
+        # The user is asked about the PSBT's wallet before the input checks, which run
+        # only once the wallet is accepted.
         MockImportMultisigWalletFlow.result = False
         MockImportMultisigWalletFlow.calls = 0
         events.clear()
-        flow = MockSignFlow(needs_approval=True)
+        flow = MockSignFlow(needs_approval=True, validate=True)
         assert await flow.run() is None
         assert MockImportMultisigWalletFlow.calls == 1
-        assert events == ['import']
+        assert events == ['validate', 'import']
 
         MockImportMultisigWalletFlow.result = True
         for needs_approval in (True, False):
             events.clear()
-            flow = MockSignFlow(needs_approval)
+            flow = MockSignFlow(needs_approval, validate=True)
             flow.psbt.outputs = [MockOutput(PATHS[0], OWNED_KEYS[0])]
             assert await flow.run() is flow.psbt
-            expected = ['import'] if needs_approval else []
+            expected = ['validate', 'import', 'inputs'] if needs_approval else ['validate', 'inputs']
             assert events == expected + ['verify', PATHS[0], 'clear', 'review', 'confirm', 'sign']
 
         # Reviewing and cancelling a transaction without change must not open the key store.
