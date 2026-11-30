@@ -12,6 +12,7 @@ import history
 import stash
 from exceptions import FatalPSBTIssue, FraudulentChangeOutput
 from psbt import psbtObject
+from tasks.sign_psbt_task import sign_psbt_task
 from wallet_policy import MiniscriptPolicy
 
 
@@ -258,9 +259,123 @@ async def run_liana_multipath_change_test():
                    for title, _ in parsed.warnings)
 
 
+# Liana's recovery template, as Liana writes it: or_d with Passport's key at
+# <0;1> in the primary path and at <2;3> in the recovery path. The keys come from
+# fixed testnet seeds; only the owned account's private key is kept here.
+LIANA_RECOVERY_DESCRIPTOR = (
+    "wsh(or_d(multi(2,[71348c8a/48'/1'/0'/2']tpubDETqQA3MT5x9re3TS6pqNojJ1oKSJJnTZBkkBip2tayerCPF3Jtv"
+    "nuBzrTWRTXsTs3dWcYwKi8BNwu6WPXNqsQFvpXpLT82eQD6dKiZrZ95/<0;1>/*,[0ebce71a/48'/1'/0'/2']tpubDFctN"
+    "o6HmnmRWwqT8RENV3dxMKBv9TsENuaLaHzdWJsMzkaEk1q9GcDMbaeN8XwBRv3YT82igkaoWUsvtEMNWngJhVLT3HTDBgKJ6"
+    "rjmpPx/<0;1>/*,[08adc525/48'/1'/0'/2']tpubDEBbc4DHf8iYsD7sDEbhPE6pnde322fTTYcNUMrFz49cRSk9QA8WiC"
+    "dzZSBVW5pqMHrSR4yxhXm6E5xCBqyqo93T3Z67JkbeL3bPxsebx8r/<0;1>/*),and_v(v:thresh(1,pkh([71348c8a/48"
+    "'/1'/0'/2']tpubDETqQA3MT5x9re3TS6pqNojJ1oKSJJnTZBkkBip2tayerCPF3JtvnuBzrTWRTXsTs3dWcYwKi8BNwu6WP"
+    "XNqsQFvpXpLT82eQD6dKiZrZ95/<2;3>/*),a:pkh([0ebce71a/48'/1'/0'/2']tpubDFctNo6HmnmRWwqT8RENV3dxMKB"
+    "v9TsENuaLaHzdWJsMzkaEk1q9GcDMbaeN8XwBRv3YT82igkaoWUsvtEMNWngJhVLT3HTDBgKJ6rjmpPx/<2;3>/*),a:pkh("
+    "[08adc525/48'/1'/0'/2']tpubDEBbc4DHf8iYsD7sDEbhPE6pnde322fTTYcNUMrFz49cRSk9QA8WiCdzZSBVW5pqMHrSR"
+    "4yxhXm6E5xCBqyqo93T3Z67JkbeL3bPxsebx8r/<2;3>/*)),older(52596))))#jfemkwrw"
+)
+LIANA_RECOVERY_XFP = unhexlify('71348c8a')
+LIANA_RECOVERY_CHAIN_CODE = unhexlify(
+    '6346be07ac18b92e369606863fc78e577e47d057671016300a2fe2dde98e5021')
+LIANA_RECOVERY_PRIVATE_KEY = unhexlify(
+    'c787c32832b204bbd7f58d2cc40fbbd30f3a2bda23bdb6389961369b090778d6')
+LIANA_RECOVERY_OWNED = (
+    unhexlify('035aa2433f4762119aadc6d90c62dfe7a6fe57a8da26bbaf671dd876e75e4e3bfd'),
+    unhexlify('02f1c83ad021ac5a7f03d9f1831cdf2f4a363020d3ff237f577fbff7c872017703'),
+)
+# Each owned key's signature, from an independent signer (embit, RFC 6979).
+LIANA_RECOVERY_SIGNATURES = {
+    LIANA_RECOVERY_OWNED[0]: unhexlify(
+        '3044022029cd165ca6c2d2b0a9d1c85b9b5436bafdb5150e31aaf4bf3600cbf5874d2776'
+        '02203a8a61693ea8ec831d4832a6b675ddbdd042e01851b538350df6e395802b124501'),
+    LIANA_RECOVERY_OWNED[1]: unhexlify(
+        '304402200811493c1e338ce130c02b7a914ab84328f65551cb0632138f8b5bbe0a282483'
+        '02200af4f005c3a537ee72160f91a9c877111278951a37a2d1067629626806c9ad4001'),
+}
+LIANA_RECOVERY_PSBT_BASE64 = (
+    'cHNidP8BAFICAAAAAeYbXrl7IwY7K/hpNDb0aMfH9q1FkoaRF2SM16TBmp67AAAAAAD9////AZBfAQAAAAAAFgAUMdUtVSK/'
+    'Qi3zGOGTOijVdQbUum4AAAAAAAEBK6CGAQAAAAAAIgAgf9Crpih46ZhsKXZhmdrORtGc9llBKTnrG9x1zUv1+t4BBcRSIQNa'
+    'okM/R2IRmq3G2Qxi3+em/leo2ia7r2cd2HbnXk47/SEDM/LQBW+1UteF9hslo0QmJWnuJbFTgS3/BpPK1VRja7chA98R+AP3'
+    'PDDS5txocMgmLDp0Y03T4z0f8QN/4DxePoqMU65zZHapFKtcFrpYl0j8o26YaOBMlrf6/9BdiKxrdqkUy0trvIvOLWU8BnmT'
+    'zqAZK1wQG5CIrGyTa3apFKTuXvZKa3jPCiHevXQWqKxKCezfiKxsk1GIA3TNALJoIgYDWqJDP0diEZqtxtkMYt/npv5XqNom'
+    'u69nHdh2515OO/0ccTSMijAAAIABAACAAAAAgAIAAIAAAAAAAAAAACIGAvHIOtAhrFp/A9nxgxzfL0o2MCDT/yN/V3+/98hy'
+    'AXcDHHE0jIowAACAAQAAgAAAAIACAACAAgAAAAAAAAAiBgMz8tAFb7VS14X2GyWjRCYlae4lsVOBLf8Gk8rVVGNrtxwOvOca'
+    'MAAAgAEAAIAAAACAAgAAgAAAAAAAAAAAIgYCjQkvY2Dm781kEdA9EE7DSl+oTZ62sGl/ZSDg+bNusfscDrznGjAAAIABAACA'
+    'AAAAgAIAAIACAAAAAAAAACIGA98R+AP3PDDS5txocMgmLDp0Y03T4z0f8QN/4DxePoqMHAitxSUwAACAAQAAgAAAAIACAACA'
+    'AAAAAAAAAAAiBgNeA6HoWT49RLqYQOzAKFMi1jSrw8NQR/OPSY3xqL1yGhwIrcUlMAAAgAEAAIAAAACAAgAAgAIAAAAAAAAA'
+    'AAA='
+)
+
+
+class LianaRecoverySecrets:
+    """The owned account's private key, so the test can sign."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def derive_path(self, path, register=True):
+        from trezorcrypto import bip32
+        from utils import str_to_keypath
+
+        numeric_path = str_to_keypath(0, path)[1:]
+        assert tuple(numeric_path[:4]) == (0x80000030, 0x80000001, 0x80000000, 0x80000002)
+        node = bip32.HDNode(depth=4, fingerprint=0, child_num=0x80000002,
+                            chain_code=LIANA_RECOVERY_CHAIN_CODE,
+                            private_key=LIANA_RECOVERY_PRIVATE_KEY,
+                            curve_name='secp256k1')
+        for index in numeric_path[4:]:
+            node.derive(index)
+        return node
+
+
+class NoValueCache:
+    @staticmethod
+    def record_amounts(entries):
+        pass
+
+
+async def run_liana_recovery_signing_test():
+    # Registering takes Passport's key once per spending path, and signing makes the
+    # signature for each of its derivations in the input.
+    policy = MiniscriptPolicy.from_multipath_descriptor(
+        'Liana Recovery', 'TBTC', LIANA_RECOVERY_DESCRIPTOR, (0,))
+    common.settings.set('chain', 'TBTC')
+    common.settings.set('xfp', int.from_bytes(LIANA_RECOVERY_XFP, 'little'))
+    common.settings.set('wallet_policies', [policy.serialize()])
+    history.verify_amount = lambda *args: None
+
+    results = []
+
+    async def done(error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = LianaRecoverySecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        parsed = psbtObject.read_psbt(BytesIO(a2b_base64(LIANA_RECOVERY_PSBT_BASE64)))
+        await parsed.validate()
+        parsed.consider_inputs()
+        parsed.consider_keys()
+        parsed.consider_outputs()
+        assert parsed.active_policy.policy_id == policy.policy_id
+        assert parsed.inputs[0].required_key == set(LIANA_RECOVERY_OWNED)
+        await sign_psbt_task(done, parsed)
+    finally:
+        stash.SensitiveValues = FixturePublicValues
+        history.OutptValueCache = original_cache
+    assert results == [(None, None)], results
+
+    assert parsed.inputs[0].added_sigs == LIANA_RECOVERY_SIGNATURES
+
+
 async def run_all():
     await run_test()
     await run_liana_multipath_change_test()
+    await run_liana_recovery_signing_test()
 
 
 original_sensitive_values = stash.SensitiveValues
