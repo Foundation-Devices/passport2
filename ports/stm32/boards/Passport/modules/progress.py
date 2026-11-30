@@ -5,14 +5,18 @@
 #
 # The display is drawn by lvgl_task on the event loop, so a task that computes for
 # seconds without awaiting freezes its spinner. spinner_task() calls begin() for its
-# task, and code in long loops calls step() or refresh(): at most every _PERIOD_MS
-# they draw the screen directly. They don't await, so no other task runs in the
-# middle of the work.
+# task, and code in long loops calls step() or refresh(): every so often they draw
+# the screen directly. They don't await, so no other task runs in the middle of the
+# work.
 #
 # With a progress page, the task splits 0-100% into phases and each loop reports
 # its own count: phase(start, end) before a pass, count(n) and step() inside it. A
 # phase made of several passes gives each its share with part(lo, hi).
 
+# A spinner turns once a second, so drawn every 40 ms it moves about 14 degrees at
+# a time and looks smooth; every 100 ms, it jumps. A percentage moves only as fast as
+# the work, which each draw slows down, so it's drawn at most every 100 ms.
+_SPINNER_PERIOD_MS = const(40)
 _PERIOD_MS = const(100)
 
 # The page keeps its spinner until the work has run this long. A small PSBT is done
@@ -91,9 +95,10 @@ def refresh():
         return
     from utime import ticks_ms, ticks_diff
     now = ticks_ms()
-    if ticks_diff(now, _last) < _PERIOD_MS:
+    percentage = _page is not None and ticks_diff(now, _began) >= _SHOW_AFTER_MS
+    if ticks_diff(now, _last) < (_PERIOD_MS if percentage else _SPINNER_PERIOD_MS):
         return
-    if _page is not None and ticks_diff(now, _began) >= _SHOW_AFTER_MS:
+    if percentage:
         percent = _start
         if _total:
             percent += _span * min(_done, _total) // _total
