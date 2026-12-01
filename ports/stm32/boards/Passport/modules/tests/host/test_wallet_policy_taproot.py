@@ -30,6 +30,7 @@ from policy_errors import (PolicyMismatchError, PolicyParseError, PolicyResource
                            PolicyTypeError)
 from wallet_policy import (MiniscriptPolicy, NUMS_PUBLIC_KEY,  # noqa: E402
                            format_policy_descriptor)
+from test_wallet_policy_flows import authorization_pages  # noqa: E402
 
 NET = NETWORKS['test']
 
@@ -396,3 +397,152 @@ def test_scope_is_checked_again_before_signing():
         plan.assert_taproot_scope(3, changed, derived.script_pubkey, 0)
     with pytest.raises(ValueError, match='sighash'):
         plan.assert_taproot_scope(3, tap_subpaths, derived.script_pubkey, 1)
+
+
+def test_taproot_inheritance_reviews_as_simple_inheritance():
+    pages = policy('inheritance, Passport the owner').format_review_pages()
+    assert 'Simple inheritance' in pages[0]
+    assert 'Taproot (P2TR)' in pages[0]
+    assert '2' in pages[0] and 'ways to spend' in pages[0]
+
+
+def test_taproot_review_shows_the_key_path_as_a_path_of_its_own():
+    heir = policy('inheritance, Passport the heir')
+    pages = heir.format_review_pages()
+    assert 'Custom wallet policy' in pages[0]
+    # The owner's key path spends at any time, without this Passport.
+    assert any('Spend now' in page and 'This Passport is not used.' in page for page in pages)
+    assert any('Delayed spending' in page and 'This Passport' in page for page in pages)
+    assert heir.format_signing_pages()
+    assert heir.format_confirmation()
+
+
+def test_unspendable_key_leaves_no_key_path():
+    registered = policy('multisig with a recovery key')
+    pages = registered.format_review_pages()
+    # The two leaves only: the unspendable key can't spend.
+    assert '2' in pages[0] and 'ways to spend' in pages[0]
+    details = registered.format_details()
+    assert 'Key 1 - Unspendable' in details
+    assert registered.format_signing_pages()
+
+
+def signing_review(monkeypatch, registered, plans, sequence=52596):
+    # By default each input's sequence meets the recovery leaves' older(52596), so the
+    # transaction allows every leaf.
+    return authorization_pages(monkeypatch, registered, plans, [sequence] * len(plans))
+
+
+def test_signing_review_shows_only_the_leaves_passport_signs(monkeypatch):
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    pages = signing_review(monkeypatch, registered, [plan_for(registered, A, derived, tap_subpaths, leaf_scripts)])
+    text = '\n'.join(pages)
+    assert 'Spend now (2-of-2)' in text and 'After' in text
+
+    # The PSBT gives only the 2-of-2 leaf, so Passport signs only that one.
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5, given=[0])
+    pages = signing_review(monkeypatch, registered, [plan_for(registered, A, derived, tap_subpaths, leaf_scripts)])
+    text = '\n'.join(pages)
+    assert 'Spend now (2-of-2)' in text and 'After' not in text
+
+    # The recovery leaf only, signed already: the 2-of-2 one is what's left.
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    full = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    _, xonly, leaf = full.targets[1]
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts, signed={xonly + leaf: b'\x01' * 64})
+    text = '\n'.join(signing_review(monkeypatch, registered, [plan]))
+    assert 'Spend now (2-of-2)' in text and 'After' not in text
+
+
+def test_signing_review_shows_inputs_with_different_leaves_apart(monkeypatch):
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5, given=[0])
+    primary = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 6, given=[1])
+    recovery = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    pages = signing_review(monkeypatch, registered, [primary, recovery, primary])
+    first = [page for page in pages if page.startswith('Inputs 1, 3\n')]
+    second = [page for page in pages if page.startswith('Input 2\n')]
+    assert first and second and len(first) + len(second) == len(pages)
+    assert all('After' not in page for page in first)
+    assert all('Spend now' not in page for page in second)
+
+
+def test_signing_review_shows_the_key_path_passport_signs(monkeypatch):
+    registered = policy('Passport in the key path and a recovery leaf')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 1, 2, given=[])
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    assert plan.leaves == (None,)
+    pages = signing_review(monkeypatch, registered, [plan], sequence=0xfffffffd)
+    text = '\n'.join(pages)
+    assert 'Spend now' in text and 'After' not in text
+
+
+def test_signing_review_names_every_path_passport_signs(monkeypatch):
+    # Passport signs every leaf the PSBT gives with its key, whatever its timelocks.
+    # Here it signs the key path and its own recovery leaf.
+    from policy_display import _path_name, policy_paths
+    registered = policy('Passport in the key path and a recovery leaf')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 1, 2)
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    positions = {leaf.leaf_hash: at for at, leaf in enumerate(derived.leaves)}
+    signed = [path for path in policy_paths(registered)
+              if path['leaf'] in [positions.get(leaf) for _, _, leaf in plan.targets] and
+              registered.owned_key_indexes[0] in path['keys']]
+    assert [path['leaf'] for path in signed] == [None, 1]
+    key_path, recovery = (_path_name(path) for path in signed)
+
+    # Every signature is on the review, and none is called unusable while the
+    # transaction meets the leaf's older(65535).
+    text = '\n'.join(signing_review(monkeypatch, registered, [plan], sequence=65535))
+    assert key_path in text and recovery in text and "can't use" not in text
+
+    # With relative timelocks off, only the key path signature can be used, and the
+    # review says so for the leaf's.
+    pages = signing_review(monkeypatch, registered, [plan], sequence=0xfffffffd)
+    assert len(pages) == 2
+    assert key_path in pages[0] and recovery not in pages[0]
+    assert "Passport also signs these paths, which this transaction can't use:\n" + recovery in pages[1]
+    assert key_path not in pages[1]
+
+
+def test_signing_review_of_an_unusable_leaf_leaves_the_other_paths_open(monkeypatch):
+    # The heir's leaf is all Passport signs. With relative timelocks off its signature
+    # can't be used, but the owner can still spend through the key path, so the review
+    # mustn't say the network rejects the transaction.
+    from policy_display import _path_name, policy_paths
+    heir = policy('inheritance, Passport the heir')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(heir, 0, 0)
+    plan = plan_for(heir, B, derived, tap_subpaths, leaf_scripts)
+    leaf, = (_path_name(path) for path in policy_paths(heir) if path['leaf'] is not None)
+    pages = signing_review(monkeypatch, heir, [plan], sequence=0xfffffffd)
+    assert len(pages) == 1
+    assert "Passport signs these paths, which this transaction can't use:\n" + leaf in pages[0]
+    assert 'reject' not in pages[0] and 'Rebuild' not in pages[0]
+
+
+@pytest.mark.parametrize('name', ['multisig with a recovery key', 'decaying multisig',
+                                  'expanding multisig'])
+def test_taproot_multisig_leaves_show_their_threshold_and_signers(name):
+    registered = policy(name)
+    pages = registered.format_review_pages()
+    text = '\n'.join(pages)
+    assert 'multi_a' not in text
+    assert 'Advanced condition' not in text
+    assert 'Review details' not in text
+    # The primary leaf: its threshold, and each key's fingerprint.
+    for key in registered.keys:
+        if key.fingerprint is not None:
+            assert ' '.join((key.fingerprint[:4].upper(), key.fingerprint[4:].upper())) in text
+    assert 'may be required' not in '\n'.join(registered.format_signing_pages())
+
+
+def test_taproot_multisig_shows_a_key_that_spends_alone():
+    # One of two keys may spend alone: the review must say Passport isn't needed.
+    registered = MiniscriptPolicy('Liana', 'TBTC',
+                                  'tr(@0/<0;1>/*,multi_a(1,@1/<0;1>/*,@2/<0;1>/*))',
+                                  (NUMS, A, B), (1,))
+    text = '\n'.join(registered.format_review_pages())
+    assert 'multi_a' not in text
+    assert 'This Passport is optional.' in text

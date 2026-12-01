@@ -43,9 +43,10 @@ class ImportWalletPolicyFlow(Flow):
         self.policy = policy
         self.error = None
         self.key_names = list(policy.key_names)
+        # Liana's unspendable key, which has no origin, isn't a signer to name.
         self.external_key_indexes = tuple(
             index for index in range(len(policy.keys))
-            if index not in policy.owned_key_indexes)
+            if index not in policy.owned_key_indexes and policy.keys[index].fingerprint is not None)
         self.key_name_position = 0
         super().__init__(initial_state=self.choose_name, name='ImportWalletPolicyFlow')
 
@@ -463,7 +464,8 @@ class NameWalletPolicyKeysFlow(Flow):
         self.key_names = list(self.policy.key_names) if self.policy else []
         self.external_key_indexes = tuple(
             index for index in range(len(self.policy.keys))
-            if index not in self.policy.owned_key_indexes) if self.policy else ()
+            if index not in self.policy.owned_key_indexes and
+            self.policy.keys[index].fingerprint is not None) if self.policy else ()
         self.key_name_position = 0
         super().__init__(initial_state=self.choose_key_name,
                          name='NameWalletPolicyKeysFlow')

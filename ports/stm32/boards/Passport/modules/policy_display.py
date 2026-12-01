@@ -188,7 +188,7 @@ def _can_satisfy_without_key(node, key_index):
         return True
     if kind == '0':
         return False
-    if kind == 'multi':
+    if kind in ('multi', 'multi_a'):
         available = sum(1 for key in node.args if key.index != key_index)
         return available >= node.value
     if kind in _AND:
@@ -268,7 +268,7 @@ def _format_condition(node, policy, depth=0, recovery=False):
         prefix = 'Wait ' if kind == 'older' else 'After '
         return [indent + prefix + short,
                 child_indent + '(' + exact + ')']
-    if kind == 'multi':
+    if kind in ('multi', 'multi_a'):
         lines = [indent + '{} of {} keys'.format(node.value, len(node.args))]
         for key in node.args:
             lines.append(child_indent + '- ' + _key_line(policy, key.index, recovery))
@@ -315,7 +315,7 @@ def _format_condition(node, policy, depth=0, recovery=False):
     return [indent + 'Advanced condition: ' + kind]
 
 
-def _make_path(node):
+def _make_path(node, leaf):
     # Only locks in the outer conjunction are unconditionally required.
     # Nested alternatives and thresholds stay structural; enumerating all
     # satisfactions could grow exponentially with the policy size.
@@ -326,11 +326,34 @@ def _make_path(node):
         'keys': _key_indexes(node),
         'locks': locks,
         'conditional_locks': locks != tuple(policy_timelocks(node)),
+        # In a Taproot policy, the position of the leaf it's in, or None for the
+        # key path. A signature for one leaf can't be used in another.
+        'leaf': leaf,
     }
 
 
+def _taproot_key_path(policy):
+    # The key path, as a spending path of its own: the internal key alone can spend
+    # this way at any time, without any of the leaves' conditions. Liana's
+    # unspendable key, the only key without an origin, leaves no key path.
+    if policy.keys[policy.internal_key.index].fingerprint is None:
+        return None
+    from miniscript import Node
+    return Node('c', (Node('pk_k', value=policy.internal_key),))
+
+
 def policy_paths(policy):
-    paths = [_make_path(node) for node in _split_alternatives(policy.miniscript)]
+    paths = []
+    if policy.context == 'tr':
+        key_path = _taproot_key_path(policy)
+        if key_path is not None:
+            paths.append(_make_path(key_path, None))
+        for position, leaf in enumerate(policy.leaves):
+            for node in _split_alternatives(leaf):
+                paths.append(_make_path(node, position))
+    else:
+        for node in _split_alternatives(policy.miniscript):
+            paths.append(_make_path(node, None))
     # Descriptors preserve script order, not human priority. Coordinators such
     # as Liana may serialize a delayed recovery branch before the immediately
     # available branch. Keep each group stable, but review paths without
@@ -363,7 +386,7 @@ def _classify_simple_inheritance(policy, paths):
 
 
 def _script_type(policy):
-    return 'Native SegWit (P2WSH)'
+    return 'Taproot (P2TR)' if policy.context == 'tr' else 'Native SegWit (P2WSH)'
 
 
 def _network_name(policy):
@@ -445,7 +468,7 @@ def _key_threshold(node):
     node = _unwrap(node)
     if node.kind in ('pk_k', 'pk_h'):
         return 1, (node.value.index,)
-    if node.kind == 'multi':
+    if node.kind in ('multi', 'multi_a'):
         return node.value, tuple(key.index for key in node.args)
     if node.kind == 'thresh':
         indexes = []
@@ -532,16 +555,19 @@ def _path_name(path):
     return name
 
 
-def compatible_path_indexes(policy, tx_version, lock_time, sequence):
+def compatible_path_indexes(policy, tx_version, lock_time, sequence, leaves=None):
     """Return paths whose timelocks are permitted by the transaction fields.
 
     This does not claim that a timelock has matured. It only rules out paths
     whose unconditional locks the signed transaction cannot satisfy. Nested
     conditional locks are shown structurally and do not exclude the whole path.
+
+    For a Taproot input, leaves lists where Passport signs, as a spend plan does:
+    a signature can only be used in its own leaf, or the key path.
     """
     compatible = []
     for index, path in enumerate(policy_paths(policy)):
-        allowed = True
+        allowed = leaves is None or path['leaf'] in leaves
         for kind, value in path['locks']:
             if kind == 'older':
                 # BIP68/112: version 2, disable flag clear, matching time or
@@ -565,6 +591,14 @@ def compatible_path_indexes(policy, tx_version, lock_time, sequence):
         if allowed:
             compatible.append(index)
     return tuple(compatible)
+
+
+def signed_path_indexes(policy, leaves):
+    """Return the Taproot paths Passport's signatures are for: those with one of its
+    keys, in a leaf the spend plan signs or the key path. Timelocks aren't checked."""
+    return tuple(index for index, path in enumerate(policy_paths(policy))
+                 if path['leaf'] in leaves and
+                 any(key in policy.owned_key_indexes for key in path['keys']))
 
 
 def _generic_path_page(policy, path):
@@ -677,7 +711,27 @@ def format_confirmation(policy):
     return text
 
 
-def format_signing_pages(policy, compatible_indexes=None):
+def format_signing_pages(policy, compatible_indexes=None, unusable_indexes=()):
+    # For a Taproot input, compatible_indexes holds only the paths Passport signs. When
+    # none of them is usable, another path, such as someone else's key path, may still
+    # spend the input: only Passport's signatures are unusable, and the page below
+    # says so, rather than that the network rejects the transaction.
+    pages = () if unusable_indexes and not compatible_indexes else \
+        _signing_pages(policy, compatible_indexes)
+    if not unusable_indexes:
+        return pages
+    # Passport still signs a Taproot leaf whose timelocks this transaction can't
+    # meet, so the review names those paths too.
+    all_paths = policy_paths(policy)
+    return pages + ((
+        'Wallet\n{}\n\n'
+        "{} these paths, which this transaction can't use:\n{}\n\n"
+        "Its timelocks don't allow them, so the network won't accept these signatures."
+    ).format(_escape(policy.name), 'Passport also signs' if compatible_indexes else 'Passport signs',
+             '\n'.join(_path_name(all_paths[index]) for index in unusable_indexes)),)
+
+
+def _signing_pages(policy, compatible_indexes):
     all_paths = policy_paths(policy)
     paths = all_paths
     if compatible_indexes is not None:
