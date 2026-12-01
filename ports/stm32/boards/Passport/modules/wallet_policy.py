@@ -14,8 +14,8 @@ except ImportError:  # pragma: no cover - CPython host tests
     from binascii import hexlify, unhexlify
 
 from descriptor import split_checksum
-from miniscript import (MAX_KEYS, MAX_TEMPLATE_LENGTH, Parser,
-                        compile_miniscript, iter_policy_keys, satisfiable)
+from miniscript import (MAX_KEYS, MAX_TEMPLATE_LENGTH, Parser, check_key_expressions,
+                        compile_miniscript, iter_policy_keys, satisfiable, validate)
 from policy_errors import (PolicyMismatchError, PolicyParseError,
                            PolicyResourceError, PolicyTypeError, UnsupportedPolicyError,
                            WalletPolicyError)
@@ -33,6 +33,16 @@ SETTINGS_HEADROOM = 768
 # only by coincidence.
 MAX_ORIGIN_DEPTH = 16
 BASE58_CHARS = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+
+# A Taproot policy's script tree: at most this deep, with at most this many leaves.
+# Liana's templates need a handful.
+MAX_TAPROOT_TREE_DEPTH = 4
+MAX_TAPROOT_LEAVES = 8
+TAPSCRIPT_LEAF_VERSION = 0xc0
+
+# BIP341's point H, whose private key nobody knows. Liana puts an xpub of it in the
+# key path of a Taproot wallet that has no single primary key, with no origin.
+NUMS_PUBLIC_KEY = unhexlify('0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0')
 
 
 def validate_backup_policy_records(records, expected_fingerprint, derive_node,
@@ -78,7 +88,7 @@ def _max_key_uses_per_path(node, key_index):
     """
     if node.kind in ('pk_k', 'pk_h'):
         return 1 if node.value.index == key_index else 0
-    if node.kind == 'multi':
+    if node.kind in ('multi', 'multi_a'):
         return sum(1 for key in node.args if key.index == key_index)
     counts = [_max_key_uses_per_path(child, key_index)
               for child in node.args if hasattr(child, 'kind')]
@@ -124,6 +134,71 @@ def _fingerprint_int(fingerprint):
     return int.from_bytes(unhexlify(fingerprint), 'little')
 
 
+def _split_taproot_pair(text):
+    # tr(KEY,TREE) or {LEFT,RIGHT} split at the one comma outside any brackets, or
+    # None. Each part is parsed on its own, which refuses mismatched brackets.
+    depth = 0
+    split_at = -1
+    for position, char in enumerate(text):
+        if char in '({':
+            depth += 1
+        elif char in ')}':
+            depth -= 1
+            if depth < 0:
+                return None
+        elif char == ',' and not depth:
+            if split_at >= 0:
+                return None
+            split_at = position
+    if depth or split_at < 0:
+        return None
+    return text[:split_at], text[split_at + 1:]
+
+
+def _parse_taproot_tree(text, depth=0, counter=None):
+    """A leaf's Miniscript node, or a [left, right] pair, checked as Tapscript."""
+    if counter is None:
+        counter = [0]
+    if depth > MAX_TAPROOT_TREE_DEPTH:
+        raise PolicyResourceError('Taproot tree depth exceeds {}'.format(MAX_TAPROOT_TREE_DEPTH))
+    pair = _split_taproot_pair(text[1:-1]) if text[:1] == '{' and text[-1:] == '}' else None
+    if pair:
+        return [_parse_taproot_tree(pair[0], depth + 1, counter),
+                _parse_taproot_tree(pair[1], depth + 1, counter)]
+    if not text or '{' in text or '}' in text:
+        raise PolicyParseError('Taproot tree is malformed')
+    # Counted before the leaf is parsed, so a long tree costs no more than the cap.
+    counter[0] += 1
+    if counter[0] > MAX_TAPROOT_LEAVES:
+        raise PolicyResourceError('Taproot tree contains more than {} leaves'.format(MAX_TAPROOT_LEAVES))
+    # Wrappers go before a single colon, as Bitcoin Core requires. Taproot policies
+    # are new in 2.5.0, so unlike P2WSH ones, no release registered one without it.
+    node = Parser(text, single_colon=True).parse()
+    validate(node, 'tr')
+    return node
+
+
+def _taproot_leaves(tree):
+    """The leaves of a parsed tree, left to right: the order of the descriptor."""
+    pending = [tree]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.append(item[1])
+            pending.append(item[0])
+        else:
+            yield item
+
+
+class TapLeafInfo:
+    __slots__ = ('script', 'leaf_hash', 'control_block')
+
+    def __init__(self, script, leaf_hash, control_block):
+        self.script = script
+        self.leaf_hash = leaf_hash
+        self.control_block = control_block
+
+
 class KeyInfo:
     __slots__ = ('fingerprint', 'path', 'xpub')
 
@@ -141,7 +216,12 @@ class KeyInfo:
         except UnicodeError:
             raise PolicyParseError('Key information must contain ASCII only')
         if not text.startswith('['):
-            raise PolicyParseError('Key origin information is required')
+            # Only Liana's unspendable Taproot internal key comes without its origin.
+            # MiniscriptPolicy refuses one anywhere else, and validate_extended_keys()
+            # checks it is BIP341's NUMS point.
+            if not 100 <= len(text) <= 120 or any(ch not in BASE58_CHARS for ch in text):
+                raise PolicyParseError('Extended public key encoding is invalid')
+            return cls(None, (), text)
         close = text.find(']')
         if close < 0:
             raise PolicyParseError('Key origin is missing closing bracket')
@@ -174,6 +254,8 @@ class KeyInfo:
         return cls(fingerprint.lower(), path, xpub)
 
     def canonical(self):
+        if self.fingerprint is None:
+            return self.xpub
         result = '[' + self.fingerprint
         for value in self.path:
             hardened = bool(value & 0x80000000)
@@ -189,10 +271,8 @@ def descriptor_to_policy_template(descriptor, require_checksum=True):
     stored or used.
     """
     body, _ = split_checksum(descriptor, require=require_checksum)
-    if body.startswith('tr('):
-        raise UnsupportedPolicyError('Only native SegWit (wsh) wallet policies are supported')
-    if not (body.startswith('wsh(') and body.endswith(')')):
-        raise PolicyParseError('Imports require a top-level wsh descriptor')
+    if not ((body.startswith('wsh(') or body.startswith('tr(')) and body.endswith(')')):
+        raise PolicyParseError('Imports require a top-level wsh or tr descriptor')
     try:
         body.encode('ascii')
     except UnicodeError:
@@ -203,15 +283,21 @@ def descriptor_to_policy_template(descriptor, require_checksum=True):
     position = 0
     length = len(body)
     while position < length:
-        if body[position] != '[':
+        # Liana's unspendable Taproot internal key comes without an origin, right
+        # after tr(. MiniscriptPolicy refuses an origin-less key anywhere else.
+        bare = position == 3 and body.startswith('tr(') and body[3:7] in ('xpub', 'tpub')
+        if body[position] != '[' and not bare:
             output.append(body[position])
             position += 1
             continue
 
-        close = body.find(']', position + 1)
-        if close < 0:
-            raise PolicyParseError('Descriptor key origin is missing closing bracket')
-        xpub_start = close + 1
+        if bare:
+            xpub_start = position
+        else:
+            close = body.find(']', position + 1)
+            if close < 0:
+                raise PolicyParseError('Descriptor key origin is missing closing bracket')
+            xpub_start = close + 1
         xpub_end = xpub_start
         while xpub_end < length and body[xpub_end] in BASE58_CHARS:
             xpub_end += 1
@@ -266,10 +352,12 @@ def format_policy_descriptor(template, keys):
 
 class DerivedPolicyOutput:
     __slots__ = ('policy_id', 'branch', 'index', 'witness_script',
-                 'redeem_script', 'script_pubkey', 'address')
+                 'redeem_script', 'script_pubkey', 'address',
+                 'internal_key', 'merkle_root', 'leaves')
 
     def __init__(self, policy_id, branch, index, witness_script,
-                 script_pubkey, address, redeem_script=None):
+                 script_pubkey, address, redeem_script=None,
+                 internal_key=None, merkle_root=None, leaves=()):
         self.policy_id = policy_id
         self.branch = branch
         self.index = index
@@ -277,11 +365,16 @@ class DerivedPolicyOutput:
         self.redeem_script = redeem_script
         self.script_pubkey = script_pubkey
         self.address = address
+        # Taproot only: the x-only internal key, the tree's merkle root, and a
+        # TapLeafInfo for each leaf in descriptor order.
+        self.internal_key = internal_key
+        self.merkle_root = merkle_root
+        self.leaves = leaves
 
 
 class MiniscriptPolicy:
     __slots__ = ('name', 'network', 'template', 'keys', 'owned_key_indexes',
-                 'miniscript', 'context',
+                 'miniscript', 'context', 'internal_key', 'script_tree', 'leaves',
                  'policy_id', 'key_names')
 
     def __init__(self, name, network, template, keys, owned_key_indexes,
@@ -303,6 +396,9 @@ class MiniscriptPolicy:
         except UnicodeError:
             raise PolicyParseError('Policy template must contain ASCII only')
 
+        internal_key = None
+        script_tree = None
+        leaves = ()
         if template.startswith('wsh(') and template.endswith(')'):
             context = 'wsh'
             # Checks added after 2.4.0 apply to new registrations only, so a policy
@@ -315,8 +411,26 @@ class MiniscriptPolicy:
             compile_miniscript(miniscript, lambda *_: b'\x02' + bytes(32), 0, 0,
                                hash160_fn=lambda _: bytes(20))
             key_expressions = list(iter_policy_keys(miniscript))
+        elif template.startswith('tr(') and template.endswith(')'):
+            context = 'tr'
+            # Each leaf is its own Miniscript; there is no single one.
+            miniscript = None
+            pair = _split_taproot_pair(template[3:-1])
+            if pair is None:
+                raise PolicyParseError('Taproot policies must be tr(KEY,TREE)')
+            internal_text, tree_text = pair
+            internal_key = Parser('pk_k(' + internal_text + ')').parse().value
+            script_tree = _parse_taproot_tree(tree_text)
+            leaves = tuple(_taproot_leaves(script_tree))
+            key_expressions = [internal_key]
+            for leaf in leaves:
+                # Size limits, before registration, as for P2WSH.
+                compile_miniscript(leaf, lambda *_: bytes(32), 0, 0, 'tr')
+                key_expressions.extend(iter_policy_keys(leaf))
+            # Across the whole tree, as for one P2WSH Miniscript.
+            check_key_expressions(key_expressions)
         else:
-            raise UnsupportedPolicyError('Only native SegWit (wsh) wallet policies are supported')
+            raise UnsupportedPolicyError('Wallet policies must use a top-level wsh or tr descriptor')
 
         if not 1 <= len(keys) <= MAX_KEYS:
             raise PolicyResourceError('Policy must contain between 1 and {} keys'.format(MAX_KEYS))
@@ -337,7 +451,28 @@ class MiniscriptPolicy:
         owned = tuple(owned_key_indexes)
         if len(owned) != 1 or owned[0] not in expected:
             raise PolicyParseError('Policies require exactly one Passport-owned policy key')
-        if _max_key_uses_per_path(miniscript, owned[0]) > 1:
+        if parsed_keys[owned[0]].fingerprint is None:
+            raise PolicyParseError("Passport's key needs its origin")
+        for index, key in enumerate(parsed_keys):
+            # validate_extended_keys() checks it's BIP341's unspendable point.
+            if key.fingerprint is None and not (
+                    context == 'tr' and internal_key.index == index and
+                    indexes.count(index) == 1):
+                raise PolicyParseError(
+                    'Only an unspendable Taproot internal key may come without its origin')
+        if context == 'tr' and parsed_keys[internal_key.index].fingerprint is None and \
+                not any(satisfiable(leaf) for leaf in leaves):
+            # With no key path, a leaf must be able to spend, as one path of a P2WSH
+            # policy must. No release registered a Taproot policy without this check.
+            raise PolicyTypeError('No spending path of this policy can ever be satisfied')
+        if context == 'wsh':
+            uses = _max_key_uses_per_path(miniscript, owned[0])
+        else:
+            # The key path and each leaf are separate ways to spend.
+            uses = 1 if internal_key.index == owned[0] else 0
+            for leaf in leaves:
+                uses = max(uses, _max_key_uses_per_path(leaf, owned[0]))
+        if uses > 1:
             raise PolicyParseError(
                 'A spending path cannot require more than one Passport signature')
         if key_names is None:
@@ -367,6 +502,9 @@ class MiniscriptPolicy:
         self.owned_key_indexes = owned
         self.miniscript = miniscript
         self.context = context
+        self.internal_key = internal_key
+        self.script_tree = script_tree
+        self.leaves = leaves
         self.key_names = names
         self.policy_id = self.calculate_id()
 
@@ -397,9 +535,13 @@ class MiniscriptPolicy:
                 node = chain.deserialize_node(key.xpub, AF_P2SH)
             except BaseException:
                 raise PolicyParseError('Extended public key could not be decoded for this network')
-            if node.depth() != len(key.path):
-                raise PolicyParseError('Extended key depth does not match its origin path')
             public_key = bytes(node.public_key())
+            if key.fingerprint is None:
+                # The only key allowed without an origin: an unspendable internal key.
+                if public_key != NUMS_PUBLIC_KEY:
+                    raise PolicyParseError('A key without its origin must be the unspendable NUMS key')
+            elif node.depth() != len(key.path):
+                raise PolicyParseError('Extended key depth does not match its origin path')
             if public_key in public_keys:
                 raise PolicyParseError('Extended public keys resolve to duplicate public keys')
             public_keys.add(public_key)
@@ -551,7 +693,7 @@ class MiniscriptPolicy:
             # AF_P2SH selects the standard xpub/tpub version rather than a
             # script-specific SLIP132 serialization.
             node = chain.deserialize_node(key.xpub, AF_P2SH)
-            if node.depth() != len(key.path):
+            if key.fingerprint is not None and node.depth() != len(key.path):
                 raise PolicyMismatchError('Extended key depth does not match its origin path')
             node.derive(branch, True)
             node.derive(address_index, True)
@@ -659,10 +801,43 @@ class MiniscriptPolicy:
             timelocks=policy_timelocks(self.miniscript),
             owned_signing_keys=owned_signing_keys)
 
+    def _derive_taproot(self, branch, index, chain, resolver):
+        from taproot import tagged_hash, taproot_tree_helper, tweak_internal_key
+        # x-only: tweak_internal_key() refuses any other size.
+        internal_key = bytes(resolver(self.internal_key.index,
+                                      self.internal_key.branches[branch], index))
+
+        def compile_tree(tree):
+            if isinstance(tree, list):
+                return [compile_tree(tree[0]), compile_tree(tree[1])]
+            return (TAPSCRIPT_LEAF_VERSION,
+                    compile_miniscript(tree, resolver, branch, index, 'tr'))
+
+        paths, merkle_root = taproot_tree_helper(compile_tree(self.script_tree))
+        try:
+            parity, output_key = tweak_internal_key(internal_key, merkle_root)
+        except ValueError:
+            raise PolicyMismatchError('Taproot internal key cannot be tweaked')
+        leaves = tuple(
+            TapLeafInfo(script,
+                        tagged_hash('TapLeaf', bytes([version]) + _compact_size(len(script)) + script),
+                        bytes([version | parity]) + internal_key + path)
+            for (version, script), path in paths)
+        script_pubkey = b'\x51\x20' + output_key
+        try:
+            address = chain.render_address(script_pubkey)
+        except AttributeError:  # Host tests may use a minimal chain stub.
+            address = None
+        return DerivedPolicyOutput(self.policy_id, branch, index, None, script_pubkey,
+                                   address, internal_key=internal_key,
+                                   merkle_root=merkle_root, leaves=leaves)
+
     def derive(self, branch, index, chain, key_resolver=None):
         if getattr(chain, 'ctype', None) != self.network:
             raise PolicyMismatchError('Policy network does not match the active network')
         resolver = key_resolver or self._resolver(chain)
+        if self.context == 'tr':
+            return self._derive_taproot(branch, index, chain, resolver)
         witness_script = compile_miniscript(
             self.miniscript, resolver, branch, index, 'wsh')
         digest = _sha256(witness_script)
