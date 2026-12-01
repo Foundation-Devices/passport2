@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Sign a Liana Taproot wallet policy's leaves, end to end.
+"""Sign Liana Taproot wallet policies end to end: leaves, and the key path.
 
 The policy is Liana's multisig with a recovery key: an unspendable internal key, a
 2-of-2 leaf, and a recovery leaf with Passport's own key at <2;3>. The PSBT spends its
@@ -17,7 +17,9 @@ from uio import BytesIO
 import common
 import history
 import stash
+from exceptions import FatalPSBTIssue
 from psbt import psbtObject
+from serializations import CTxIn, CTxInWitness, CTxOut, deser_compact_size
 from taproot import tagged_hash
 from tasks.double_check_psbt_change_task import double_check_psbt_change_task
 from tasks.sign_psbt_task import sign_psbt_task
@@ -82,6 +84,61 @@ TARGETS = (
      unhexlify('a16de54190b53fe94c3973b762ae5199ddd060f92d44bf77d482defb8323a06f'),
      unhexlify('015489ba6cf03ec254990d31a47941b55feac27eab80bc31b1e701e35daa6554')),
 )
+
+
+# Liana's single-key inheritance with Passport as the owner: its key is the internal
+# key, so Passport signs the key path. The output key and the BIP341 sighash are
+# embit's.
+KEY_PATH_DESCRIPTOR = (
+    "tr([71348c8a/48'/1'/0'/2']tpubDETqQA3MT5x9re3TS6pqNojJ1oKSJJnTZBkkBip2tayerCPF3JtvnuBzrTWRTX"
+    "sTs3dWcYwKi8BNwu6WPXNqsQFvpXpLT82eQD6dKiZrZ95/<0;1>/*,and_v(v:pk([0ebce71a/48'/1'/0'/2']tpub"
+    "DFctNo6HmnmRWwqT8RENV3dxMKBv9TsENuaLaHzdWJsMzkaEk1q9GcDMbaeN8XwBRv3YT82igkaoWUsvtEMNWngJhVLT"
+    "3HTDBgKJ6rjmpPx/<0;1>/*),older(52596)))#nxju0yp5"
+)
+KEY_PATH_PSBT_BASE64 = (
+    'cHNidP8BAH0CAAAAARN1kJkEPAmnRgogYct82/qWnRSe8qWyD39LPfB9zjAfAAAAAAD9////AoA4AQAAAAAAFgAUMdUt'
+    'VSK/Qi3zGOGTOijVdQbUum44SgAAAAAAACJRIHMKPr0Za/3XeqepeXXA6tNmMnP1YORuXofEBlKKxy/oAAAAAAABASug'
+    'hgEAAAAAACJRILjNO2bd8Sz/Bm6+Nrovk7peeehGjUCPUorCBmTVNuT4IhXBWqJDP0diEZqtxtkMYt/npv5XqNomu69n'
+    'Hdh2515OO/0oIDPy0AVvtVLXhfYbJaNEJiVp7iWxU4Et/waTytVUY2u3rQN0zQCywCEWWqJDP0diEZqtxtkMYt/npv5X'
+    'qNomu69nHdh2515OO/0dAHE0jIowAACAAQAAgAAAAIACAACAAAAAAAAAAAAhFjPy0AVvtVLXhfYbJaNEJiVp7iWxU4Et'
+    '/waTytVUY2u3PQEJgEcxspRyKKRAOVRnwlJoPxKR16MTniyYr6TOXQlEFA685xowAACAAQAAgAAAAIACAACAAAAAAAAA'
+    'AAABFyBaokM/R2IRmq3G2Qxi3+em/leo2ia7r2cd2HbnXk47/QEYIAmARzGylHIopEA5VGfCUmg/EpHXoxOeLJivpM5d'
+    'CUQUAAEGKgDAJyBPEh36KOmhuAyoYp31hxkTj1NYHLIcFuGBDV38NpULx60DdM0AsgABBSAfPh4do/hj3rnMSBmyacMV'
+    '+oVLWiE15pFlq+eSJb0xNSEHHz4eHaP4Y965zEgZsmnDFfqFS1ohNeaRZavnkiW9MTUdAHE0jIowAACAAQAAgAAAAIAC'
+    'AACAAQAAAAAAAAAhB08SHfoo6aG4DKhinfWHGROPU1gcshwW4YENXfw2lQvHPQE8RrPkLWLagtM9HuJAzOXEf/zIsgc3'
+    'Cln9Hwfcqe6ZYg685xowAACAAQAAgAAAAIACAACAAQAAAAAAAAABBioAwCcgTxId+ijpobgMqGKd9YcZE49TWByyHBbh'
+    'gQ1d/DaVC8etA3TNALIA'
+)
+OUTPUT_KEY = unhexlify('b8cd3b66ddf12cff066ebe36ba2f93ba5e79e8468d408f528ac20664d536e4f8')
+KEY_PATH_DIGEST = unhexlify('b7cc2d71329e72602442d73b574d773b1156e7c091fc862576188fb610af12cd')
+
+# The same policy, two inputs: receive index 0 arrives with its key path signature,
+# made by embit, and receive index 1 is Passport's to sign. Each input's output key
+# and BIP341 sighash are embit's.
+FINALIZE_PSBT_BASE64 = (
+    'cHNidP8BAHsCAAAAAhGZYX0QxaxyKILtfMOF26/WS6Z35cGf/0Ii37t6EbW8AAAAAAD9////+aA0BURbmMp1bXc+ZVpp'
+    'daC9PBwGngKtFAaNTXcvY4MBAAAAAP3///8BKJQCAAAAAAAWABQx1S1VIr9CLfMY4ZM6KNV1BtS6bgAAAAAAAQEroIYB'
+    'AAAAAAAiUSC4zTtm3fEs/wZuvja6L5O6XnnoRo1Aj1KKwgZk1Tbk+CIVwVqiQz9HYhGarcbZDGLf56b+V6jaJruvZx3Y'
+    'dudeTjv9KCAz8tAFb7VS14X2GyWjRCYlae4lsVOBLf8Gk8rVVGNrt60DdM0AssAhFlqiQz9HYhGarcbZDGLf56b+V6ja'
+    'JruvZx3YdudeTjv9HQBxNIyKMAAAgAEAAIAAAACAAgAAgAAAAAAAAAAAIRYz8tAFb7VS14X2GyWjRCYlae4lsVOBLf8G'
+    'k8rVVGNrtz0BCYBHMbKUciikQDlUZ8JSaD8SkdejE54smK+kzl0JRBQOvOcaMAAAgAEAAIAAAACAAgAAgAAAAAAAAAAA'
+    'ARcgWqJDP0diEZqtxtkMYt/npv5XqNomu69nHdh2515OO/0BGCAJgEcxspRyKKRAOVRnwlJoPxKR16MTniyYr6TOXQlE'
+    'FAETQPlkXFsnLlV9W9pZoezaoj6S4NSyuUj4gJzoWhEzN037+pdYQxPj+TCzbBgaUED3wxSo/tFyrZH58YOcPgTBiw8A'
+    'AQErcBEBAAAAAAAiUSDtuuOinHrB2pqU18BVU+5t/D0K79rq5xeZqN9sy/zrZCIVwEPerSG02NCegVnd9ykpBOTlaSa+'
+    'McsUqk1s9b9AHehlKCCnFGyZSuBpWD7sVe0/FaV8IjVb0UTbBMLtbgcztOS5za0DdM0AssAhFkPerSG02NCegVnd9ykp'
+    'BOTlaSa+McsUqk1s9b9AHehlHQBxNIyKMAAAgAEAAIAAAACAAgAAgAAAAAABAAAAIRanFGyZSuBpWD7sVe0/FaV8IjVb'
+    '0UTbBMLtbgcztOS5zT0Ba2ObqZbU5zsc5ZUmzzpDqOX73tRx5fnoYyHJU9J8co0OvOcaMAAAgAEAAIAAAACAAgAAgAAA'
+    'AAABAAAAARcgQ96tIbTY0J6BWd33KSkE5OVpJr4xyxSqTWz1v0Ad6GUBGCBrY5upltTnOxzllSbPOkOo5fve1HHl+ehj'
+    'IclT0nxyjQAA'
+)
+FINALIZE_INPUTS = (
+    (OUTPUT_KEY,
+     unhexlify('bad4bfa36e8f70f5b0f55625228050277a548e0f602434bc0b1b45d8ce045c2e')),
+    (unhexlify('edbae3a29c7ac1da9a94d7c05553ee6dfc3d0aefdaeae71799a8df6ccbfceb64'),
+     unhexlify('84e513aaae5259e0434f5614cb50e52eaebd6207f7953c2829f5cfe60c71e965')),
+)
+PRESIGNED = unhexlify('f9645c5b272e557d5bda59a1ecdaa23e92e0d4b2b948f8809ce85a1133374dfb'
+                      'fa97584313e3f930b36c181a5040f7c314a8fed172ad91f9f1839c3e04c18b0f')
 
 FIELD = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -220,6 +277,96 @@ async def run_test():
     assert not parsed.is_complete()
 
 
+async def run_key_path_test():
+    policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
+    common.settings.set('wallet_policies', [policy.serialize()])
+    results = []
+
+    async def done(error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    original_values = stash.SensitiveValues
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = AccountSecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        parsed = psbtObject.read_psbt(BytesIO(a2b_base64(KEY_PATH_PSBT_BASE64)))
+        await parsed.validate()
+        parsed.consider_inputs()
+        parsed.consider_keys()
+        parsed.consider_outputs()
+        assert parsed.outputs[1].is_change
+        # Only the key path: Passport isn't in the heir's leaf.
+        plan = parsed.inputs[0].policy_spend_plan
+        assert [leaf for _, _, leaf in plan.targets] == [None]
+        await sign_psbt_task(done, parsed)
+    finally:
+        stash.SensitiveValues = original_values
+        history.OutptValueCache = original_cache
+    assert results == [(None, None)], results
+
+    signature = parsed.inputs[0].tap_key_sig
+    assert len(signature) == 64
+    # Tweaked with the policy's merkle root: valid for the output key itself.
+    assert bip340_verify(OUTPUT_KEY, KEY_PATH_DIGEST, signature)
+    assert parsed.inputs[0].added_tap_script_sigs == {}
+    # A key path signature completes the input, so the transaction can be finalized.
+    assert parsed.is_complete()
+
+
+async def run_finalize_test():
+    # The final transaction keeps the signature an input arrived with, read from
+    # flash, beside the one Passport adds.
+    policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
+    common.settings.set('wallet_policies', [policy.serialize()])
+    results = []
+
+    async def done(error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    original_values = stash.SensitiveValues
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = AccountSecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        parsed = psbtObject.read_psbt(BytesIO(a2b_base64(FINALIZE_PSBT_BASE64)))
+        await parsed.validate()
+        parsed.consider_inputs()
+        parsed.consider_keys()
+        parsed.consider_outputs()
+        assert parsed.presigned_inputs == {0}
+        assert parsed.inputs[0].policy_spend_plan is None
+        assert [leaf for _, _, leaf in parsed.inputs[1].policy_spend_plan.targets] == [None]
+        await sign_psbt_task(done, parsed)
+        assert results == [(None, None)], results
+        assert parsed.is_complete()
+        out = BytesIO()
+        parsed.finalize(out)
+    finally:
+        stash.SensitiveValues = original_values
+        history.OutptValueCache = original_cache
+
+    fd = BytesIO(out.getvalue())
+    # Version, then the witness marker and flag.
+    assert fd.read(6)[4:] == b'\x00\x01'
+    for _ in range(deser_compact_size(fd)):
+        CTxIn().deserialize(fd)
+    for _ in range(deser_compact_size(fd)):
+        CTxOut().deserialize(fd)
+    signatures = []
+    for _ in FINALIZE_INPUTS:
+        witness = CTxInWitness()
+        witness.deserialize(fd)
+        assert len(witness.scriptWitness.stack) == 1, witness
+        signatures.append(witness.scriptWitness.stack[0])
+    # Only the lock time is left.
+    assert len(fd.read()) == 4
+    assert signatures[0] == PRESIGNED
+    for (output_key, digest), signature in zip(FINALIZE_INPUTS, signatures):
+        assert len(signature) == 64
+        assert bip340_verify(output_key, digest, signature)
+
+
 def read_compact_size(raw, pos):
     first = raw[pos]
     if first < 0xfd:
@@ -228,8 +375,9 @@ def read_compact_size(raw, pos):
     return int.from_bytes(raw[pos + 1:pos + 1 + size], 'little'), pos + 1 + size
 
 
-def without_leaf_scripts(raw):
-    # The same PSBT without its PSBT_IN_TAP_LEAF_SCRIPT entries: no leaf is given.
+def edit_entries(raw, key_type, edit):
+    # The same PSBT with each entry of this key type given the value edit() returns
+    # for it, or dropped where that is None. New values are shorter than 0xfd bytes.
     out = bytearray(raw[:5])
     pos = 5
     while pos < len(raw):
@@ -239,12 +387,51 @@ def without_leaf_scripts(raw):
             # The end of a map.
             out.append(0)
             continue
-        key_type = raw[pos]
-        value_len, pos = read_compact_size(raw, pos + key_len)
+        key_end = pos + key_len
+        value_len, pos = read_compact_size(raw, key_end)
+        value = raw[pos:pos + value_len]
         pos += value_len
-        if key_type != 0x15:
+        if raw[key_end - key_len] != key_type:
             out.extend(raw[start:pos])
+            continue
+        value = edit(value)
+        if value is not None:
+            out.extend(raw[start:key_end])
+            out.append(len(value))
+            out.extend(value)
     return bytes(out)
+
+
+def without_leaf_scripts(raw):
+    # The same PSBT without its PSBT_IN_TAP_LEAF_SCRIPT entries: no leaf is given.
+    return edit_entries(raw, 0x15, lambda value: None)
+
+
+async def run_tap_key_sig_length_test():
+    # BIP371 key path signatures are 64 bytes, or 65 with a sighash type. The
+    # signature the first input arrives with is refused at any other length.
+    policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
+    common.settings.set('wallet_policies', [policy.serialize()])
+    raw = a2b_base64(FINALIZE_PSBT_BASE64)
+    original_values = stash.SensitiveValues
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = AccountSecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        for length in (63, 65, 66):
+            changed = edit_entries(raw, 0x13, lambda value: (value + b'\x01\x01')[:length])
+            assert len(changed) == len(raw) + length - 64
+            parsed = psbtObject.read_psbt(BytesIO(changed))
+            try:
+                await parsed.validate()
+            except FatalPSBTIssue as error:
+                assert length != 65 and str(error).startswith('Input #0: '), (length, error)
+            else:
+                assert length == 65, length
+                assert parsed.inputs[0].fully_signed
+    finally:
+        stash.SensitiveValues = original_values
+        history.OutptValueCache = original_cache
 
 
 async def run_no_leaf_given_test():
@@ -273,6 +460,9 @@ async def run_no_leaf_given_test():
 
 async def run_all():
     await run_test()
+    await run_key_path_test()
+    await run_finalize_test()
+    await run_tap_key_sig_length_test()
     await run_no_leaf_given_test()
 
 
