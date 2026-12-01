@@ -41,8 +41,17 @@ async def double_check_psbt_change_task(on_done, psbt):
                     if (pubkey[1:] if taproot else pubkey) == oup.change_key:
                         good += 1
                 else:
-                    # Multisig: of the N paths, exactly one will be our key.
-                    for pubkey, subpath in (oup.subpaths or {}).items():
+                    # Multisig or a wallet policy: derive each of our keys in the
+                    # output's derivations. Under a Taproot policy, change is always
+                    # one of its own addresses, whose keys are x-only.
+                    policy = psbt.active_policy
+                    taproot = policy is not None and policy.context == 'tr'
+                    if taproot:
+                        entries = [(pubkey, subpath)
+                                   for pubkey, (subpath, _) in (oup.tap_subpaths or {}).items()]
+                    else:
+                        entries = (oup.subpaths or {}).items()
+                    for pubkey, subpath in entries:
                         if subpath[0] != psbt.my_xfp and subpath[0] != swab32(psbt.my_xfp):
                             continue
 
@@ -51,7 +60,8 @@ async def double_check_psbt_change_task(on_done, psbt):
                         node = sv.derive_path(skp)
 
                         # check the pubkey of this BIP32 node
-                        if pubkey == node.public_key():
+                        derived = node.public_key()
+                        if (derived[1:] if taproot else derived) == pubkey:
                             good += 1
 
                 if not good:

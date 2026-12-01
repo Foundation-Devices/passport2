@@ -5,8 +5,9 @@
 
 The policy is Liana's multisig with a recovery key: an unspendable internal key, a
 2-of-2 leaf, and a recovery leaf with Passport's own key at <2;3>. The PSBT spends its
-first receive address and gives both leaves, so Passport signs both. Each signature is
-checked with a BIP340 verifier written out below, against the sighash embit computed.
+first receive address, gives both leaves, and sends change to its first change address.
+Passport signs both leaves, and each signature is checked with a BIP340 verifier written
+out below, against the sighash embit computed.
 """
 
 import uasyncio
@@ -18,6 +19,7 @@ import history
 import stash
 from psbt import psbtObject
 from taproot import tagged_hash
+from tasks.double_check_psbt_change_task import double_check_psbt_change_task
 from tasks.sign_psbt_task import sign_psbt_task
 from wallet_policy import MiniscriptPolicy
 
@@ -49,27 +51,36 @@ XFP = unhexlify('71348c8a')
 CHAIN_CODE = unhexlify('6346be07ac18b92e369606863fc78e577e47d057671016300a2fe2dde98e5021')
 PRIVATE_KEY = unhexlify('c787c32832b204bbd7f58d2cc40fbbd30f3a2bda23bdb6389961369b090778d6')
 PSBT_BASE64 = (
-    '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'
+    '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'
 )
 # Passport's key in each leaf: x-only key, leaf hash, and the leaf's BIP342 sighash,
 # computed by embit.
 TARGETS = (
     (unhexlify('5aa2433f4762119aadc6d90c62dfe7a6fe57a8da26bbaf671dd876e75e4e3bfd'),
      unhexlify('d92607462ee2a9be6f98bb847ee53c2e0cfd7c96fea81b567c488ef940e2585f'),
-     unhexlify('95701ebe1a573c995a4c5c9580d5614b92cd5c55b8e84ec675cd3b6df4559756')),
+     unhexlify('ed1bb5867618dc873f7b9a19a1340080237daf44a47c8189e344a52d8372c76c')),
     (unhexlify('f1c83ad021ac5a7f03d9f1831cdf2f4a363020d3ff237f577fbff7c872017703'),
      unhexlify('a16de54190b53fe94c3973b762ae5199ddd060f92d44bf77d482defb8323a06f'),
-     unhexlify('93e7b603a2967c0363f1668d047d0e854899fb04f9721fe97d2b9f34682aa47b')),
+     unhexlify('015489ba6cf03ec254990d31a47941b55feac27eab80bc31b1e701e35daa6554')),
 )
 
 FIELD = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
@@ -172,6 +183,16 @@ async def run_test():
         parsed.consider_keys()
         parsed.consider_outputs()
         assert parsed.active_policy.policy_id == policy.policy_id
+        # The policy's own change address, with its tree, is change.
+        assert not parsed.outputs[0].is_change
+        assert parsed.outputs[1].is_change and parsed.outputs[1].policy_branch == 1
+        checks = []
+
+        async def checked(error_msg, error_code):
+            checks.append((error_msg, error_code))
+
+        await double_check_psbt_change_task(checked, parsed)
+        assert checks == [(None, None)], checks
         plan = parsed.inputs[0].policy_spend_plan
         assert [(xonly, leaf) for _, xonly, leaf in plan.targets] == [
             (xonly, leaf) for xonly, leaf, _ in TARGETS]

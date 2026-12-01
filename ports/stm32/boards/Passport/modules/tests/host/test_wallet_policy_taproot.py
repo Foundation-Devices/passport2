@@ -536,6 +536,49 @@ def test_signing_review_of_an_unusable_leaf_leaves_the_other_paths_open(monkeypa
     assert 'reject' not in pages[0] and 'Rebuild' not in pages[0]
 
 
+def output_fields(registered, branch, index):
+    # A coordinator's BIP371 fields for one of the policy's own outputs.
+    derived, expected, _ = registered._derive_taproot_with_paths(branch, index, Chain())
+    tap_subpaths = {xonly: (list(path), sorted(hashes)) for xonly, (path, hashes) in expected.items()}
+    tree = b''
+    for leaf in derived.leaves:
+        depth = (len(leaf.control_block) - 33) // 32
+        tree += bytes([depth, 0xc0, len(leaf.script)]) + leaf.script
+    return derived, tap_subpaths, tree
+
+
+@pytest.mark.parametrize('name', sorted(SHAPES))
+def test_taproot_change_matches_its_own_address(name):
+    registered = policy(name)
+    _, _, owner = SHAPES[name]
+    owner_key = registered.keys[owner].canonical()
+    derived, tap_subpaths, tree = output_fields(registered, 1, 9)
+    matched = registered.match_taproot_change(
+        tap_subpaths, derived.script_pubkey, derived.internal_key, tree, Chain(), xfp(owner_key))
+    assert (matched.branch, matched.index) == (1, 9)
+
+    # The receive branch matches too, but isn't change.
+    derived, tap_subpaths, _ = output_fields(registered, 0, 9)
+    matched = registered.match_taproot_change(
+        tap_subpaths, derived.script_pubkey, None, None, Chain(), xfp(owner_key))
+    assert matched.branch == 0
+
+
+def test_taproot_change_must_match_exactly():
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, tree = output_fields(registered, 1, 9)
+    with pytest.raises(PolicyMismatchError, match='tree'):
+        registered.match_taproot_change(tap_subpaths, derived.script_pubkey, None,
+                                        tree[:-1] + b'\x00', Chain(), xfp(A))
+    with pytest.raises(PolicyMismatchError):
+        registered.match_taproot_change(tap_subpaths, derived.script_pubkey, bytes(32),
+                                        None, Chain(), xfp(A))
+    other = dict(tap_subpaths)
+    other[bytes(32)] = ([xfp(C), 0x80000030, 1, 9], [])
+    with pytest.raises(PolicyMismatchError):
+        registered.match_taproot_change(other, derived.script_pubkey, None, None, Chain(), xfp(A))
+
+
 @pytest.mark.parametrize('name', ['multisig with a recovery key', 'decaying multisig',
                                   'expanding multisig'])
 def test_taproot_multisig_leaves_show_their_threshold_and_signers(name):
