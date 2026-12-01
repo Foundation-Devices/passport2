@@ -173,32 +173,37 @@ class SignPsbtCommonFlow(Flow):
             self.goto(self.sign_transaction, save_curr=False)
             return
 
-        from policy_display import compatible_path_indexes
-        compatible_sets = []
+        from policy_display import compatible_path_indexes, signed_path_indexes
+        from psbt import seq_to_str
+        # Inputs by the spending paths Passport's signatures allow in them: those whose
+        # timelocks the transaction meets. A Taproot signature is for one leaf or the
+        # key path, so there only those the input's plan signs, and the paths it signs
+        # but this transaction can't use.
+        groups = {}
         for input_index, txin in self.psbt.input_iter():
             plan = self.psbt.inputs[input_index].policy_spend_plan
             if plan and plan.policy_id == policy.policy_id:
-                compatible_sets.append(compatible_path_indexes(
-                    policy, self.psbt.txn_version, self.psbt.lock_time,
-                    txin.nSequence))
-        compatible = None
-        warning = None
-        if not compatible_sets:
-            warning = ('Spending paths could not be checked for this transaction. '
-                       'The following pages describe the full wallet policy.')
-        elif any(not paths for paths in compatible_sets):
-            compatible = ()
-        elif all(paths == compatible_sets[0] for paths in compatible_sets):
-            compatible = compatible_sets[0]
-        else:
-            warning = 'Inputs allow different spending paths. The following pages describe the full wallet policy.'
+                leaves = plan.leaves if policy.context == 'tr' else None
+                compatible = compatible_path_indexes(
+                    policy, self.psbt.txn_version, self.psbt.lock_time, txin.nSequence, leaves)
+                unusable = () if leaves is None else tuple(
+                    index for index in signed_path_indexes(policy, leaves) if index not in compatible)
+                groups.setdefault((compatible, unusable), []).append(input_index + 1)
 
         from flows import SeriesOfPagesFlow
         from pages import LongTextPage
-        if warning:
-            texts = (warning,) + policy.format_review_pages()
+        if not groups:
+            texts = ('Spending paths could not be checked for this transaction. '
+                     'The following pages describe the full wallet policy.',) + policy.format_review_pages()
         else:
-            texts = policy.format_signing_pages(compatible)
+            texts = []
+            for paths in sorted(groups):
+                numbers = groups[paths]
+                for text in policy.format_signing_pages(*paths):
+                    if len(groups) > 1:
+                        text = '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, '{} {}'.format(
+                            'Inputs' if len(numbers) > 1 else 'Input', seq_to_str(numbers))), text)
+                    texts.append(text)
         page_args = [{
             'card_header': {'title': 'Policy transaction'},
             'text': text,

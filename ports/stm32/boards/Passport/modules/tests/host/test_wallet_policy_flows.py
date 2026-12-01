@@ -32,23 +32,15 @@ def flow_method(filename, class_name, method_name):
     tree = ast.parse((MODULES / 'flows' / filename).read_text())
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
     method = next(node for node in cls.body if isinstance(node, ast.AsyncFunctionDef) and node.name == method_name)
-    namespace = {'gc': gc}
+    # The module's own imports that the method uses. Highlighting is left out.
+    namespace = {'gc': gc, 'recolor': lambda color, text: text, 'HIGHLIGHT_TEXT_HEX': None}
     exec(compile(ast.Module(body=[method], type_ignores=[]), filename, 'exec'), namespace)
     return namespace[method_name]
 
 
-@pytest.mark.parametrize('compatible_sets,expected', [
-    ([], 'could not be checked'),
-    ([()], 'The network will reject it'),
-    ([(0,), ()], 'The network will reject it'),
-    ([(0,), (1,)], 'Inputs allow different spending paths'),
-    ([(0,), (0,)], 'Spend now (1-of-1)'),
-])
-def test_authorization_preserves_path_results(monkeypatch, compatible_sets, expected):
-    import policy_display
-    policy = MiniscriptPolicy('Test', 'BTC', 'wsh(pk(@0/**))', (KEY_INFO,), (0,))
-    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq:
-                        compatible_sets[seq])
+def authorization_pages(monkeypatch, policy, plans, sequences):
+    """The pages the signing review of a policy shows, for inputs with these spend
+    plans and sequence numbers. It must go on to signing."""
     pages = []
 
     class Series:
@@ -61,20 +53,42 @@ def test_authorization_preserves_path_results(monkeypatch, compatible_sets, expe
 
     monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(SeriesOfPagesFlow=Series))
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=object))
+    # psbt.seq_to_str(), without the rest of psbt.py.
+    monkeypatch.setitem(sys.modules, 'psbt', SimpleNamespace(
+        seq_to_str=lambda seq: ', '.join(str(i) for i in sorted(seq))))
     states = []
     flow = SimpleNamespace(psbt=SimpleNamespace(
         active_policy=policy, txn_version=2, lock_time=0,
-        inputs=[SimpleNamespace(policy_spend_plan=SimpleNamespace(policy_id=policy.policy_id))
-                for _ in compatible_sets],
-        input_iter=lambda: enumerate(SimpleNamespace(nSequence=i) for i in range(len(compatible_sets)))),
+        inputs=[SimpleNamespace(policy_spend_plan=plan) for plan in plans],
+        input_iter=lambda: enumerate(SimpleNamespace(nSequence=sequence) for sequence in sequences)),
         sign_transaction='sign', goto=states.append)
     asyncio.run(flow_method('sign_psbt_common_flow.py', 'SignPsbtCommonFlow', 'show_policy_authorization')(flow))
-    assert expected in '\n'.join(pages)
     assert states == ['sign']
-    if not compatible_sets or compatible_sets == [(0,), (1,)]:
-        assert 'Policy Name' in '\n'.join(pages[1:])
-    if any(not paths for paths in compatible_sets):
-        assert 'Spend now (1-of-1)' not in '\n'.join(pages)
+    return pages
+
+
+@pytest.mark.parametrize('compatible_sets,expected', [
+    ([], 'could not be checked'),
+    ([()], 'The network will reject it'),
+    ([(0,), ()], 'The network will reject it'),
+    ([(0,), (1,)], 'After about 1 day'),
+    ([(0,), (0,)], 'Spend now (1-of-1)'),
+])
+def test_authorization_preserves_path_results(monkeypatch, compatible_sets, expected):
+    import policy_display
+    policy = MiniscriptPolicy('Test', 'BTC', 'wsh(or_d(pk(@0/<0;1>/*),and_v(v:pk(@0/<2;3>/*),older(144))))',
+                              (KEY_INFO,), (0,))
+    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq, leaves:
+                        compatible_sets[seq])
+    plans = [SimpleNamespace(policy_id=policy.policy_id) for _ in compatible_sets]
+    text = '\n'.join(authorization_pages(monkeypatch, policy, plans, range(len(compatible_sets))))
+    assert expected in text
+    assert ('Policy Name' in text) == (not compatible_sets)
+    # Inputs that allow different paths are shown apart, each with its own paths, also
+    # when one of them allows none.
+    assert ('Input 1' in text and 'Input 2' in text) == (len(set(compatible_sets)) > 1)
+    if compatible_sets:
+        assert ('Spend now' in text) == any(0 in paths for paths in compatible_sets)
 
 
 @pytest.mark.parametrize('task_name,args', [
@@ -249,7 +263,7 @@ def test_policy_import_starts_with_wallet_name_prompt(monkeypatch, key_count):
 
     monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(Flow=Flow, SaveToMicroSDFlow=object))
     module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
-    policy = SimpleNamespace(keys=[None] * key_count, key_names=[''] * key_count,
+    policy = SimpleNamespace(keys=[SimpleNamespace(fingerprint="00000000")] * key_count, key_names=[''] * key_count,
                              owned_key_indexes=(0,))
     flow = module.ImportWalletPolicyFlow(policy)
     assert flow.state.__name__ == 'choose_name'

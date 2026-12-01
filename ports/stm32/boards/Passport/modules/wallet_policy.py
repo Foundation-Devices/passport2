@@ -628,6 +628,10 @@ class MiniscriptPolicy:
         lines = ['Technical details',
                  'Full descriptor\n' + self.full_descriptor()]
         for index, key in enumerate(self.keys):
+            if key.fingerprint is None:
+                lines.append('Key {} - Unspendable\nNo one can sign with this key\n{}'.format(
+                    index + 1, key.xpub))
+                continue
             if index in self.owned_key_indexes:
                 role = 'This Passport'
             elif self.key_names[index]:
@@ -638,7 +642,10 @@ class MiniscriptPolicy:
                 index + 1, role, key.fingerprint.upper(),
                 self._format_origin_path(key.path), key.xpub))
         from miniscript import policy_timelocks
-        for kind, value in policy_timelocks(self.miniscript):
+        timelocks = []
+        for node in (self.leaves if self.context == 'tr' else (self.miniscript,)):
+            timelocks.extend(policy_timelocks(node))
+        for kind, value in timelocks:
             if kind == 'older' and value & (1 << 22):
                 units = value & 0xffff
                 lines.append('older({}): {} x 512 = {} seconds'.format(value, units, units * 512))
@@ -663,9 +670,9 @@ class MiniscriptPolicy:
         from policy_display import format_confirmation
         return format_confirmation(self)
 
-    def format_signing_pages(self, compatible_indexes=None):
+    def format_signing_pages(self, compatible_indexes=None, unusable_indexes=()):
         from policy_display import format_signing_pages
-        return format_signing_pages(self, compatible_indexes)
+        return format_signing_pages(self, compatible_indexes, unusable_indexes)
 
     def rename(self, name):
         return MiniscriptPolicy(name, self.network, self.template, self.keys,
