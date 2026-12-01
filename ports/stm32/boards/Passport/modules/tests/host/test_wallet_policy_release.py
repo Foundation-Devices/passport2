@@ -1,5 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The removed experimental Taproot version also accepted a raw x-only internal key,
+# which BIP388 doesn't allow. Records and imports with one stay refused now that
+# Taproot policies are supported, without deleting what a user has stored.
 
 import os
 import json
@@ -11,7 +15,7 @@ MODULES = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 if MODULES not in sys.path:
     sys.path.insert(0, MODULES)
 
-from policy_errors import UnsupportedPolicyError  # noqa: E402
+from policy_errors import WalletPolicyError  # noqa: E402
 from policy_transport import decode_policy_transport  # noqa: E402
 from test_wallet_policy import DerivationChain, MockSettings, OwnedNode, KEY_INFO  # noqa: E402
 from descriptor import append_checksum  # noqa: E402
@@ -24,10 +28,8 @@ TEMPLATE = 'tr(79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,
 
 
 @pytest.fixture
-def experimental_policy():
-    # Historical experimental records must stay unavailable after removing
-    # their implementation, without deleting the user's stored data.
-    record = {'v': 1, 'id': 'unsupported-taproot-policy', 'n': 'Tap Recovery',
+def raw_key_policy():
+    record = {'v': 1, 'id': 'raw-internal-key-policy', 'n': 'Tap Recovery',
               'net': 'BTC', 't': TEMPLATE, 'k': [KEY_INFO], 'o': [0]}
     transport = json.dumps({'format': 'passport-wallet-policy', 'version': 1,
                             'name': record['n'], 'network': 'BTC',
@@ -37,20 +39,20 @@ def experimental_policy():
 
 
 @pytest.mark.parametrize('transport_kind', ['descriptor', 'json', 'bytes', 'bytearray'])
-def test_release_rejects_policy_import(experimental_policy, transport_kind):
-    descriptor, _, transport = experimental_policy
+def test_raw_internal_key_import_is_refused(raw_key_policy, transport_kind):
+    descriptor, _, transport = raw_key_policy
     payload = {'descriptor': descriptor, 'json': transport,
                'bytes': transport.encode(), 'bytearray': bytearray(transport.encode())}[transport_kind]
-    with pytest.raises(UnsupportedPolicyError, match='wsh'):
+    with pytest.raises(WalletPolicyError):
         decode_policy_transport(payload, DerivationChain(), MY_XFP,
                                 lambda path: OwnedNode(KEY_INFO.split(']')[1]))
 
 
-def test_release_rejects_backup_and_existing_records(experimental_policy):
-    _, record, _ = experimental_policy
-    with pytest.raises(UnsupportedPolicyError):
+def test_raw_internal_key_records_stay_unused(raw_key_policy):
+    _, record, _ = raw_key_policy
+    with pytest.raises(WalletPolicyError):
         MiniscriptPolicy.deserialize(record)
-    with pytest.raises(UnsupportedPolicyError):
+    with pytest.raises(WalletPolicyError):
         validate_backup_policy_records([record], '6738736c', None, None)
     settings = MockSettings()
     settings.set('wallet_policies', [record])
@@ -59,9 +61,3 @@ def test_release_rejects_backup_and_existing_records(experimental_policy):
     assert len(registry.invalid_records) == 1
     assert registry.get(record['id']) is None
     assert settings.get('wallet_policies') == [record]
-
-
-@pytest.mark.parametrize('template', [TEMPLATE, 'tr(@0/**,pk(@1/**))'])
-def test_taproot_policy_construction_is_unsupported(template):
-    with pytest.raises(UnsupportedPolicyError):
-        MiniscriptPolicy('Unsupported', 'BTC', template, [KEY_INFO], [0])

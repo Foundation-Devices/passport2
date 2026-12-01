@@ -549,12 +549,19 @@ def validate(node, context='wsh', require_signed=True, allow_hashlocks=False):
     if (info.locks & 4) and (info.locks & 8):
         raise UnsupportedPolicyError('Mixing height and time relative locks is not supported')
 
-    seen = set()
-    branches_by_key = {}
     for item in _walk(node):
         if item.kind in ('sha256', 'hash256', 'ripemd160', 'hash160') and not allow_hashlocks:
             raise UnsupportedPolicyError('Hashlock policies are not supported')
-    for key in iter_policy_keys(node):
+    check_key_expressions(iter_policy_keys(node))
+    return info
+
+
+def check_key_expressions(keys):
+    # BIP388: a key expression appears once, and one key's <M;N> steps don't overlap,
+    # so every derived key is in exactly one place.
+    seen = set()
+    branches_by_key = {}
+    for key in keys:
         ident = key.identity()
         if ident in seen:
             raise PolicyTypeError('A key expression is repeated in the policy')
@@ -564,7 +571,6 @@ def validate(node, context='wsh', require_signed=True, allow_hashlocks=False):
         if previous.intersection(branch_set):
             raise PolicyTypeError('Derivation branches overlap for key @{}'.format(key.index))
         branches_by_key[key.index] = previous.union(branch_set)
-    return info
 
 
 def _push_data(data):
