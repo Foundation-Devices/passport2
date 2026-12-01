@@ -597,9 +597,11 @@ class psbtOutputProxy(psbtProxy):
 
         # - must match expected address for this output, coming from unsigned txn
         addr_type, addr_or_pubkey, is_segwit = txo.get_address()
+        is_taproot = addr_type == 'p2tr'
+        taproot_policy = active_policy and active_policy.context == 'tr' and is_taproot
 
-        if active_policy and not (active_policy.context == 'wsh' and
-                                  addr_type == 'p2sh' and is_segwit):
+        if active_policy and not taproot_policy and not (active_policy.context == 'wsh' and
+                                                         addr_type == 'p2sh' and is_segwit):
             # Owning a destination key does not preserve the policy's spending
             # conditions. Only an exact policy match may be hidden as change.
             self.is_change = False
@@ -610,7 +612,6 @@ class psbtOutputProxy(psbtProxy):
         # in PSBT_OUT_BIP32_DERIVATION. Only the map for this output's script can make
         # it change. One of our keys in the other map is fraud: the change check could
         # otherwise derive that key, while the output pays a different one.
-        is_taproot = addr_type == 'p2tr'
         if is_taproot:
             keys = {pubkey: path for pubkey, (path, _) in (self.tap_subpaths or {}).items()}
             other_paths = (self.subpaths or {}).values()
@@ -619,6 +620,31 @@ class psbtOutputProxy(psbtProxy):
             other_paths = [path for path, _ in (self.tap_subpaths or {}).values()]
         if any(path and path[0] in (my_xfp, swab32(my_xfp)) for path in other_paths):
             raise FraudulentChangeOutput(out_idx, CHANGE_WRONG_ACCOUNT_TYPE)
+
+        if taproot_policy:
+            if len(keys) == 1 and not any(hashes for _, hashes in self.tap_subpaths.values()):
+                # One key in no leaf is a single-key Taproot address, not one of the
+                # policy's: shown like any other output.
+                self.is_change = False
+                return
+            # A Taproot policy's own address: its derivations must describe exactly
+            # an address the policy derives, or it's fraud. Change is its change
+            # branch.
+            from policy_errors import WalletPolicyError
+            try:
+                import chains
+                derived = active_policy.match_taproot_change(
+                    self.tap_subpaths, txo.scriptPubKey,
+                    self.get(self.tap_internal_key) if self.tap_internal_key else None,
+                    self.get(self.tap_tree) if self.tap_tree else None,
+                    chains.current_chain(), my_xfp)
+            except (WalletPolicyError, ValueError, TypeError, KeyError) as exc:
+                raise FraudulentChangeOutput(
+                    out_idx, "Wallet policy change output does not match: %s" % exc)
+            self.policy_branch = derived.branch
+            self.policy_address_index = derived.index
+            self.is_change = derived.branch == 1
+            return
 
         if len(keys) == 1:
             # p2pk, p2pkh, p2wpkh, p2tr cases

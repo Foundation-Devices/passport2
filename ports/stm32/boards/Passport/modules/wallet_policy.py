@@ -908,6 +908,25 @@ class MiniscriptPolicy:
             raise PolicyMismatchError('PSBT Taproot fields do not match the registered policy')
         return matches[0]
 
+    def match_taproot_change(self, tap_subpaths, script_pubkey, internal_key, tap_tree,
+                             chain, my_xfp):
+        """Match a Taproot output to an address of this policy, as for an input.
+
+        Its derivations must be exactly the policy's. The internal key and the
+        PSBT_OUT_TAP_TREE serialization are optional, and must match when given.
+        """
+        derived, _, _ = self.match_taproot_derivations(
+            tap_subpaths, {}, internal_key, None, script_pubkey, chain, my_xfp)
+        if tap_tree is not None:
+            expected = b''
+            for leaf in derived.leaves:
+                depth = (len(leaf.control_block) - 33) // 32
+                expected += bytes([depth, TAPSCRIPT_LEAF_VERSION]) + \
+                    _compact_size(len(leaf.script)) + leaf.script
+            if bytes(tap_tree) != expected:
+                raise PolicyMismatchError('PSBT Taproot tree does not match the registered policy')
+        return derived
+
     def make_taproot_spend_plan(self, input_index, tap_subpaths, leaf_scripts, internal_key,
                                 merkle_root, utxo_script_pubkey, chain, my_xfp, sighash_type,
                                 signed=()):
