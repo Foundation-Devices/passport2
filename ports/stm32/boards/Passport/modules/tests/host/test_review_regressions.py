@@ -484,7 +484,8 @@ def test_signing_node_is_wiped_when_deriving_it_fails(psbt_module, monkeypatch, 
 
     xfp = 0x12345678
     inp = types.SimpleNamespace(is_multisig=False, required_key=b'key', tap_subpaths={},
-                                subpaths={b'key': [xfp, 84 | 0x80000000, 0, 5]})
+                                subpaths={b'key': [xfp, 84 | 0x80000000, 0, 5]},
+                                policy_spend_plan=None)
     get_signing_node = types.MethodType(psbt_module.psbtInputProxy.get_signing_node, inp)
     with pytest.raises(MemoryError):
         get_signing_node(Values(), xfp, 0, {})
