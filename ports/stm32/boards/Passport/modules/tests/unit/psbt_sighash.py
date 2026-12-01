@@ -122,7 +122,7 @@ class MockInputProxy:
         self.sighash = sighash
         self.subpaths = {}
         self.tap_subpaths = {b'\x02' * 32: None} if taproot else {}
-        self.tap_key_sig = None
+        self._tap_key_sig_raw = None
         self.part_sig = {}
         self.utxo = None
         self.fully_signed = None
