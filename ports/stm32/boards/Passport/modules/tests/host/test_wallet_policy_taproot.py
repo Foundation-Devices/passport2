@@ -26,7 +26,7 @@ from embit.networks import NETWORKS  # noqa: E402
 from embit.script import Script  # noqa: E402
 
 import host_taproot  # noqa: E402
-from policy_errors import (PolicyParseError, PolicyResourceError,  # noqa: E402
+from policy_errors import (PolicyMismatchError, PolicyParseError, PolicyResourceError,  # noqa: E402
                            PolicyTypeError)
 from wallet_policy import (MiniscriptPolicy, NUMS_PUBLIC_KEY,  # noqa: E402
                            format_policy_descriptor)
@@ -214,3 +214,185 @@ def test_key_without_origin_in_a_leaf_is_not_converted():
     template, keys = descriptor_to_policy_template(descriptor)
     with pytest.raises(PolicyParseError):
         MiniscriptPolicy('Liana', 'TBTC', template, keys, (0,))
+
+
+def xfp(key_info):
+    return int.from_bytes(bytes.fromhex(key_info[1:9]), 'little')
+
+
+def psbt_fields(registered, branch, index, given=None):
+    # A PSBT input's BIP371 fields as a coordinator fills them for this address: every
+    # key with an origin, at its path and with its leaves, and the leaf scripts given.
+    derived, expected, _ = registered._derive_taproot_with_paths(branch, index, Chain())
+    tap_subpaths = {xonly: (list(path), sorted(hashes)) for xonly, (path, hashes) in expected.items()}
+    leaves = derived.leaves if given is None else [derived.leaves[at] for at in given]
+    leaf_scripts = {leaf.control_block: leaf.script + b'\xc0' for leaf in leaves}
+    return derived, tap_subpaths, leaf_scripts
+
+
+def plan_for(registered, owner, derived, tap_subpaths, leaf_scripts, sighash=0,
+             internal_key=None, merkle_root=None, signed=()):
+    return registered.make_taproot_spend_plan(
+        3, tap_subpaths, leaf_scripts, internal_key, merkle_root, derived.script_pubkey,
+        Chain(), xfp(owner), sighash, signed)
+
+
+def test_plan_signs_each_given_leaf_with_passports_key():
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts,
+                    internal_key=derived.internal_key, merkle_root=derived.merkle_root)
+    assert plan.script_context == 'p2tr' and plan.branch == 0 and plan.address_index == 5
+    # Passport's key in the primary leaf at <0;1>, and in the recovery leaf at <2;3>.
+    assert [(list(path[-2:]), leaf) for path, _, leaf in plan.targets] == [
+        ([0, 5], derived.leaves[0].leaf_hash), ([2, 5], derived.leaves[1].leaf_hash)]
+    assert plan.leaves == (0, 1)
+    assert plan.assert_taproot_scope(3, tap_subpaths, derived.script_pubkey, 0)
+
+    # Only the leaves the PSBT gives are signed.
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5, given=[1])
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts, sighash=1)
+    assert [leaf for _, _, leaf in plan.targets] == [derived.leaves[1].leaf_hash]
+    assert plan.leaves == (1,)
+
+
+def test_plan_leaves_out_the_signatures_the_psbt_has():
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    full = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    # The PSBT_IN_TAP_SCRIPT_SIG keys: x-only key, then leaf hash.
+    signed = {xonly + leaf: b'\x01' * 64 for _, xonly, leaf in full.targets[:1]}
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts, signed=signed)
+    assert plan.targets == full.targets[1:] and plan.leaves == (1,)
+    # Another key's signature in a leaf doesn't count.
+    other = next(xonly for xonly, (path, _) in tap_subpaths.items() if path[0] == xfp(B))
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts,
+                    signed={other + derived.leaves[0].leaf_hash: b'\x01' * 64})
+    assert plan.targets == full.targets
+    # Nothing left to sign: the input is left to the other signers.
+    signed = {xonly + leaf: b'\x01' * 64 for _, xonly, leaf in full.targets}
+    assert plan_for(registered, A, derived, tap_subpaths, leaf_scripts, signed=signed) is None
+
+
+def test_plan_signs_the_key_path_when_passport_owns_the_internal_key():
+    registered = policy('Passport in the key path and a recovery leaf')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 1, 2)
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    assert [(list(path[-2:]), leaf) for path, _, leaf in plan.targets] == [
+        ([1, 2], None), ([3, 2], derived.leaves[1].leaf_hash)]
+    assert plan.leaves == (None, 1)
+    assert plan.merkle_root == derived.merkle_root and plan.internal_key == derived.internal_key
+
+    # The heir signs only its leaf, never the key path.
+    heir = policy('inheritance, Passport the heir')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(heir, 0, 0)
+    plan = plan_for(heir, B, derived, tap_subpaths, leaf_scripts)
+    assert [leaf for _, _, leaf in plan.targets] == [derived.leaves[0].leaf_hash]
+    # No leaf given: the input is still the policy's, but there's nothing to sign.
+    derived, tap_subpaths, _ = psbt_fields(heir, 0, 0)
+    assert plan_for(heir, B, derived, tap_subpaths, {}) is None
+
+
+def test_passports_keys_at_two_addresses_are_refused_before_deriving(monkeypatch):
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    _, other, _ = psbt_fields(registered, 0, 6)
+    tap_subpaths.update((key, entry) for key, entry in other.items() if entry[0][0] == xfp(A))
+    derivations = []
+    original = MiniscriptPolicy._derive_taproot_with_paths
+
+    def counted(self, *args):
+        derivations.append(args)
+        return original(self, *args)
+
+    monkeypatch.setattr(MiniscriptPolicy, '_derive_taproot_with_paths', counted)
+    with pytest.raises(PolicyMismatchError):
+        plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    assert derivations == []
+
+
+def mutate(name, change):
+    registered = policy(name)
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    fields = {'tap_subpaths': tap_subpaths, 'leaf_scripts': leaf_scripts,
+              'internal_key': None, 'merkle_root': None, 'sighash': 0,
+              'script_pubkey': derived.script_pubkey}
+    change(fields, derived)
+    return registered.make_taproot_spend_plan(
+        3, fields['tap_subpaths'], fields['leaf_scripts'], fields['internal_key'],
+        fields['merkle_root'], fields['script_pubkey'], Chain(), xfp(A), fields['sighash'])
+
+
+def flip_parity(fields, derived):
+    block, script = next(iter(fields['leaf_scripts'].items()))
+    del fields['leaf_scripts'][block]
+    fields['leaf_scripts'][bytes([block[0] ^ 1]) + block[1:]] = script
+
+
+def other_leaf(fields, derived):
+    block = derived.leaves[0].control_block
+    fields['leaf_scripts'][block] = b'\x51' + b'\xc0'
+
+
+def leaf_version(fields, derived):
+    block = derived.leaves[0].control_block
+    fields['leaf_scripts'][block] = derived.leaves[0].script + b'\xc2'
+
+
+def extra_derivation(fields, derived):
+    fields['tap_subpaths'][bytes(32)] = ([xfp(C), 0x80000030, 0, 0], [])
+
+
+def missing_derivation(fields, derived):
+    for xonly, (path, _) in list(fields['tap_subpaths'].items()):
+        if path[0] == xfp(B):
+            del fields['tap_subpaths'][xonly]
+            return
+
+
+def missing_leaf_hash(fields, derived):
+    for xonly, (path, hashes) in fields['tap_subpaths'].items():
+        if hashes:
+            fields['tap_subpaths'][xonly] = (path, hashes[1:])
+            return
+
+
+def set_field(name, value):
+    def change(fields, derived):
+        fields[name] = value(derived) if callable(value) else value
+    return change
+
+
+@pytest.mark.parametrize('change', [
+    set_field('script_pubkey', lambda derived: b'\x51\x20' + bytes(32)),
+    set_field('internal_key', bytes(32)),
+    set_field('merkle_root', bytes(32)),
+    flip_parity, other_leaf, leaf_version, extra_derivation, missing_derivation,
+    missing_leaf_hash,
+], ids=['output', 'internal key', 'merkle root', 'parity', 'unknown leaf', 'leaf version',
+        'extra derivation', 'missing derivation', 'leaf hashes'])
+def test_taproot_input_must_match_exactly(change):
+    with pytest.raises(PolicyMismatchError):
+        mutate('multisig with a recovery key', change)
+
+
+@pytest.mark.parametrize('sighash', [2, 3, 0x81])
+def test_taproot_policy_signs_only_default_or_all(sighash):
+    with pytest.raises(PolicyMismatchError, match='SIGHASH'):
+        mutate('multisig with a recovery key', set_field('sighash', sighash))
+
+
+def test_scope_is_checked_again_before_signing():
+    registered = policy('multisig with a recovery key')
+    derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 0, 5)
+    plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
+    path, xonly, leaf = plan.targets[0]
+    changed = dict(tap_subpaths)
+    changed[xonly] = (list(path[:-1]) + [6], tap_subpaths[xonly][1])
+    with pytest.raises(ValueError, match='derivation changed'):
+        plan.assert_taproot_scope(3, changed, derived.script_pubkey, 0)
+    changed[xonly] = (list(path), [])
+    with pytest.raises(ValueError, match='leaf changed'):
+        plan.assert_taproot_scope(3, changed, derived.script_pubkey, 0)
+    with pytest.raises(ValueError, match='sighash'):
+        plan.assert_taproot_scope(3, tap_subpaths, derived.script_pubkey, 1)

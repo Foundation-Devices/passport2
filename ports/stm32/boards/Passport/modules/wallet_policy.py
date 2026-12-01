@@ -672,10 +672,19 @@ class MiniscriptPolicy:
                                 self.owned_key_indexes, names)
 
     def _key_expressions(self):
-        return iter_policy_keys(self.miniscript)
+        if self.context != 'tr':
+            return list(iter_policy_keys(self.miniscript))
+        expressions = [self.internal_key]
+        for leaf in self.leaves:
+            expressions.extend(iter_policy_keys(leaf))
+        return expressions
 
-    def _resolver(self, chain):
+    def _resolver(self, chain, derived=None):
+        # With a dict, also records each key by (key index, branch): each is derived
+        # once, and a key that two expressions derive is refused.
         def resolve(key_index, branch, address_index):
+            if derived is not None and (key_index, branch) in derived:
+                return derived[(key_index, branch)]
             from public_constants import AF_P2SH
             key = self.keys[key_index]
             # AF_P2SH selects the standard xpub/tpub version rather than a
@@ -686,49 +695,44 @@ class MiniscriptPolicy:
             node.derive(branch, True)
             node.derive(address_index, True)
             public_key = bytes(node.public_key())
-            return public_key if self.context == 'wsh' else public_key[1:]
+            if self.context != 'wsh':
+                public_key = public_key[1:]
+            if derived is not None:
+                if public_key in derived.values():
+                    raise PolicyMismatchError('Policy derives a repeated public key')
+                derived[(key_index, branch)] = public_key
+            return public_key
         return resolve
 
-    def _derive_with_paths(self, branch, index, chain):
-        """Derive the script and the exact PSBT derivation map it requires."""
-        from public_constants import AF_P2SH
+    def _derive_with_paths(self, branch, index, chain, derived=None):
+        """Derive the output and the exact PSBT derivation map it requires: each key
+        with an origin mapped to its path, and to its key index."""
+        if derived is None:
+            derived = {}
+        output = self.derive(branch, index, chain, self._resolver(chain, derived))
         expected_paths = {}
         expected_key_indexes = {}
-
-        def resolve(key_index, child_branch, address_index):
+        for (key_index, child_branch), public_key in derived.items():
             key = self.keys[key_index]
-            node = chain.deserialize_node(key.xpub, AF_P2SH)
-            if node.depth() != len(key.path):
-                raise PolicyMismatchError('Extended key depth does not match its origin path')
-            node.derive(child_branch, True)
-            node.derive(address_index, True)
-            public_key = bytes(node.public_key())
-            path = [_fingerprint_int(key.fingerprint)] + list(key.path)
-            path.extend((child_branch, address_index))
-            if public_key in expected_paths and expected_paths[public_key] != path:
-                raise PolicyMismatchError('Policy derives a repeated public key')
-            expected_paths[public_key] = path
-            expected_key_indexes[public_key] = key_index
-            return public_key
+            if key.fingerprint is not None:
+                expected_paths[public_key] = [_fingerprint_int(key.fingerprint)] + \
+                    list(key.path) + [child_branch, index]
+                expected_key_indexes[public_key] = key_index
+        return output, expected_paths, expected_key_indexes
 
-        return self.derive(branch, index, chain, resolve), expected_paths, expected_key_indexes
-
-    def match_derivations(self, subpaths, utxo_script_pubkey, witness_script,
-                          chain, my_xfp):
-        """Resolve branch/index and exactly match a P2WSH PSBT scope."""
-        if self.context != 'wsh':
-            raise PolicyMismatchError('P2WSH derivations require a wsh policy')
+    def _address_candidates(self, context, paths, my_xfp):
+        # Each (branch, address index) that a PSBT path for Passport's key names.
+        if self.context != context:
+            raise PolicyMismatchError('Policy is for another script type')
         owned_index = self.owned_key_indexes[0]
         owned_key = self.keys[owned_index]
         owned_fingerprint = _fingerprint_int(owned_key.fingerprint)
         if owned_fingerprint != my_xfp:
             raise PolicyMismatchError('Registered policy belongs to another seed')
-
-        owned_expressions = [key for key in iter_policy_keys(self.miniscript)
-                             if key.index == owned_index]
-        candidates = set()
+        owned_expressions = [key for key in self._key_expressions() if key.index == owned_index]
         prefix = [owned_fingerprint] + list(owned_key.path)
-        for public_key, path in subpaths.items():
+        candidates = set()
+        for path in paths:
             if len(path) != len(prefix) + 2 or list(path[:len(prefix)]) != prefix:
                 continue
             child_branch, address_index = path[-2:]
@@ -738,7 +742,12 @@ class MiniscriptPolicy:
                 for branch in (0, 1):
                     if expression.branches[branch] == child_branch:
                         candidates.add((branch, address_index))
+        return candidates
 
+    def match_derivations(self, subpaths, utxo_script_pubkey, witness_script,
+                          chain, my_xfp):
+        """Resolve branch/index and exactly match a P2WSH PSBT scope."""
+        candidates = self._address_candidates('wsh', subpaths.values(), my_xfp)
         matches = []
         for branch, address_index in candidates:
             try:
@@ -819,6 +828,116 @@ class MiniscriptPolicy:
         return DerivedPolicyOutput(self.policy_id, branch, index, None, script_pubkey,
                                    address, internal_key=internal_key,
                                    merkle_root=merkle_root, leaves=leaves)
+
+    def _derive_taproot_with_paths(self, branch, index, chain):
+        """Derive a Taproot output and the exact TAP_BIP32 entries a PSBT needs for it.
+
+        Returns the output; each key with an origin, x-only, mapped to its path and
+        the set of leaf hashes it appears in; and each leaf's keys, as (x-only key,
+        key index) pairs.
+        """
+        derived_keys = {}
+        derived, paths, _ = self._derive_with_paths(branch, index, chain, derived_keys)
+        expected = {xonly: (path, set()) for xonly, path in paths.items()}
+        leaf_keys = []
+        for node, leaf in zip(self.leaves, derived.leaves):
+            keys = tuple((derived_keys[(expression.index, expression.branches[branch])],
+                          expression.index) for expression in iter_policy_keys(node))
+            for xonly, _ in keys:
+                if xonly in expected:
+                    expected[xonly][1].add(leaf.leaf_hash)
+            leaf_keys.append(keys)
+        return derived, expected, tuple(leaf_keys)
+
+    def match_taproot_derivations(self, tap_subpaths, leaf_scripts, internal_key,
+                                  merkle_root, utxo_script_pubkey, chain, my_xfp):
+        """Resolve branch/index and exactly match a Taproot PSBT input's BIP371 fields.
+
+        tap_subpaths maps each x-only key to (path, leaf hashes); leaf_scripts maps
+        each control block to its script followed by the leaf version. The internal
+        key and merkle root are None when the PSBT leaves them out.
+        """
+        candidates = self._address_candidates(
+            'tr', [path for path, _ in tap_subpaths.values()], my_xfp)
+        if len(candidates) > 1:
+            # An exact match lists Passport's keys at one address only. More candidates
+            # can't match, and each would cost deriving the whole policy.
+            raise PolicyMismatchError('PSBT Taproot fields do not match the registered policy')
+
+        provided = {bytes(xonly): (list(path), set(bytes(leaf_hash) for leaf_hash in hashes))
+                    for xonly, (path, hashes) in tap_subpaths.items()}
+        matches = []
+        for branch, address_index in candidates:
+            try:
+                derived, expected, leaf_keys = self._derive_taproot_with_paths(
+                    branch, address_index, chain)
+            except (WalletPolicyError, ValueError, TypeError):
+                continue
+            if derived.script_pubkey != bytes(utxo_script_pubkey):
+                continue
+            if internal_key is not None and bytes(internal_key) != derived.internal_key:
+                continue
+            if merkle_root is not None and bytes(merkle_root) != derived.merkle_root:
+                continue
+            # Every leaf script given is one of the policy's, under its own control block.
+            leaves = {leaf.control_block: leaf for leaf in derived.leaves}
+            if any(bytes(control_block) not in leaves or
+                   bytes(script) != leaves[bytes(control_block)].script + bytes([TAPSCRIPT_LEAF_VERSION])
+                   for control_block, script in leaf_scripts.items()):
+                continue
+            # The derivations are exactly the policy's keys with an origin, each at its
+            # path and with every leaf it's in. An entry for the unspendable internal
+            # key, which has no origin, adds nothing and is ignored.
+            listed = dict(provided)
+            if derived.internal_key not in expected:
+                listed.pop(derived.internal_key, None)
+            if set(listed) != set(expected) or any(
+                    listed[xonly][0] != path or listed[xonly][1] != hashes
+                    for xonly, (path, hashes) in expected.items()):
+                continue
+            matches.append((derived, expected, leaf_keys))
+
+        if not matches:
+            raise PolicyMismatchError('PSBT Taproot fields do not match the registered policy')
+        return matches[0]
+
+    def make_taproot_spend_plan(self, input_index, tap_subpaths, leaf_scripts, internal_key,
+                                merkle_root, utxo_script_pubkey, chain, my_xfp, sighash_type,
+                                signed=()):
+        """What Passport signs for one Taproot input: the key path if its key is the
+        internal key, and each leaf the PSBT includes that has one of its keys, unless
+        signed already holds that key and leaf hash. The review and the signer both
+        read the plan, so they can't differ.
+
+        None if there is nothing: the input is the policy's, for other signers.
+        """
+        if sighash_type not in (0, 1):
+            raise PolicyMismatchError('Taproot wallet policies require SIGHASH_DEFAULT or SIGHASH_ALL')
+        derived, expected, leaf_keys = self.match_taproot_derivations(
+            tap_subpaths, leaf_scripts, internal_key, merkle_root, utxo_script_pubkey,
+            chain, my_xfp)
+        owned_index = self.owned_key_indexes[0]
+        targets = []
+        # Where each target is in the policy: None for the key path, else the leaf's
+        # position in self.leaves.
+        leaves = []
+        if self.internal_key.index == owned_index:
+            targets.append((expected[derived.internal_key][0], derived.internal_key, None))
+            leaves.append(None)
+        given = set(bytes(control_block) for control_block in leaf_scripts)
+        for position, (leaf, keys) in enumerate(zip(derived.leaves, leaf_keys)):
+            if leaf.control_block not in given:
+                continue
+            for xonly, key_index in keys:
+                if key_index == owned_index and xonly + leaf.leaf_hash not in signed:
+                    targets.append((expected[xonly][0], xonly, leaf.leaf_hash))
+                    leaves.append(position)
+        if not targets:
+            return None
+        from spend_plan import TaprootSpendPlan
+        return TaprootSpendPlan(self.policy_id, input_index, derived.branch, derived.index,
+                                sighash_type, derived.script_pubkey, derived.internal_key,
+                                derived.merkle_root, targets, leaves)
 
     def derive(self, branch, index, chain, key_resolver=None):
         if getattr(chain, 'ctype', None) != self.network:
