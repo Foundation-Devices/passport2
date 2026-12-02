@@ -13,8 +13,8 @@
 
 #define MATCHES_LEN 160
 
-extern word_info_t bip39_word_info[];
-extern word_info_t bytewords_word_info[]; // TODO: Restructure this so bip39 and bytewords are separate
+extern const word_info_t bip39_word_info[];
+extern const word_info_t bytewords_word_info[]; // TODO: Restructure this so bip39 and bytewords are separate
 
 /// package: foundation.bip39
 
