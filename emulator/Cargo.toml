@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The emulated Passport Core: `core-emu` (the machine, headless) and
+# `core-launcher` (its window). Not a member of any other workspace.
+[workspace]
+resolver = "3"
+members = ["core-emu", "launcher"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+# The STM32H7 around rax's Cortex-M7. Not on crates.io: a revision of its main
+# branch (`just bump` moves it to the head).
+stm32h7-rax = { git = "https://github.com/GPTechinno/stm32h7-rax", rev = "ae0c785d2142ed999a83a3e0e7849a43a3dce289" }
+
+[profile.release]
+debug = 1
+
+# The interpreter is the hot loop, but one unit for rax takes many minutes
+# more at each build (as prime-rax).
+[profile.release.package.rax]
+codegen-units = 16
+[profile.release.package.stm32h7-rax]
+codegen-units = 1
+[profile.release.package.core-emu]
+codegen-units = 1

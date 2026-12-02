@@ -1,0 +1,517 @@
+// SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The machine: the chip of stm32h7-rax, the board around it, and the state
+//! directory that keeps the Passport between runs.
+//!
+//! The state directory holds the memories that keep their content when the
+//! Passport is off: `flash.bin` (the 2 MB of the internal flash: bootloader,
+//! its ROM secrets, firmware, settings), `spiflash.bin` (8 MB), `eeprom.bin`
+//! (512 bytes), `se.bin` (the secure element), and `seed`, which gives this
+//! Passport its identity (the unique ID of the chip, the serial number of the
+//! secure element, the supply-chain key of the factory).
+//!
+//! A new Passport is what the factory ships: the bootloader and the firmware
+//! in the internal flash with blank ROM secrets, an unconfigured secure
+//! element, and the supply-chain key at the start of the serial flash. The
+//! bootloader provisions it at its first boot.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use stm32h7_rax::devices::adc::AdcInput;
+use stm32h7_rax::devices::dcmi::CameraSensor;
+use stm32h7_rax::devices::gpio::GpioWatcher;
+use stm32h7_rax::devices::i2c::I2cDevice;
+use stm32h7_rax::devices::rcc::{RESET_IWDG1, RESET_SOFTWARE};
+use stm32h7_rax::devices::sdmmc::{SdCard, SdResponse};
+use stm32h7_rax::devices::spi::SpiDevice;
+use stm32h7_rax::devices::usart::{Answer, UartDevice};
+use stm32h7_rax::{Config, Event, Stm32h7};
+
+use crate::board::{
+    ADC_BOARD, Board, BoardConfig, I2C_BOARD, I2C_CAMERA, SDMMC_CARD, SPI_FLASH, SPI_LCD, ToChip, UART_CONSOLE, UART_SE,
+};
+use crate::control::{DISPLAY_ON, Frame};
+use crate::devices::rng::Rng;
+use crate::devices::sdcard::Response;
+use crate::devices::{cat24c04, w25q64};
+use crate::file;
+use crate::image::{self, FLASH_BASE, FLASH_SIZE, FW_END, Image, Screen};
+
+pub const PS_PER_S: u64 = 1_000_000_000_000;
+pub const PS_PER_MS: u64 = 1_000_000_000;
+const HSE_HZ: u32 = 8_000_000;
+/// The longest run between two looks at the board: the edges of the inputs
+/// (the fuel gauge's pulse is measured in milliseconds) are this precise.
+const MAX_SLICE: u64 = PS_PER_MS / 10;
+/// The internal flash erases a sector in 1 s (typical): faster here, or a
+/// firmware update busy-waits for minutes of host time.
+const SECTOR_ERASE: u64 = 50 * PS_PER_MS;
+const BANK_ERASE: u64 = 500 * PS_PER_MS;
+
+pub struct Options {
+    pub screen: Screen,
+    pub state: PathBuf,
+    pub bootloader: Option<PathBuf>,
+    pub firmware: Option<PathBuf>,
+    /// State of charge of the battery, %.
+    pub battery: u8,
+    /// Run every instruction through the reference interpreter of rax, not
+    /// its fast loop (the same results, slower: for checking).
+    pub reference: bool,
+    /// The image of a microSD card in the slot.
+    pub sd: Option<PathBuf>,
+    /// The picture the camera sees (PNG).
+    pub camera: Option<PathBuf>,
+    /// The seed of a new Passport (else from the clock). A Passport keeps its
+    /// seed in its state directory.
+    pub seed: Option<u64>,
+}
+
+/// The files of a state directory: `forget` deletes these and nothing else.
+const STATE_FILES: [&str; 5] = ["flash.bin", "spiflash.bin", "eeprom.bin", "se.bin", "seed"];
+
+/// Deletes the Passport of the state directory `state`: its files, then the
+/// directory if nothing else is in it.
+pub fn forget(state: &Path) -> Result<(), String> {
+    for name in STATE_FILES {
+        for path in [state.join(name), state.join(name).with_extension("new")] {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("{}: {e}", path.display()));
+                }
+                _ => {}
+            }
+        }
+    }
+    // other files are not ours: they stay, and the directory with them
+    std::fs::remove_dir(state).ok();
+    Ok(())
+}
+
+/// Why the machine stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    /// The firmware turned the Passport off (the power latch).
+    PoweredOff,
+    /// The core stopped: an undefined instruction, a bus error, a lockup.
+    Fault {
+        pc: u32,
+        message: String,
+    },
+    Breakpoint {
+        pc: u32,
+    },
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Stop::PoweredOff => write!(f, "the Passport turned itself off"),
+            Stop::Fault { pc, message } => write!(f, "fault at pc {pc:#010x}: {message}"),
+            Stop::Breakpoint { pc } => write!(f, "breakpoint at pc {pc:#010x}"),
+        }
+    }
+}
+
+/// The identity of a Passport, from the seed of its state directory.
+struct Identity {
+    seed: u64,
+    uid: [u8; 12],
+    se_serial: [u8; 6],
+    spi_flash_id: [u8; 8],
+    supply_chain_key: [u8; 32],
+}
+
+impl Identity {
+    fn new(seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
+        let mut identity =
+            Identity { seed, uid: [0; 12], se_serial: [0; 6], spi_flash_id: [0; 8], supply_chain_key: [0; 32] };
+        rng.fill(&mut identity.uid);
+        rng.fill(&mut identity.se_serial);
+        rng.fill(&mut identity.spi_flash_id);
+        rng.fill(&mut identity.supply_chain_key);
+        // the bootloader takes an all-0xFF key for a blank flash
+        identity.supply_chain_key[0] &= 0x7F;
+        identity
+    }
+}
+
+/// Puts `image` in `flash` over `area` (offsets in the flash), the rest of
+/// the area erased; whether the flash changed.
+fn install(flash: &mut [u8], area: std::ops::Range<usize>, image: &Image) -> Result<bool, String> {
+    let mut new = flash.to_vec();
+    new[area.clone()].fill(0xFF);
+    image::place(&mut new, area, image)?;
+    let changed = new != flash;
+    flash.copy_from_slice(&new);
+    Ok(changed)
+}
+
+pub struct Machine {
+    pub chip: Stm32h7,
+    pub board: Arc<Mutex<Board>>,
+    pub screen: Screen,
+    state: PathBuf,
+    /// The generation of the internal flash last saved.
+    saved_flash: u64,
+    saved_spi_flash: u64,
+    saved_eeprom: u64,
+    pub stopped: Option<Stop>,
+}
+
+impl Machine {
+    pub fn new(options: Options) -> Result<Self, String> {
+        let state = options.state;
+        std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+        let seed_path = state.join("seed");
+        let seed = match std::fs::read_to_string(&seed_path) {
+            Ok(text) => {
+                let seed: u64 = text.trim().parse().map_err(|_| format!("{}: not a number", seed_path.display()))?;
+                if options.seed.is_some_and(|wanted| wanted != seed) {
+                    return Err(format!(
+                        "{}: this Passport has the seed {seed}; --fresh for a new one with --seed",
+                        state.display()
+                    ));
+                }
+                seed
+            }
+            Err(_) => {
+                let seed = options.seed.unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64)
+                });
+                file::write(&seed_path, format!("{seed}\n").as_bytes())?;
+                seed
+            }
+        };
+        let identity = Identity::new(seed);
+
+        // The internal flash.
+        let flash_path = state.join("flash.bin");
+        let existing = flash_path.exists();
+        let mut flash = if existing { file::read(&flash_path)? } else { vec![0xFF; FLASH_SIZE] };
+        flash.resize(FLASH_SIZE, 0xFF);
+        let bootloader_area = 0..(options.screen.bootloader_area() as usize - image::NVROM_SIZE);
+        match &options.bootloader {
+            Some(path) => {
+                let image = Image::from_file(file::read(path)?, FLASH_BASE);
+                let installed = install(&mut flash, bootloader_area, &image).map_err(|e| {
+                    format!("{}: {e} (a bootloader with its secrets added? give the one without)", path.display())
+                })?;
+                if installed && existing {
+                    eprintln!("core-emu: installed the bootloader of {}", path.display());
+                }
+            }
+            None if !existing => return Err("a new Passport needs its bootloader (--bootloader)".into()),
+            None => {}
+        }
+        let firmware_base = options.screen.firmware_header_base();
+        match &options.firmware {
+            Some(path) => {
+                let bytes = file::read(path)?;
+                let info = image::firmware_info(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                if info.screen != options.screen {
+                    return Err(format!(
+                        "{}: a firmware for the {} Passport, not the {} one",
+                        path.display(),
+                        info.screen.name(),
+                        options.screen.name()
+                    ));
+                }
+                let area = (firmware_base - FLASH_BASE) as usize..(FW_END - FLASH_BASE) as usize;
+                let image = Image::Raw { address: firmware_base, bytes };
+                let installed = install(&mut flash, area, &image).map_err(|e| format!("{}: {e}", path.display()))?;
+                if installed && existing {
+                    eprintln!("core-emu: installed firmware {} ({}) in the internal flash", info.version, info.date);
+                }
+            }
+            None if !existing => return Err("a new Passport needs its firmware (--firmware)".into()),
+            None => {}
+        }
+
+        // The serial flash, the EEPROM.
+        let spi_path = state.join("spiflash.bin");
+        let spi_flash = if spi_path.exists() {
+            file::read(&spi_path)?
+        } else {
+            let mut bytes = vec![0xFF; w25q64::SIZE];
+            bytes[..32].copy_from_slice(&identity.supply_chain_key);
+            bytes
+        };
+        let eeprom_path = state.join("eeprom.bin");
+        let eeprom = if eeprom_path.exists() { file::read(&eeprom_path)? } else { vec![0xFF; cat24c04::SIZE] };
+
+        let board = Board::new(BoardConfig {
+            screen: options.screen,
+            seed: identity.seed,
+            se_serial: identity.se_serial,
+            se_state: Some(state.join("se.bin")),
+            spi_flash,
+            spi_flash_id: identity.spi_flash_id,
+            eeprom,
+            battery: options.battery,
+            sd: options.sd,
+            camera: options.camera,
+        })?;
+
+        let config = Config {
+            hse_hz: HSE_HZ,
+            uid: identity.uid,
+            external_ram: Vec::new(),
+            qspi_flash: Vec::new(),
+            qspi_dual: false,
+            boot_address: FLASH_BASE,
+            seed: identity.seed,
+        };
+        let mut chip =
+            Stm32h7::with_images(config, &[stm32h7_rax::machine::Image::Raw { address: FLASH_BASE, bytes: &flash }])?;
+        // A loop that polls memory only (HAL_GetTick) can only end with an
+        // interrupt: time jumps to it, as in WFI.
+        chip.set_skip_busy_waits(true);
+        // rax's fast loop of decoded instructions; the reference interpreter
+        // gives the same run, slower
+        chip.set_fast(!options.reference);
+        let mut machine = Machine {
+            chip,
+            board: Arc::new(Mutex::new(board)),
+            screen: options.screen,
+            state,
+            saved_flash: u64::MAX,
+            saved_spi_flash: u64::MAX,
+            saved_eeprom: u64::MAX,
+            stopped: None,
+        };
+        machine.save()?;
+        machine.attach();
+        machine.give_board_to_chip();
+        Ok(machine)
+    }
+
+    /// Wires the board to the peripherals of the chip.
+    fn attach(&mut self) {
+        let mut periph = self.chip.periph();
+        periph.gpio_watcher = Some(Box::new(Wire(self.board.clone(), 0)));
+        for uart in [UART_CONSOLE, UART_SE] {
+            periph.usart(usize::from(uart)).device = Some(Box::new(Wire(self.board.clone(), uart)));
+        }
+        for bus in [SPI_LCD, SPI_FLASH] {
+            periph.spi(usize::from(bus)).device = Some(Box::new(Wire(self.board.clone(), bus)));
+        }
+        for bus in [I2C_CAMERA, I2C_BOARD] {
+            periph.i2c(usize::from(bus)).device = Some(Box::new(Wire(self.board.clone(), bus)));
+        }
+        periph.sdmmc(usize::from(SDMMC_CARD)).card = Some(Box::new(Wire(self.board.clone(), SDMMC_CARD)));
+        periph.dcmi.sensor = Some(Box::new(Wire(self.board.clone(), 0)));
+        periph.adc(usize::from(ADC_BOARD)).input = Some(Box::new(Wire(self.board.clone(), ADC_BOARD)));
+        periph.flash.timing.sector_erase = [SECTOR_ERASE; 4];
+        periph.flash.timing.bank_erase = [BANK_ERASE; 4];
+    }
+
+    pub fn board(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Virtual time, picoseconds.
+    pub fn now(&self) -> u64 {
+        self.chip.now()
+    }
+
+    fn give_board_to_chip(&mut self) {
+        let now = self.chip.now();
+        let changes = self.board().service(now);
+        if changes.is_empty() {
+            return;
+        }
+        let mut periph = self.chip.periph();
+        for change in changes {
+            match change {
+                ToChip::Input { port, pin, level } => periph.set_input(usize::from(port), u32::from(pin), level),
+                ToChip::Receive { uart, bytes } => {
+                    let frames: Vec<u16> = bytes.into_iter().map(u16::from).collect();
+                    periph.usart(usize::from(uart)).receive(&frames);
+                }
+            }
+        }
+    }
+
+    /// Runs for `duration` picoseconds of virtual time, or until the machine
+    /// stops (then also in [`Machine::stopped`]).
+    pub fn run_for(&mut self, duration: u64) -> Result<(), Stop> {
+        if let Some(stop) = &self.stopped {
+            return Err(stop.clone());
+        }
+        let end = self.chip.now().saturating_add(duration);
+        while self.chip.now() < end {
+            let now = self.chip.now();
+            // an event already due is served after this slice, not a reason for an empty one
+            let next = self.board().next_event(now).filter(|&t| t > now).unwrap_or(u64::MAX);
+            let slice = (end - now).min(MAX_SLICE).min(next - now);
+            let event = self.chip.run_for(slice);
+            match event {
+                None => {}
+                Some(Event::SystemReset { .. }) => self.chip.system_reset(RESET_SOFTWARE),
+                Some(Event::WatchdogReset { .. }) => self.chip.system_reset(RESET_IWDG1),
+                Some(Event::Fault { pc, message }) => return Err(self.stop(Stop::Fault { pc, message })),
+                Some(Event::Breakpoint { pc, .. }) => return Err(self.stop(Stop::Breakpoint { pc })),
+            }
+            if self.board().powered_off {
+                return Err(self.stop(Stop::PoweredOff));
+            }
+            self.give_board_to_chip();
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self, stop: Stop) -> Stop {
+        self.stopped = Some(stop.clone());
+        if let Err(e) = self.save() {
+            eprintln!("core-emu: {e}");
+        }
+        stop
+    }
+
+    /// Writes the memories that changed to the state directory.
+    pub fn save(&mut self) -> Result<(), String> {
+        let generation = self.chip.flash_generation();
+        if generation != self.saved_flash {
+            file::write(&self.state.join("flash.bin"), &self.chip.flash())?;
+            self.saved_flash = generation;
+        }
+        let board = self.board.clone();
+        let board = board.lock().unwrap_or_else(|e| e.into_inner());
+        if board.flash.generation != self.saved_spi_flash {
+            file::write(&self.state.join("spiflash.bin"), &board.flash.bytes)?;
+            self.saved_spi_flash = board.flash.generation;
+        }
+        let eeprom = crate::board::lock(&board.eeprom);
+        if eeprom.generation != self.saved_eeprom {
+            file::write(&self.state.join("eeprom.bin"), &eeprom.bytes)?;
+            self.saved_eeprom = eeprom.generation;
+        }
+        Ok(())
+    }
+
+    /// The picture of the screen, for the control client, as bright as the
+    /// backlight makes it (color: TIM4 CH3).
+    pub fn frame(&self) -> Frame {
+        let (width, height, mut pixels, on) = self.board().picture();
+        if self.screen == Screen::Color {
+            let light = self.backlight();
+            if light < 1.0 {
+                for p in &mut pixels {
+                    let scale = |c: u32| ((c as f64 * light) as u32).min(255);
+                    *p = scale(*p >> 16 & 0xFF) << 16 | scale(*p >> 8 & 0xFF) << 8 | scale(*p & 0xFF);
+                }
+            }
+        }
+        Frame { width, height, state: if on { DISPLAY_ON } else { 0 }, pixels }
+    }
+
+    /// The backlight, 0 to 1: the duty of TIM4 CH3 for the full brightness
+    /// of backlight.c (49999 of 65536) is 1; a timer not started yet, 1.
+    pub fn backlight(&self) -> f64 {
+        let mut periph = self.chip.periph();
+        let timer = periph.timer(4);
+        if !timer.enabled() || !timer.output_enabled(3) {
+            return 1.0;
+        }
+        (timer.duty(3) * 65536.0 / 50000.0).clamp(0.0, 1.0)
+    }
+
+    /// The accesses to the peripherals with no model, since the last call.
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.chip.periph().log)
+    }
+}
+
+/// The board on the wires of the chip, and the number of the peripheral
+/// (UART, SPI or I2C bus) it is on: the chip calls it from inside its bus
+/// accesses, so it only records and answers, never calls back into the chip.
+struct Wire(Arc<Mutex<Board>>, u8);
+
+impl Wire {
+    fn board(&self) -> MutexGuard<'_, Board> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl GpioWatcher for Wire {
+    fn output(&mut self, port: u8, pin: u8, level: bool, now: u64) {
+        self.board().gpio_output(port, pin, level, now);
+    }
+}
+
+impl UartDevice for Wire {
+    fn transmit(&mut self, data: u16, baud: u32, now: u64) -> Option<Answer> {
+        let (delay, bytes) = self.board().uart_transmit(self.1, data, baud, now)?;
+        Some(Answer { delay, frames: bytes.into_iter().map(u16::from).collect() })
+    }
+}
+
+impl SpiDevice for Wire {
+    fn transfer(&mut self, word: u32, bits: u8) -> u32 {
+        let mut board = self.board();
+        let now = board.now();
+        board.spi_transfer(self.1, word, bits, now)
+    }
+
+    fn nss(&mut self, active: bool) {
+        self.board().spi_nss(self.1, active);
+    }
+}
+
+impl I2cDevice for Wire {
+    fn start(&mut self, address: u8, read: bool) -> bool {
+        self.board().i2c(self.1).start(address, read)
+    }
+
+    fn write(&mut self, byte: u8) -> bool {
+        self.board().i2c(self.1).write(byte)
+    }
+
+    fn read(&mut self) -> u8 {
+        self.board().i2c(self.1).read()
+    }
+
+    fn stop(&mut self) {
+        self.board().i2c(self.1).stop()
+    }
+}
+
+impl SdCard for Wire {
+    fn command(&mut self, index: u8, argument: u32) -> SdResponse {
+        let Some(card) = self.board().sd.as_mut().map(|card| card.command(index, argument)) else {
+            return SdResponse::None;
+        };
+        match card {
+            Response::None => SdResponse::None,
+            Response::Short(r) => SdResponse::Short(r),
+            Response::Ocr(r) => SdResponse::ShortNoCrc(r),
+            Response::Long(r) => SdResponse::Long(r),
+        }
+    }
+
+    fn read_block(&mut self, buf: &mut [u8]) -> bool {
+        self.board().sd.as_mut().is_some_and(|card| card.read_block(buf))
+    }
+
+    fn write_block(&mut self, data: &[u8]) -> bool {
+        self.board().sd.as_mut().is_some_and(|card| card.write_block(data))
+    }
+}
+
+impl CameraSensor for Wire {
+    fn frame(&mut self) -> Vec<u8> {
+        self.board().camera_frame()
+    }
+}
+
+impl AdcInput for Wire {
+    fn sample(&mut self, channel: u8, bits: u8) -> u32 {
+        self.board().adc_sample(self.1, channel, bits)
+    }
+}

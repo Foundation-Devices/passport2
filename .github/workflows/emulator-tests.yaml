@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Emulator tests
+on:
+  push:
+    paths:
+      - 'emulator/**'
+      # the launcher embeds the pictures of the device of the simulator
+      - 'simulator/*.png'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/emulator-tests.yaml'
+  pull_request:
+    paths:
+      - 'emulator/**'
+      - 'simulator/*.png'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/emulator-tests.yaml'
+
+jobs:
+  emulator-tests-pass:
+    name: Emulator tests pass?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      # cargo test --locked, in emulator/
+      - run: nix develop .#emulator -c just --justfile emulator/justfile test

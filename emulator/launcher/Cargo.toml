@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "core-launcher"
+version = "0.1.0"
+description = "A window for the emulated Passport Core: its screen, its keypad, and the controls of the emulator"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.5", features = ["derive", "env"] }
+command-fds = "0.3"
+png = "0.18"
+rfd = "0.15"
+# The types of the drawing backend of blit-desktop.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+
+# Not on crates.io: a revision of its master branch (`just bump` moves it to the
+# head). All the crates from one commit.
+blit = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
+blit-cpu = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409", features = ["std"] }
+blit-desktop = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409", default-features = false, features = ["cpu"] }
+blit-gui = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
+blit-gui-widget = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
+blit-profile = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
+blit-text-parley = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
