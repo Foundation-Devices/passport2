@@ -242,17 +242,46 @@ def test_policy_requires_complete_placeholder_vector_in_first_use_order():
                          (KEY_INFO, KEY_INFO.replace(XPUB[-1], '1')), (0,))
 
 
-def test_phase_a_rejects_two_signing_keys_from_owned_xpub():
+def _policy_keys(template):
+    # Passport's key as @0, then a distinct key for every other placeholder.
+    count = len({part.split('/')[0] for part in template.split('@')[1:]})
+    return (KEY_INFO,) + tuple(KEY_INFO.replace(XPUB[-1], str(n)) for n in range(1, count))
+
+
+@pytest.mark.parametrize('template', [
+    # One path signs with both of Passport's keys.
+    'wsh(and_v(v:pk(@0/<0;1>/*),pk(@0/<2;3>/*)))',
+    # andor(X, Y, Z) runs X and Y together.
+    'wsh(andor(pk(@0/<0;1>/*),pk(@0/<2;3>/*),pk(@1/<0;1>/*)))',
+    # The first side of or_d needs both keys by itself.
+    'wsh(or_d(multi(2,@0/<0;1>/*,@0/<2;3>/*,@1/<0;1>/*),and_v(v:pk(@1/<2;3>/*),older(10))))',
+    # A threshold, and both sides of or_b, can be satisfied together.
+    'wsh(thresh(2,pk(@0/<0;1>/*),s:pk(@0/<2;3>/*),s:pk(@1/<0;1>/*)))',
+    'wsh(or_b(pk(@0/<0;1>/*),s:pk(@0/<2;3>/*)))',
+])
+def test_policy_rejects_a_path_needing_two_passport_signatures(template):
     with pytest.raises(PolicyParseError, match='more than one Passport signature'):
-        MiniscriptPolicy(
-            'Bad', 'BTC',
-            'wsh(and_v(v:pk(@0/<0;1>/*),pk(@0/<2;3>/*)))',
-            (KEY_INFO,), (0,))
+        MiniscriptPolicy('Bad', 'BTC', template, _policy_keys(template), (0,))
 
 
-def test_liana_multisig_allows_owned_xpub_in_exclusive_paths():
-    fixture = os.path.join(os.path.dirname(__file__), 'fixtures',
-                           'liana-multisig-policy.txt')
+@pytest.mark.parametrize('template', [
+    # Liana's recovery template: the second side of or_d runs only once the first
+    # is dissatisfied, which takes no signature.
+    'wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:thresh(1,pkh(@0/<2;3>/*),'
+    'a:pkh(@1/<2;3>/*),a:pkh(@2/<2;3>/*)),older(52596))))',
+    'wsh(t:or_c(pk(@0/<0;1>/*),and_v(v:pkh(@0/<2;3>/*),v:older(144))))',
+    # andor(X, Y, Z) runs Z without Y.
+    'wsh(andor(pk(@0/<0;1>/*),older(144),pk(@0/<2;3>/*)))',
+    'wsh(or_i(and_v(v:pkh(@0/<2;3>/*),older(52596)),pk(@0/<0;1>/*)))',
+])
+def test_policy_accepts_passport_key_once_in_each_path(template):
+    policy = MiniscriptPolicy('Recovery', 'BTC', template, _policy_keys(template), (0,))
+    assert policy.owned_key_indexes == (0,)
+
+
+@pytest.mark.parametrize('fixture_name', ['liana-multisig-policy.txt', 'liana-recovery-policy.txt'])
+def test_liana_policies_allow_owned_xpub_in_exclusive_paths(fixture_name):
+    fixture = os.path.join(os.path.dirname(__file__), 'fixtures', fixture_name)
     with open(fixture, 'r', encoding='ascii') as source:
         descriptor = source.read().strip()
 

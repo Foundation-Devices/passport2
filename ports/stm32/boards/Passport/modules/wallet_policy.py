@@ -65,23 +65,27 @@ def validate_backup_policy_records(records, expected_fingerprint, derive_node,
 
 
 def _max_key_uses_per_path(node, key_index):
-    """Conservatively count key uses in any one executable WSH path.
+    """Count the most signatures one WSH spending path needs from a key.
 
-    ``or_i`` selects exactly one child at execution time, so repeated key
-    expressions on opposite sides are mutually exclusive.  For every other
-    fragment, summing child occurrences is deliberately conservative: a
-    policy is rejected unless Passport can prove that no spending path needs
-    more than one signature from its owned xpub.
+    ``or_i`` runs one side. So do ``or_c`` and ``or_d``: their second side
+    runs only once the first is dissatisfied, and the first must be
+    dissatisfiable (type d), which takes no signature. ``andor(X, Y, Z)``
+    runs X and Y, or Z the same way. Every other fragment adds up its
+    children, which is conservative: a policy is rejected unless Passport
+    can prove that no spending path needs more than one signature from its
+    owned xpub.
     """
     if node.kind in ('pk_k', 'pk_h'):
         return 1 if node.value.index == key_index else 0
     if node.kind == 'multi':
         return sum(1 for key in node.args if key.index == key_index)
-    child_counts = [_max_key_uses_per_path(child, key_index)
-                    for child in node.args if hasattr(child, 'kind')]
-    if node.kind == 'or_i':
-        return max(child_counts) if child_counts else 0
-    return sum(child_counts)
+    counts = [_max_key_uses_per_path(child, key_index)
+              for child in node.args if hasattr(child, 'kind')]
+    if node.kind in ('or_i', 'or_c', 'or_d'):
+        return max(counts)
+    if node.kind == 'andor':
+        return max(counts[0] + counts[1], counts[2])
+    return sum(counts)
 
 
 def _is_decimal(text):
