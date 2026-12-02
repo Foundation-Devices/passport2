@@ -1540,29 +1540,38 @@ def stylize_address(address):
     return stylized
 
 
-def get_single_address(xfp,
-                       chain,
-                       index,
-                       is_multisig,
-                       multisig_wallet,
-                       is_change,
-                       deriv_path,
-                       addr_type):
-    import stash
+def public_chain_node(sv, deriv_path, change):
+    # A single-sig account's public node for one chain: receive (0) or change (1). Each
+    # address of that chain is then one public derivation below it, with no seed read
+    # and no private key.
+    from public_constants import AF_CLASSIC
 
-    change_bit = 1 if is_change else 0
-    with stash.SensitiveValues() as sv:
-        if is_multisig:
-            (curr_idx, paths, address, script) = list(multisig_wallet.yield_addresses(
-                start_idx=index,
-                count=1,
-                change_idx=change_bit))[0]
+    node = sv.derive_path('{}/{}'.format(deriv_path, change))
+    return sv.chain.deserialize_node(sv.chain.serialize_public(node, AF_CLASSIC), AF_CLASSIC)
+
+
+class AddressChain:
+    # The addresses of one chain (receive or change) of a wallet. Its public nodes are
+    # derived once, so each address takes one public derivation per key.
+    def __init__(self, chain, is_multisig, multisig_wallet, is_change, deriv_path, addr_type):
+        change = 1 if is_change else 0
+        self.chain = chain
+        self.addr_type = addr_type
+        self.multisig_wallet = multisig_wallet if is_multisig else None
+        if self.multisig_wallet:
+            self.nodes = self.multisig_wallet.chain_nodes(change)
         else:
-            addr_path = '{}/{}/{}'.format(deriv_path, change_bit, index)
-            node = sv.derive_path(addr_path)
-            address = sv.chain.address(node, addr_type)
+            import stash
+            with stash.SensitiveValues() as sv:
+                self.node = public_chain_node(sv, deriv_path, change)
 
-    return address
+    def address(self, index):
+        if self.multisig_wallet:
+            address, _ = self.multisig_wallet.address_at(self.nodes, index)
+            return address
+        node = self.node.clone()
+        node.derive(index, True)
+        return self.chain.address(node, self.addr_type)
 
 
 def check_pin_prefix_hash(pin):

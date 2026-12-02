@@ -20,6 +20,7 @@
 import trezorcrypto
 import uctypes
 import gc
+import progress
 from pincodes import SE_SECRET_LEN
 
 
@@ -290,6 +291,8 @@ class SensitiveValues:
                     assert 0 <= here < 0x80000000, here
 
                 rv.derive(here)
+                # Each level takes a while: keep a spinner turning (see progress.py).
+                progress.refresh()
         except BaseException:
             if not registered:
                 blank_object(rv)

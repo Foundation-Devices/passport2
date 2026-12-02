@@ -16,6 +16,7 @@
 # - the offset is the file name
 # - last 64k of memory reserved for settings
 #
+import progress
 import trezorcrypto
 from uasyncio import sleep_ms
 
@@ -130,6 +131,10 @@ class SFFile:
             sofar += len(here)
             self.checksum.update(here)
 
+            # Long work that doesn't await reads and writes flash all the time: keep a
+            # spinner turning through it (see progress.py).
+            progress.refresh()
+
             assert left >= 0
 
         assert sofar == len(b)
@@ -152,6 +157,7 @@ class SFFile:
 
         rv = bytearray(ll)
         self.sf.read(self.start + self.pos, rv)
+        progress.refresh()
 
         self.pos += ll
 
@@ -166,6 +172,7 @@ class SFFile:
             return 0
 
         self.sf.read(self.start + self.pos, b)
+        progress.refresh()
 
         self.pos += actual
 
