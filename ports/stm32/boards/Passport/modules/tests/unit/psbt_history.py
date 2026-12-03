@@ -6,18 +6,20 @@ import gc
 import history
 import pages
 import stash
+import trezorcrypto
 import uasyncio as asyncio
 from uio import BytesIO
 from ustruct import pack
-from ubinascii import unhexlify
+from ubinascii import b2a_base64, unhexlify
 
 from exceptions import FatalPSBTIssue, IncorrectUTXOAmount
 from flows import ClearUTXOCacheFlow, SignPsbtCommonFlow
 from history import OutptValueCache as Cache
 from psbt import psbtInputProxy, psbtObject
 from public_constants import PSBT_IN_BIP32_DERIVATION, PSBT_IN_WITNESS_UTXO
-from public_constants import PSBT_IN_TAP_BIP32_DERIVATION
-from serializations import COutPoint, CTxIn, CTxOut, hash160, ser_compact_size
+from public_constants import PSBT_IN_NON_WITNESS_UTXO, PSBT_IN_TAP_BIP32_DERIVATION
+from serializations import COutPoint, CTxIn, CTxOut, hash160, ser_compact_size, sha256
+from serializations import uint256_from_bytes
 from taproot import output_script
 from tasks.sign_psbt_task import sign_psbt_task
 
@@ -95,16 +97,30 @@ def field(kind, value, key=b''):
     return ser_compact_size(len(key)) + key + ser_compact_size(len(value)) + value
 
 
-def make_input(amount, owned=True, pubkey=PUBKEY, taproot=False):
+def make_input(amount, owned=True, pubkey=PUBKEY, taproot=False, prev_tx=None):
     script = output_script(pubkey[1:], None) if taproot else b'\x00\x14' + hash160(pubkey)
     txout = CTxOut(amount, script)
-    data = field(PSBT_IN_WITNESS_UTXO, txout.serialize())
+    data = field(PSBT_IN_NON_WITNESS_UTXO, prev_tx) if prev_tx else b''
+    data += field(PSBT_IN_WITNESS_UTXO, txout.serialize())
     if owned:
         if taproot:
             data += field(PSBT_IN_TAP_BIP32_DERIVATION, b'\x00' + pack('<II', MY_XFP, 0), pubkey[1:])
         else:
             data += field(PSBT_IN_BIP32_DERIVATION, pack('<II', MY_XFP, 0), pubkey)
     return psbtInputProxy(BytesIO(data + b'\x00'), 0)
+
+
+def funding_tx(amount):
+    # A transaction whose output 0 pays PUBKEY's P2WPKH amount, and that outpoint.
+    tx = pack('<i', 2) + b'\x01' + (b'\x00' * 36) + b'\x00' + pack('<I', 0xffffffff)
+    tx += b'\x01' + CTxOut(amount, b'\x00\x14' + hash160(PUBKEY)).serialize() + pack('<I', 0)
+    return tx, COutPoint(uint256_from_bytes(sha256(sha256(tx))), 0)
+
+
+def old_entry(prevout, amount):
+    # An entry as firmware before verified amounts saved it.
+    key = b2a_base64(trezorcrypto.sha256(b'OutputValueCache' + prevout.serialize()).digest()[:15])
+    return key[:-1].decode() + Cache.encode_value(prevout, amount)
 
 
 class TestPSBT:
@@ -322,16 +338,95 @@ async def run_tests():
         Cache.clear()
         taproot = TestPSBT([make_input(4000, taproot=True)])
         psbtObject.consider_inputs(taproot)
+        # Our signature commits to every input's amount, so proving the key is enough.
+        assert taproot.fee_is_verified
         assert Cache.fetch_amount(prevout) is None
         await sign(taproot)
         assert taproot.inputs[0].tap_key_sig
         assert Cache.fetch_amount(prevout) == 4000
 
+        # A SegWit v0 amount without its previous transaction counts towards a verified
+        # fee only if the history has it from verified data.
+        Cache.clear()
+        tx, outpoint = funding_tx(5000)
+
+        # First sight: nothing is recorded. Signing records the amount as unverified.
+        first = TestPSBT([make_input(5000)], [outpoint])
+        psbtObject.consider_inputs(first)
+        assert not first.fee_is_verified
+        await sign(first)
+        assert Cache.verify_amount(outpoint, 5000, 0) is False
+
+        # Signing it again: the amount matches, but only a PSBT ever said it, so the fee
+        # is still unverified, and nothing more is recorded.
+        repeat = TestPSBT([make_input(5000)], [outpoint])
+        psbtObject.consider_inputs(repeat)
+        assert not repeat.fee_is_verified
+        writes = flash.writes
+        await sign(repeat)
+        assert flash.writes == writes
+        assert len(Cache.entries) == 1
+
+        # With its previous transaction, the amount is verified, and signing records it
+        # as verified.
+        proven = TestPSBT([make_input(5000, prev_tx=tx)], [outpoint])
+        psbtObject.consider_inputs(proven)
+        assert proven.fee_is_verified
+        await sign(proven)
+        assert len(Cache.entries) == 2
+        assert Cache.verify_amount(outpoint, 5000, 0) is True
+
+        # From then on it counts without the previous transaction, also once reloaded,
+        # and a different amount is refused.
+        Cache.entries = None
+        later = TestPSBT([make_input(5000)], [outpoint])
+        psbtObject.consider_inputs(later)
+        assert later.fee_is_verified
+        changed = TestPSBT([make_input(5001)], [outpoint])
+        assert_raises(IncorrectUTXOAmount, lambda: psbtObject.consider_inputs(changed))
+
+        # Several inputs: one verified, by its previous transaction or the history, and
+        # one never seen leave the fee unverified. With the second one's previous
+        # transaction, the fee is verified.
+        tx6, outpoint6 = funding_tx(6000)
+        for first_input in (make_input(5000, prev_tx=tx), make_input(5000)):
+            mixed = TestPSBT([first_input, make_input(6000)], [outpoint, outpoint6])
+            psbtObject.consider_inputs(mixed)
+            assert not mixed.fee_is_verified
+        both = TestPSBT([make_input(5000), make_input(6000, prev_tx=tx6)], [outpoint, outpoint6])
+        psbtObject.consider_inputs(both)
+        assert both.fee_is_verified
+
+        # A Taproot amount proven only by our key counts while every signature of ours
+        # commits to it: with a SegWit v0 input we sign too, the fee is unverified, unless
+        # the history has the Taproot amount from verified data.
+        taproot_out = COutPoint(8, 0)
+        only_taproot = TestPSBT([make_input(4000, taproot=True), make_input(3000, taproot=True)],
+                                [taproot_out, COutPoint(9, 0)])
+        psbtObject.consider_inputs(only_taproot)
+        assert only_taproot.fee_is_verified
+        mixed = TestPSBT([make_input(5000, prev_tx=tx), make_input(4000, taproot=True)],
+                         [outpoint, taproot_out])
+        psbtObject.consider_inputs(mixed)
+        assert not mixed.fee_is_verified
+        Cache.add(taproot_out, 4000, True)
+        mixed = TestPSBT([make_input(5000, prev_tx=tx), make_input(4000, taproot=True)],
+                         [outpoint, taproot_out])
+        psbtObject.consider_inputs(mixed)
+        assert mixed.fee_is_verified
+
+        # Amounts saved by earlier firmware are still checked, as unverified.
+        flash.data[Cache.KEY] = [old_entry(COutPoint(7, 0), 7000)]
+        Cache.entries = None
+        assert Cache.verify_amount(COutPoint(7, 0), 7000, 0) is False
+        assert_raises(IncorrectUTXOAmount, lambda: Cache.verify_amount(COutPoint(7, 0), 7001, 0))
+
         # The newest 234 entries are kept and saved, oldest first. Saved entries that
         # can't be ours are skipped on loading.
         Cache.clear()
         outpoints = [COutPoint(idx + 100, idx % 3) for idx in range(300)]
-        Cache.record_amounts((outpoint, idx + 1, idx) for idx, outpoint in enumerate(outpoints))
+        Cache.record_amounts((outpoint, idx + 1, idx, False)
+                             for idx, outpoint in enumerate(outpoints))
         assert len(Cache.entries) == 234
         assert Cache.fetch_amount(outpoints[65]) is None
         assert Cache.fetch_amount(outpoints[66]) == 67
@@ -345,7 +440,7 @@ async def run_tests():
         assert Cache.fetch_amount(outpoints[67]) is None
         assert Cache.fetch_amount(outpoints[68]) == 69
         assert Cache.fetch_amount(outpoints[299]) == 300
-        Cache.add(COutPoint(5, 5), 5)
+        Cache.add(COutPoint(5, 5), 5, False)
         assert len(Cache.entries) == 233
         assert flash.data[Cache.KEY][0] == saved[2]
         assert Cache.fetch_amount(COutPoint(5, 5)) == 5

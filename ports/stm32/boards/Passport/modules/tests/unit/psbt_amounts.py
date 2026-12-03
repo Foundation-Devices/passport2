@@ -29,6 +29,7 @@ class MockInput:
         self.num_our_keys = 1
         self.required_key = b'key'
         self.is_segwit = False
+        self.tap_subpaths = {}
         self.witness_utxo = False
 
     def has_utxo(self):

@@ -831,6 +831,7 @@ _F_P2SH = const(0x08)
 _F_KEY = const(0x10)            # required_key is set
 _F_KEY_SET = const(0x20)        # ... and is a set of keys
 _F_KEY_OTHER = const(0x40)      # ... and is kept in _InputTable.other_keys
+_F_AMOUNT_PROVEN = const(0x80)  # amount bound to its outpoint (see consider_inputs)
 
 # Key bits index the input's derivation keys in the order they appear in the PSBT.
 _MAX_KEY_BITS = const(16)
@@ -1022,6 +1023,9 @@ class _InputTable:
             return self.get_amount(idx)
         return None
 
+    def amount_proven(self, idx):
+        return self.get_flag(idx, _F_AMOUNT_PROVEN)
+
     def set_flag(self, idx, bit, on):
         chunk, off = self._rec(idx)
         if on:
@@ -1110,6 +1114,7 @@ class psbtInputProxy(psbtProxy):
     is_segwit = _flag(_F_SEGWIT)
     is_multisig = _flag(_F_MULTISIG)
     is_p2sh = _flag(_F_P2SH)
+    amount_proven = _flag(_F_AMOUNT_PROVEN)
 
     def __init__(self, fd, idx, table=None):
         # Not super().__init__(): unknowns stays the shared empty map until used.
@@ -1320,29 +1325,40 @@ class psbtInputProxy(psbtProxy):
         if addr_type == 'p2sh':
             flags |= _F_P2SH
 
-            # we must have the redeem script already (else fail)
-            ks = self.witness_script or self.redeem_script
-            if not ks:
+            # The UTXO pays a hash of the script, and the PSBT's script must hash to
+            # it. Otherwise the keys found in that script say nothing about who owns
+            # the input, nor about its amount.
+            if self.witness_script:
+                redeem_script = self.get(self.witness_script)
+                program = trezorcrypto.sha256(redeem_script).digest()
+                if not addr_is_segwit:
+                    # P2SH-P2WSH: the P2SH script is the witness program, and so must
+                    # be a redeem script the PSBT gives.
+                    nested = b'\x00\x20' + program
+                    if self.redeem_script and self.get(self.redeem_script) != nested:
+                        raise FatalPSBTIssue("Input #%d: its scripts don't match its UTXO" % my_idx)
+                    program = hash160(nested)
+                    addr_type = 'p2sh-p2wsh'
+            elif self.redeem_script and not addr_is_segwit:
+                redeem_script = self.get(self.redeem_script)
+                program = hash160(redeem_script)
+            else:
                 raise FatalPSBTIssue("Missing redeem/witness script for input #%d" % my_idx)
 
-            redeem_script = self.get(ks)
+            if program != addr:
+                raise FatalPSBTIssue("Input #%d: its scripts don't match its UTXO" % my_idx)
             script_sig = redeem_script
 
-            if not addr_is_segwit and \
-                    len(redeem_script) == 22 and \
-                    redeem_script[0] == 0 and redeem_script[1] == 20:
+            if self.witness_script:
+                # multiple keys involved, we probably can't do the finalize step
+                flags |= _F_SEGWIT | _F_MULTISIG
+            elif len(redeem_script) == 22 and redeem_script[0] == 0 and redeem_script[1] == 20:
                 # it's actually segwit p2pkh inside p2sh
                 addr_type = 'p2sh-p2wpkh'
                 addr = redeem_script[2:22]
                 flags |= _F_SEGWIT
             else:
-                # multiple keys involved, we probably can't do the finalize step
                 flags |= _F_MULTISIG
-
-            if self.witness_script and not flags & _F_SEGWIT and flags & _F_MULTISIG:
-                # bugfix
-                addr_type = 'p2sh-p2wsh'
-                flags |= _F_SEGWIT
         else:
             # p2pkh, p2pk and p2tr: get_address() rejects every other script
             script_sig = utxo.scriptPubKey
@@ -1408,29 +1424,25 @@ class psbtInputProxy(psbtProxy):
         which_key = None
         matched_policy = False
 
-        if flags & _F_P2SH:
-            # new cheat: psbt creator probably telling us exactly what key
-            # to use, by providing exactly one. This is ideal for p2sh wrapped p2pkh
-            if len(self.subpaths) == 1:
-                which_key, = self.subpaths.keys()
-            else:
-                # Assume we'll be signing with any key we know
-                # - limitation: we cannot be two legs of a multisig
-                # - but if partial sig already in place, ignore that one
-                for pubkey, path in self.subpaths.items():
-                    if self.part_sig and (pubkey in self.part_sig):
-                        # pubkey has already signed, so ignore
-                        continue
+        if flags & _F_MULTISIG:
+            # Assume we'll be signing with any key we know
+            # - limitation: we cannot be two legs of a multisig
+            # - but if partial sig already in place, ignore that one
+            # A set even for one key: the signer tries each key in it.
+            for pubkey, path in self.subpaths.items():
+                if self.part_sig and (pubkey in self.part_sig):
+                    # pubkey has already signed, so ignore
+                    continue
 
-                    if path[0] == my_xfp or path[0] == swab32(my_xfp):
-                        # slight chance of dup xfps, so handle
-                        if not which_key:
-                            which_key = set()
+                if path[0] == my_xfp or path[0] == swab32(my_xfp):
+                    # slight chance of dup xfps, so handle
+                    if not which_key:
+                        which_key = set()
 
-                        which_key.add(pubkey)
+                    which_key.add(pubkey)
 
-        elif addr_type == 'p2pkh':
-            # input is hash160 of a single public key
+        elif 'pkh' in addr_type:
+            # p2pkh, p2wpkh and p2sh-p2wpkh: input is hash160 of a single public key
             for pubkey in self.subpaths:
                 if hash160(pubkey) == addr_or_pubkey:
                     which_key = pubkey
@@ -2229,6 +2241,14 @@ class psbtObject(psbtProxy):
         total_in = 0
         # One bit per input whose ownership is proven below.
         witness_inputs_to_verify = bytearray((self.num_inputs + 7) // 8)
+        # One bit per SegWit v0 input without its previous transaction, whose amount
+        # counts only if the history has it from verified data.
+        amounts_to_prove = bytearray((self.num_inputs + 7) // 8)
+        # Whether we make a signature that commits to its own input's amount only: any
+        # but a Taproot one, which the signer makes for an input with Taproot paths.
+        signs_one_amount = False
+        # Whether an amount counts only because every signature of ours commits to it.
+        relies_on_taproot = False
         # One bit per digest of each outpoint seen so far, in a table of fixed size: a
         # set grows by reallocating, and the heap may have no free block big enough
         # for it. A digest already marked is checked exactly against earlier inputs.
@@ -2282,16 +2302,29 @@ class psbtObject(psbtProxy):
             # - also validates redeem_script when present
             # - also finds appropriate multisig wallet to be used
             inp.determine_my_signing_key(i, utxo, self.my_xfp, self)
+            if inp.required_key and not inp.tap_subpaths:
+                signs_one_amount = True
 
             if inp.witness_utxo and not inp.utxo:
-                # A false amount for an input we prove we sign makes our
-                # signature invalid, and the history cache catches changed
-                # amounts across attempts. Derivation proves the PSBT's
-                # ownership metadata before that argument is applied.
-                if inp.num_our_keys and inp.required_key:
+                # Without its previous transaction, the input's amount is only what the
+                # PSBT says. Deriving our key (below) proves the PSBT's scripts are
+                # ours, not that the outpoint pays them that amount: in a transaction
+                # with other wallets' inputs, one of theirs can be described as ours
+                # with a smaller amount, so that each device is shown a smaller fee.
+                # - SegWit v0: our signature commits only to its own input's amount, so
+                #   the amount counts only if the history has it from verified data.
+                # - Taproot: our signature commits to every input's amount, so a false
+                #   one makes it invalid, and proving we sign a single-key input is
+                #   enough, unless we also make a signature that doesn't (see below). A
+                #   multisig one may be its other signers' alone, which they spend
+                #   without us.
+                is_taproot = utxo.get_address()[0] == 'p2tr'
+                if inp.num_our_keys and inp.required_key and not inp.is_multisig:
                     witness_inputs_to_verify[i >> 3] |= 1 << (i & 7)
-                else:
+                elif is_taproot:
                     self.fee_is_verified = False
+                if not is_taproot:
+                    amounts_to_prove[i >> 3] |= 1 << (i & 7)
 
             del utxo, inp
 
@@ -2319,7 +2352,22 @@ class psbtObject(psbtProxy):
             progress.step()
             inp = self.inputs[i]
             if inp.is_segwit:
-                history.verify_amount(txi.prevout, inp.amount, i)
+                verified = history.verify_amount(txi.prevout, inp.amount, i)
+                # Recorded as verified once we sign.
+                inp.amount_proven = bool(inp.utxo) or bool(verified)
+                if inp.amount_proven:
+                    continue
+                if amounts_to_prove[i >> 3] & (1 << (i & 7)):
+                    self.fee_is_verified = False
+                elif witness_inputs_to_verify[i >> 3] & (1 << (i & 7)):
+                    # Taproot, proven ours
+                    relies_on_taproot = True
+
+        # A claimed Taproot input proven ours may still be another wallet's output. Our
+        # Taproot signatures then become invalid, but a SegWit v0 or legacy signature of
+        # ours doesn't, and the transaction can spend our coins with that amount false.
+        if relies_on_taproot and signs_one_amount:
+            self.fee_is_verified = False
 
         gc.collect()
 
@@ -2761,7 +2809,9 @@ class psbtObject(psbtProxy):
 
             fd.write(txi.serialize())
 
-        # outputs
+        # outputs, and the change ones to record once the txid is known: kept here, so
+        # that a finalization that fails records none of them
+        change = []
         fd.write(ser_compact_size(self.num_outputs))
         for out_idx, txo in self.output_iter():
             fd.write(txo.serialize())
@@ -2771,7 +2821,7 @@ class psbtObject(psbtProxy):
 
             # capture change output amounts (if segwit)
             if self.outputs[out_idx].is_change and self.outputs[out_idx].witness_script:
-                history.add_segwit_utxos(out_idx, txo.nValue)
+                change.append((out_idx, txo.nValue))
 
         body_end = fd.tell()
 
@@ -2811,8 +2861,7 @@ class psbtObject(psbtProxy):
             progress.count((body_end - body_start + 255) // 256)
             txid = calc_txid(fd, (0, fd.tell()), (body_start, body_end - body_start), steps=True)
 
-        # print('Calling add_segwit_utxos_finalize for txid:\n  {}'.format(txid))
-        history.add_segwit_utxos_finalize(txid)
+        history.add_segwit_utxos_finalize(txid, change)
 
         return B2A(bytes(reversed(txid)))
 
