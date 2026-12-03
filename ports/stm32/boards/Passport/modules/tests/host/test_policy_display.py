@@ -491,6 +491,25 @@ def test_confirmation_preserves_required_and_unknown_roles():
     assert conditional.format_confirmation() == '1 spending path\nReview Passport role in 1'
 
 
+@pytest.mark.parametrize('template, key_count, owned, required', [
+    ('wsh(pk(@0/**))', 1, 0, True),
+    ('wsh(multi(2,@0/**,@1/**))', 2, 0, True),
+    ('wsh(multi(2,@0/**,@1/**,@2/**))', 3, 0, False),
+    # Liana: the owner alone at any time, or the recovery key alone after the delay.
+    ('wsh(or_d(pk(@0/**),and_v(v:pkh(@1/**),older(52596))))', 2, 0, False),
+    ('wsh(or_d(pk(@0/**),and_v(v:pkh(@1/**),older(52596))))', 2, 1, False),
+    ('wsh(or_d(multi(2,@0/**,@1/**),and_v(v:pkh(@0/<2;3>/*),older(52596))))', 2, 0, True),
+    # Whether andor needs Passport can't be told, so it isn't counted as needed.
+    ('wsh(andor(pk(@0/**),pk(@1/**),pk(@2/**)))', 3, 0, False),
+])
+def test_passport_is_required_only_when_every_way_to_spend_needs_it(
+        template, key_count, owned, required):
+    # A PSBT's fee counts as verified by Passport's signature only in that case.
+    policy = MiniscriptPolicy(
+        'Fee', 'BTC', template, tuple(key_info(index) for index in range(key_count)), (owned,))
+    assert policy_display.passport_required(policy) is required
+
+
 def test_single_key_time_delay_keeps_encoding_in_technical_details():
     policy = MiniscriptPolicy(
         'Time delay', 'BTC', 'wsh(and_v(v:pk(@0/**),older(4194305)))',

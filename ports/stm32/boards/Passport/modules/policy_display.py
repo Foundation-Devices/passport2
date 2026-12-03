@@ -370,6 +370,15 @@ def _network_name(policy):
     return 'Bitcoin' if policy.network == 'BTC' else 'Bitcoin Testnet'
 
 
+def passport_required(policy):
+    """Whether every way to spend the policy needs Passport's signature.
+
+    False when another way may not need it, timelocked or not, or when that can't be
+    told.
+    """
+    return _can_satisfy_without_key(policy.miniscript, policy.owned_key_indexes[0]) is False
+
+
 def _path_requires_passport(policy, path):
     result = _can_satisfy_without_key(path['node'], policy.owned_key_indexes[0])
     if result is None:
