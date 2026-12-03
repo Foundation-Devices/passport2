@@ -19,7 +19,7 @@ use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
 pub type DesktopContext = blit_desktop::DesktopContext<Graphics>;
-pub type Ui<'a, S = blit::state::Build> = blit_desktop::Ui<'a, Graphics, S>;
+pub type Ui<'a, S = blit::state::Build> = blit::Ui<'a, DesktopContext, S>;
 
 /// The framebuffer of the tests.
 pub type Offscreen = blit_cpu::Renderer<VecBuffer<Xrgb8888>>;
@@ -78,14 +78,6 @@ macro_rules! dispatch {
 
 impl blit::Context for Graphics {
     type Scalar = f32;
-
-    fn push_clip(&mut self, area: LogicalRect, radius: BorderRadius) {
-        dispatch!(self, backend => backend.push_clip(area, radius))
-    }
-
-    fn pop_clip(&mut self) {
-        dispatch!(self, backend => backend.pop_clip())
-    }
 }
 
 impl blit::HasFrameStore for Graphics {
@@ -144,6 +136,14 @@ impl GraphicsBackend for Graphics {
 
     fn set_scale(&mut self, scale: f32) {
         dispatch!(self, backend => backend.set_scale(scale))
+    }
+
+    fn push_clip(&mut self, area: LogicalRect, radius: BorderRadius) {
+        dispatch!(self, backend => backend.push_clip(area, radius))
+    }
+
+    fn pop_clip(&mut self) {
+        dispatch!(self, backend => backend.pop_clip())
     }
 
     fn register_profiler(&mut self, profiler: &mut FrameProfiler) {

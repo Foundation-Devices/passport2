@@ -26,17 +26,15 @@ emu *args: build
 test:
     cargo test --release --locked
 
-# Move stm32h7-rax (main) and Blit (master) to the heads of their branches
+# Move stm32h7-rax to the head of its main branch
 bump:
     #!/usr/bin/env bash
     set -euo pipefail
     chip=$(git ls-remote https://github.com/GPTechinno/stm32h7-rax refs/heads/main | cut -f1)
-    blit=$(git ls-remote https://github.com/nicoburniske/blit refs/heads/master | cut -f1)
     sed -i -E "/stm32h7-rax/ s/rev = \"[0-9a-f]+\"/rev = \"$chip\"/" Cargo.toml
-    sed -i -E "/nicoburniske\/blit/ s/rev = \"[0-9a-f]+\"/rev = \"$blit\"/" launcher/Cargo.toml
-    # rax follows the branch that stm32h7-rax names
-    cargo update -p stm32h7-rax -p rax -p blit
-    echo "stm32h7-rax ${chip:0:9}, Blit ${blit:0:9}"
+    # and rax at the revision that stm32h7-rax pins
+    cargo update -p stm32h7-rax -p rax
+    echo "stm32h7-rax ${chip:0:9}"
 
 # Remove the builds (target/); work/ keeps the images and the benchmark
 clean:

@@ -210,6 +210,7 @@ impl Application for App {
     /// A new frame of core-emu, or its end.
     type Input = ();
     type Graphics = Graphics;
+    type Context = DesktopContext;
 
     fn new(proxy: EventLoopProxy<()>, tasks: TaskScope<Self>, context: &mut DesktopContext) -> Self {
         let Start { mut face, link, ended, restart } = START.take().unwrap();
@@ -293,7 +294,7 @@ pub fn run(face: Face, link: Link) -> Result<Option<Restart>, String> {
         title: "Passport Core".into(),
         width: width as u32,
         height: height as u32,
-        graphics: Graphics::window(),
+        context: DesktopContext::new(Graphics::window()),
     })
     .map_err(|e| format!("no window: {e}"))?;
     // Blit has no call that ends its event loop: each event is a look at the end.

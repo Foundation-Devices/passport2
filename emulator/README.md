@@ -124,10 +124,9 @@ and the firmware:
 
 ## Dependencies
 
-stm32h7-rax and Blit are git dependencies at fixed revisions (`rev` in `Cargo.toml` and
-`launcher/Cargo.toml`); `Cargo.lock` pins rax, which stm32h7-rax takes from a branch, and the
-recipes build with `--locked`. `just bump` moves stm32h7-rax and Blit to the heads of their
-branches.
+Blit comes from crates.io (its `blit` crate is published as blit-ui). stm32h7-rax is a git
+dependency at a fixed revision (`rev` in `Cargo.toml`) and pins rax by revision too. The
+recipes build with `--locked`; `just bump` moves stm32h7-rax to the head of its main branch.
 
 ## Status
 

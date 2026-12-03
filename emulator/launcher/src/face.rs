@@ -517,7 +517,8 @@ impl Face {
             actions.push(Action::NewPassport);
         }
         // every key comes from one seed in the state directory
-        label(&mut panel, "Test wallets only: never send funds");
+        label(&mut panel, "Test wallets only:");
+        label(&mut panel, "never send funds to them");
     }
 }
 
@@ -527,7 +528,8 @@ mod tests {
 
     use blit::input::Input;
     use blit::input::{Modifiers, MouseButton};
-    use blit::{FrameInfo, Kernel, Point, Size};
+    use blit::{FrameInfo, Point, Size, Tree};
+    use blit_desktop::GraphicsBackend;
     use blit_gui::image::{ImageData, ImageFormat, ImagePixels};
 
     use super::*;
@@ -536,7 +538,7 @@ mod tests {
     struct Bench {
         face: Face,
         context: DesktopContext,
-        kernel: Kernel<DesktopContext>,
+        tree: Tree<DesktopContext>,
     }
 
     impl Bench {
@@ -548,7 +550,7 @@ mod tests {
             let pixels: Vec<u8> = (0..240 * 320).flat_map(|i| [(i % 240) as u8, (i / 320) as u8, 128, 255]).collect();
             let data = ImageData::new(ImagePixels::Owned(pixels.into()), ImageFormat::Rgba8, 240, 320);
             let picture = context.create_image(data).unwrap();
-            let mut bench = Self { face, context, kernel: Kernel::default() };
+            let mut bench = Self { face, context, tree: Tree::default() };
             bench.face.picture = Some(picture);
             bench.face.skins = crate::window::upload_skins(&mut bench.context);
             bench.step(Input::None);
@@ -560,10 +562,13 @@ mod tests {
             let info = FrameInfo::new(Size::new(width, height));
             let mut actions = Vec::new();
             let face = &mut self.face;
-            self.kernel
-                .build(&mut self.context, info, Duration::ZERO, input, |ui: Ui<'_>| face.build(ui, &mut actions));
-            self.kernel.layout(&mut self.context);
-            self.kernel.paint(&mut self.context);
+            self.tree.build(&mut self.context, info, Duration::ZERO, input, |ui: Ui<'_>| face.build(ui, &mut actions));
+            self.tree.layout(&mut self.context);
+            self.tree.paint(
+                &mut self.context,
+                |context, area, radius| context.graphics.push_clip(area, radius),
+                |context| context.graphics.pop_clip(),
+            );
             actions
         }
 

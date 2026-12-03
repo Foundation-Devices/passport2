@@ -17,12 +17,10 @@ rfd = "0.15"
 # The types of the drawing backend of blit-desktop.
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 
-# Not on crates.io: a revision of its master branch (`just bump` moves it to the
-# head). All the crates from one commit.
-blit = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
-blit-cpu = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409", features = ["std"] }
-blit-desktop = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409", default-features = false, features = ["cpu"] }
-blit-gui = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
-blit-gui-widget = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
-blit-profile = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
-blit-text-parley = { git = "https://github.com/nicoburniske/blit", rev = "85375446e5e8e18710385cbf704d5ae37b961409" }
+blit = { package = "blit-ui", version = "0.1.0" }
+blit-cpu = { version = "0.1.0", features = ["std"] }
+blit-desktop = { version = "0.1.0", default-features = false, features = ["cpu"] }
+blit-gui = "0.1.0"
+blit-gui-widget = "0.1.0"
+blit-profile = "0.1.0"
+blit-text-parley = "0.1.0"
