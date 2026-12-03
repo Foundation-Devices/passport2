@@ -15,9 +15,16 @@
 //! in the internal flash with blank ROM secrets, an unconfigured secure
 //! element, and the supply-chain key at the start of the serial flash. The
 //! bootloader provisions it at its first boot.
+//!
+//! The memories are saved together, as of one instant, like a Passport that
+//! loses its power then: every few seconds, after each command of a script, and
+//! at the end. Only the user can read them (the secure element holds the seed of
+//! the wallet in clear).
 
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use stm32h7_rax::devices::adc::AdcInput;
 use stm32h7_rax::devices::dcmi::CameraSensor;
@@ -71,6 +78,8 @@ pub struct Options {
 
 /// The files of a state directory: `forget` deletes these and nothing else.
 const STATE_FILES: [&str; 5] = ["flash.bin", "spiflash.bin", "eeprom.bin", "se.bin", "seed"];
+/// The longest host time between two saves of the memories that changed.
+const SAVE_PERIOD: Duration = Duration::from_secs(2);
 
 /// Deletes the Passport of the state directory `state`: its files, then the
 /// directory if nothing else is in it.
@@ -159,13 +168,28 @@ pub struct Machine {
     saved_flash: u64,
     saved_spi_flash: u64,
     saved_eeprom: u64,
+    saved_se: u64,
+    /// The host time of the last save.
+    saved_at: Instant,
     pub stopped: Option<Stop>,
 }
 
 impl Machine {
     pub fn new(options: Options) -> Result<Self, String> {
         let state = options.state;
-        std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&state)
+            .map_err(|e| format!("{}: {e}", state.display()))?;
+        // the files of a Passport from before they were the user's only
+        for name in STATE_FILES {
+            let path = state.join(name);
+            if path.exists() {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+        }
         let seed_path = state.join("seed");
         let seed = match std::fs::read_to_string(&seed_path) {
             Ok(text) => {
@@ -283,6 +307,8 @@ impl Machine {
             saved_flash: u64::MAX,
             saved_spi_flash: u64::MAX,
             saved_eeprom: u64::MAX,
+            saved_se: u64::MAX,
+            saved_at: Instant::now(),
             stopped: None,
         };
         machine.save()?;
@@ -374,8 +400,19 @@ impl Machine {
         stop
     }
 
+    /// Saves the memories that changed when the last save is `SAVE_PERIOD` old: a kill loses
+    /// that much of the run at most, and the memories stay in step.
+    pub fn save_now_and_then(&mut self) {
+        if self.saved_at.elapsed() >= SAVE_PERIOD
+            && let Err(e) = self.save()
+        {
+            eprintln!("core-emu: {e}");
+        }
+    }
+
     /// Writes the memories that changed to the state directory.
     pub fn save(&mut self) -> Result<(), String> {
+        self.saved_at = Instant::now();
         let generation = self.chip.flash_generation();
         if generation != self.saved_flash {
             file::write(&self.state.join("flash.bin"), &self.chip.flash())?;
@@ -391,6 +428,11 @@ impl Machine {
         if eeprom.generation != self.saved_eeprom {
             file::write(&self.state.join("eeprom.bin"), &eeprom.bytes)?;
             self.saved_eeprom = eeprom.generation;
+        }
+        drop(eeprom);
+        if board.se.generation != self.saved_se {
+            file::write(&self.state.join("se.bin"), &board.se.state())?;
+            self.saved_se = board.se.generation;
         }
         Ok(())
     }

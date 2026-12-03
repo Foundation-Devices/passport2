@@ -14,5 +14,7 @@ stm32h7-rax.workspace = true
 clap = { version = "4.5", features = ["derive", "env"] }
 goblin = "0.10"
 png = "0.18"
+# Ctrl-C and kill save the Passport.
+signal-hook = "0.3"
 # The ATECC608A model.
 sha2 = "0.10"

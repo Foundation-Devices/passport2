@@ -7,6 +7,7 @@
 use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::process::exit;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
@@ -136,6 +137,10 @@ fn main() {
     })
     .unwrap_or_else(|e| fail(e));
     let mut session = Session::new(machine, true);
+    // a signal ends the run, and the Passport is saved as at any end
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
+        signal_hook::flag::register(signal, session.interrupted.clone()).unwrap_or_else(|e| fail(e));
+    }
     if let Some(range) = &args.trace {
         let parse = |t: &str| u32::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok();
         let (start, end) = range
@@ -176,6 +181,7 @@ fn headless(session: &mut Session, args: &Args) -> Result<(), String> {
     for line in &lines {
         let answer = session.command(line);
         print_log(session, args.log);
+        session.machine.save()?;
         match answer {
             Ok(Answer::Done) => {}
             Ok(Answer::Value(value)) => println!("{value}"),
@@ -216,6 +222,9 @@ fn control(session: &mut Session, fd: RawFd, log: bool, fast: bool) -> Result<()
     // the speed over the last second: host time, instructions, virtual time
     let mut measured = (Instant::now(), session.machine.chip.instructions, session.machine.now());
     loop {
+        if session.interrupted.load(Ordering::Relaxed) {
+            return Err("interrupted".into());
+        }
         loop {
             match client.lines.try_recv() {
                 Ok(line) if line.trim() == "quit" => return Ok(()),

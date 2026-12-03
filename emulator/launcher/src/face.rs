@@ -12,7 +12,7 @@
 //! takes the room the window leaves it, up to the chosen scale.
 
 use blit::input::Key;
-use blit::input::KeyInput;
+use blit::input::{KeyInput, Modifiers};
 use blit::{KeyboardEvent, Sides, state};
 use blit_gui::color::Color;
 use blit_gui::image::{Image, ImageData, ImageFit, ImageFormat, ImageHandle, ImagePixels, ImageSampling};
@@ -300,6 +300,10 @@ pub struct Face {
     pub battery: u8,
     /// The keys held down, by the pointer or the keyboard.
     pub held: Vec<&'static str>,
+    /// The keys held from the keyboard, with the modifiers of their press: a release comes
+    /// with the character of the modifiers of its time (Shift+3 gives #, and its release 3
+    /// when Shift goes up first).
+    typed: Vec<(&'static str, Modifiers)>,
     pub power_held: bool,
     /// The names of the files of the images, for the panel.
     pub firmware: String,
@@ -321,6 +325,7 @@ impl Face {
             display_on: false,
             battery: 80,
             held: Vec::new(),
+            typed: Vec::new(),
             power_held: false,
             firmware: String::new(),
             bootloader: String::new(),
@@ -357,8 +362,31 @@ impl Face {
         if key.repeat {
             return;
         }
-        if let Some(name) = key_for(&key.key) {
-            self.hold(name, key.pressed, actions);
+        let name = key_for(&key.key);
+        if let Some(name) = name
+            && key.pressed
+        {
+            self.typed.retain(|(typed, _)| *typed != name);
+            self.typed.push((name, key.modifiers));
+            self.hold(name, true, actions);
+            return;
+        }
+        if let Some(name) = name
+            && self.typed.iter().any(|(typed, _)| *typed == name)
+        {
+            self.typed.retain(|(typed, _)| *typed != name);
+            self.hold(name, false, actions);
+            return;
+        }
+        if !key.pressed && matches!(key.key, Key::Character(_)) {
+            // the release of a key typed with other modifiers, under another character
+            let (released, kept) = self.typed.drain(..).partition(|(_, modifiers)| *modifiers != key.modifiers);
+            self.typed = kept;
+            for (typed, _) in released {
+                self.hold(typed, false, actions);
+            }
+        }
+        if name.is_some() {
             return;
         }
         match key.key {
@@ -616,6 +644,23 @@ mod tests {
         assert_eq!(bench.step(key(Key::Enter, false)), [Action::Key("ok", false)]);
         assert_eq!(bench.step(key(Key::Character('7'), true)), [Action::Key("7", true)]);
         assert_eq!(bench.step(key(Key::Character('p'), true)), [Action::Power(true)]);
+    }
+
+    #[test]
+    fn a_key_typed_with_shift_is_released_without_it() {
+        let mut bench = Bench::new(1);
+        let key =
+            |c, pressed, modifiers| Input::Key(KeyInput { key: Key::Character(c), pressed, repeat: false, modifiers });
+        // Shift+3, Shift up, then 3 up
+        assert_eq!(bench.step(key('#', true, Modifiers::SHIFT)), [Action::Key("#", true)]);
+        assert_eq!(bench.step(key('3', false, Modifiers::NONE)), [Action::Key("#", false)]);
+        // a French keyboard: Shift+" gives 3
+        assert_eq!(bench.step(key('3', true, Modifiers::SHIFT)), [Action::Key("3", true)]);
+        assert_eq!(bench.step(key('"', false, Modifiers::NONE)), [Action::Key("3", false)]);
+        // a key held with the same modifiers stays down
+        assert_eq!(bench.step(key('1', true, Modifiers::NONE)), [Action::Key("1", true)]);
+        assert_eq!(bench.step(key('a', false, Modifiers::NONE)), []);
+        assert_eq!(bench.step(key('1', false, Modifiers::NONE)), [Action::Key("1", false)]);
     }
 
     #[test]

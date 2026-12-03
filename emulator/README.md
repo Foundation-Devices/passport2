@@ -49,6 +49,11 @@ it deletes these files of the state directory, and nothing else. `--seed N` give
 Passport its seed, for the same Passport each time; else the seed comes from the clock.
 A different firmware file given later is installed in place of the one in the flash.
 
+These memories are saved together, as of one instant, like a Passport that loses its power
+then: every 2 seconds when they changed, after each command of a script, at the end, and on
+Ctrl-C (SIGINT, SIGTERM, SIGHUP). A kill loses 2 seconds of the run at most. Only the user can
+read them: the secure element holds the seed of the wallet in clear.
+
 Every option is a flag and an environment variable (`CORE_EMU_FIRMWARE`, `CORE_EMU_BOOTLOADER`,
 `CORE_EMU_SCREEN`, `CORE_EMU_STATE`, `CORE_EMU_SEED`, `CORE_EMU_BATTERY`, `CORE_EMU_SD`,
 `CORE_EMU_CAMERA`, `CORE_EMU_SCALE` (1, 1.5 or 2), `CORE_EMU` for the emulator of the
@@ -102,8 +107,9 @@ core-emu/        the machine (library and program)
   src/script.rs      the commands
   src/image.rs       the images and the layout of the flash
   src/file.rs        the files of the state directory
-launcher/        core-launcher: the window (face.rs), Blit's drawing (graphics.rs), the
-                 client of the control socket (link.rs, from prime-launcher)
+launcher/        core-launcher: the window (face.rs, window.rs), Blit's drawing (graphics.rs),
+                 the start of core-emu (emu.rs), the client of the control socket (link.rs,
+                 from prime-launcher)
 ```
 
 ## The board

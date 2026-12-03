@@ -6,21 +6,21 @@
 //! (`--control 3`), sends it the keys and gets the frames of the screen. The
 //! console of the Passport is the terminal.
 
+mod emu;
 mod face;
 mod graphics;
 mod link;
 mod window;
 
-use std::os::unix::net::UnixStream;
+use std::cell::RefCell;
 use std::path::PathBuf;
-use std::process::{Command, exit};
+use std::process::exit;
+use std::rc::Rc;
 
 use clap::Parser;
-use command_fds::{CommandFdExt, FdMapping};
 
+use emu::{Emu, file_name};
 use face::Face;
-use link::Link;
-use window::Restart;
 
 /// Start the emulated Passport Core in a window.
 ///
@@ -70,82 +70,44 @@ fn fail(message: impl std::fmt::Display) -> ! {
     exit(1)
 }
 
-fn file_name(path: &Option<PathBuf>) -> String {
-    path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
 fn main() {
-    let mut args = Args::parse();
-    let emu = args.emu.clone().unwrap_or_else(|| {
+    let args = Args::parse();
+    let program = args.emu.clone().unwrap_or_else(|| {
         std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("core-emu"))).unwrap_or_default()
     });
     // the nearest of the scales of the panel
-    let mut scale = (0..face::SCALES.len())
+    let scale = (0..face::SCALES.len())
         .min_by(|&a, &b| (face::SCALES[a] - args.scale).abs().total_cmp(&(face::SCALES[b] - args.scale).abs()))
         .unwrap_or(0);
-    loop {
-        let (ours, theirs) = UnixStream::pair().unwrap_or_else(|e| fail(e));
-        // The command keeps `theirs` open while it lives: it ends right after the spawn, for
-        // `ours` to see the end of core-emu.
-        let mut child = {
-            let mut command = Command::new(&emu);
-            let files = [
-                ("--firmware", &args.firmware),
-                ("--bootloader", &args.bootloader),
-                ("--state", &args.state),
-                ("--sd", &args.sd),
-                ("--camera", &args.camera),
-            ];
-            for (flag, value) in files {
-                if let Some(value) = value {
-                    command.arg(flag).arg(value);
-                }
-            }
-            if let Some(screen) = &args.screen {
-                command.arg("--screen").arg(screen);
-            }
-            if args.fresh {
-                command.arg("--fresh");
-            }
-            if let Some(seed) = args.seed {
-                command.arg("--seed").arg(seed.to_string());
-            }
-            command.arg("--battery").arg(args.battery.to_string()).arg("--control").arg("3");
-            command.fd_mappings(vec![FdMapping { parent_fd: theirs.into(), child_fd: 3 }]).unwrap_or_else(|e| fail(e));
-            command.spawn().unwrap_or_else(|e| fail(format!("{}: {e}", emu.display())))
-        };
-        let link = Link::new(ours).unwrap_or_else(|e| {
-            let _ = child.wait();
-            fail(format!("core-emu ended at its start: {e}"))
-        });
-        let mut face = Face::new(scale, (240, 320));
-        face.battery = args.battery;
-        face.firmware = file_name(&args.firmware);
-        face.bootloader = file_name(&args.bootloader);
-        face.sd = file_name(&args.sd);
-        face.camera = file_name(&args.camera);
-        let restart = window::run(face, link);
-        // the end of the link ends core-emu, which saves the Passport
-        let status = child.wait();
-        match restart {
-            Err(e) => fail(e),
-            Ok(None) => {
-                if let Ok(status) = status
-                    && !status.success()
-                {
-                    exit(status.code().unwrap_or(1));
-                }
-                return;
-            }
-            Ok(Some(restart)) => {
-                args.fresh = false;
-                match restart {
-                    Restart::Firmware(path) => args.firmware = Some(path),
-                    Restart::Bootloader(path) => args.bootloader = Some(path),
-                    Restart::NewPassport => args.fresh = true,
-                }
-                scale = scale.min(face::SCALES.len() - 1);
-            }
-        }
+    let mut emu = Emu {
+        program,
+        firmware: args.firmware,
+        bootloader: args.bootloader,
+        screen: args.screen,
+        state: args.state,
+        fresh: args.fresh,
+        seed: args.seed,
+        battery: args.battery,
+        sd: args.sd,
+        camera: args.camera,
+    };
+    let (child, link) = emu.start().unwrap_or_else(|e| fail(e));
+    let mut face = Face::new(scale, (240, 320));
+    face.battery = emu.battery;
+    face.firmware = file_name(&emu.firmware);
+    face.bootloader = file_name(&emu.bootloader);
+    face.sd = file_name(&emu.sd);
+    face.camera = file_name(&emu.camera);
+    let child = Rc::new(RefCell::new(child));
+    let shown = window::run(face, emu, child.clone(), link);
+    // the end of the link ends core-emu, which saves the Passport
+    let status = child.borrow_mut().wait();
+    if let Err(e) = shown {
+        fail(e);
+    }
+    if let Ok(status) = status
+        && !status.success()
+    {
+        exit(status.code().unwrap_or(1));
     }
 }

@@ -8,7 +8,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const BLOCK: usize = 512;
 const RCA: u32 = 0x1234;
@@ -48,7 +48,6 @@ enum Transfer {
 }
 
 pub struct SdCard {
-    path: PathBuf,
     file: File,
     blocks: u64,
     state: State,
@@ -71,7 +70,6 @@ impl SdCard {
             return Err(format!("{}: {size} bytes, too small for a microSD card", path.display()));
         }
         Ok(Self {
-            path: path.to_path_buf(),
             file,
             blocks: size / BLOCK as u64,
             state: State::Idle,
@@ -79,10 +77,6 @@ impl SdCard {
             transfer: Transfer::None,
             wide: false,
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     /// The card status of R1.
@@ -267,6 +261,8 @@ fn split(value: u128) -> [u32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn card(blocks: usize) -> (SdCard, PathBuf) {

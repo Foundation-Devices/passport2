@@ -169,6 +169,11 @@ impl Link {
         self.panel.latest.lock().unwrap().stats
     }
 
+    /// Ends core-emu, as the end of the link does (see [`Drop`]).
+    pub fn close(&self) {
+        self.stream.shutdown(Shutdown::Both).ok();
+    }
+
     pub fn frames(&self) -> Frames {
         Frames { panel: self.panel.clone(), seen: 0 }
     }
@@ -178,7 +183,7 @@ impl Link {
 /// stops. The reader of the messages holds a clone of the socket: only a shutdown ends it.
 impl Drop for Link {
     fn drop(&mut self) {
-        self.stream.shutdown(Shutdown::Both).ok();
+        self.close();
     }
 }
 

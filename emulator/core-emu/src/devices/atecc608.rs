@@ -188,8 +188,9 @@ struct Sha {
 
 #[cfg_attr(test, derive(Debug))]
 pub struct Atecc608 {
-    /// A file that keeps the nonvolatile memory.
-    state_file: Option<PathBuf>,
+    /// The count of the changes of the nonvolatile memory: the machine saves it with the other
+    /// memories, as of one instant.
+    pub generation: u64,
     // Nonvolatile memory.
     config: [u8; CONFIG_SIZE],
     slots: Box<[[u8; MAX_SLOT_SIZE]; NUM_SLOTS]>,
@@ -232,7 +233,7 @@ impl Atecc608 {
         config[CONFIG_SLOT_LOCKED..CONFIG_SLOT_LOCKED + 2].copy_from_slice(&[0xff, 0xff]);
 
         let mut device = Atecc608 {
-            state_file,
+            generation: 0,
             config,
             slots: Box::new([[0xff; MAX_SLOT_SIZE]; NUM_SLOTS]),
             counters: [0; NUM_COUNTERS],
@@ -252,10 +253,8 @@ impl Atecc608 {
             in_command: false,
             response: Vec::new(),
         };
-        if let Some(path) = device.state_file.clone().filter(|path| path.exists()) {
+        if let Some(path) = state_file.filter(|path| path.exists()) {
             device.load(&path)?;
-        } else {
-            device.save();
         }
         Ok(device)
     }
@@ -270,14 +269,12 @@ impl Atecc608 {
         self.config[CONFIG_LOCK_CONFIG] != UNLOCKED && self.data_locked()
     }
 
-    pub fn forget_state_file(&mut self) {
-        self.state_file = None;
+    fn changed(&mut self) {
+        self.generation += 1;
     }
 
-    fn save(&self) {
-        let Some(path) = &self.state_file else {
-            return;
-        };
+    /// The nonvolatile memory, for the state file.
+    pub fn state(&self) -> Vec<u8> {
         let mut state = Vec::with_capacity(STATE_FILE_SIZE);
         state.extend_from_slice(STATE_FILE_MAGIC);
         state.extend_from_slice(&self.config);
@@ -285,10 +282,7 @@ impl Atecc608 {
         for counter in self.counters {
             state.extend_from_slice(&counter.to_le_bytes());
         }
-        // The guest got its answer from this memory: a failure is loud.
-        if let Err(error) = crate::file::write(path, &state) {
-            eprintln!("atecc608: {error}");
-        }
+        state
     }
 
     fn load(&mut self, path: &Path) -> Result<(), String> {
@@ -403,7 +397,7 @@ impl Atecc608 {
             return false;
         }
         self.counters[0] += 1;
-        self.save();
+        self.changed();
         true
     }
 
@@ -523,7 +517,7 @@ impl Atecc608 {
             return STATUS_EXECUTION;
         }
         self.slots[slot][offset..offset + available].copy_from_slice(&data[..available]);
-        self.save();
+        self.changed();
         STATUS_SUCCESS
     }
 
@@ -548,7 +542,7 @@ impl Atecc608 {
                 self.config[offset + i] = byte;
             }
         }
-        self.save();
+        self.changed();
         STATUS_SUCCESS
     }
 
@@ -564,7 +558,7 @@ impl Atecc608 {
                     return STATUS_MISCOMPARE;
                 }
                 self.config[CONFIG_LOCK_CONFIG] = LOCKED;
-                self.save();
+                self.changed();
                 STATUS_SUCCESS
             }
             LOCK_ZONE_DATA => {
@@ -576,7 +570,7 @@ impl Atecc608 {
                     return STATUS_EXECUTION;
                 }
                 self.config[CONFIG_LOCK_VALUE] = LOCKED;
-                self.save();
+                self.changed();
                 STATUS_SUCCESS
             }
             LOCK_ZONE_SLOT => {
@@ -592,7 +586,7 @@ impl Atecc608 {
                 }
                 self.config[CONFIG_SLOT_LOCKED..CONFIG_SLOT_LOCKED + 2]
                     .copy_from_slice(&(slot_locked & !(1 << slot)).to_le_bytes());
-                self.save();
+                self.changed();
                 STATUS_SUCCESS
             }
             _ => STATUS_PARSE_ERROR,
@@ -746,7 +740,7 @@ impl Atecc608 {
                 return;
             }
             self.counters[id] += 1;
-            self.save();
+            self.changed();
         }
         self.respond(&self.counters[id].to_le_bytes());
     }
@@ -1196,7 +1190,10 @@ mod tests {
         {
             let mut host = Host::new();
             host.device = Atecc608::new([1, 2, 3, 4, 5, 6], Some(path.clone())).unwrap();
+            assert!(!path.exists(), "the machine writes the file");
             host.provision(&[9; 32]);
+            assert!(host.device.generation > 0);
+            std::fs::write(&path, host.device.state()).unwrap();
         }
         let device = Atecc608::new([0; 6], Some(path.clone())).unwrap();
         assert!(device.provisioned());

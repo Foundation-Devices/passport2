@@ -21,6 +21,8 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::board::key_names;
 use crate::control::Frame;
@@ -42,6 +44,8 @@ pub struct Session {
     pub echo: bool,
     /// The start of the session, for `get stats`.
     started: (std::time::Instant, u64, u64),
+    /// Set by a signal (SIGINT, SIGTERM, SIGHUP): the run stops at its next slice.
+    pub interrupted: Arc<AtomicBool>,
 }
 
 pub enum Answer {
@@ -52,7 +56,8 @@ pub enum Answer {
 impl Session {
     pub fn new(machine: Machine, echo: bool) -> Self {
         let started = (std::time::Instant::now(), machine.chip.instructions, machine.now());
-        Self { machine, transcript: String::new(), until_from: 0, echo, started }
+        let interrupted = Arc::new(AtomicBool::new(false));
+        Self { machine, transcript: String::new(), until_from: 0, echo, started, interrupted }
     }
 
     /// Takes what the console printed.
@@ -83,6 +88,10 @@ impl Session {
             let result = self.machine.run_for(slice);
             self.drain_console();
             result.map_err(|stop| stop.to_string())?;
+            self.machine.save_now_and_then();
+            if self.interrupted.load(Ordering::Relaxed) {
+                return Err("interrupted".into());
+            }
         }
         Ok(())
     }

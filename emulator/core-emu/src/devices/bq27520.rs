@@ -80,13 +80,6 @@ impl Bq27520 {
         self.millivolts = 3400 + u16::from(soc) * 8;
     }
 
-    pub fn set_charging(&mut self, charging: bool) {
-        if charging != self.charging {
-            self.pulse_pending = true;
-        }
-        self.charging = charging;
-    }
-
     /// The level of SOC_INT at `now`, and starts a pending pulse.
     pub fn soc_int(&mut self, now: u64) -> bool {
         if std::mem::take(&mut self.pulse_pending) {

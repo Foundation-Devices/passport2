@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The window: blit shows the [`Face`], the frames of core-emu come from a
-//! thread, and the actions of the user go to core-emu as command lines.
+//! thread, and the actions of the user go to core-emu as command lines. A new
+//! firmware, bootloader or Passport is a new core-emu in the same window: winit
+//! makes one event loop in a process.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::process::Child;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,16 +16,10 @@ use std::sync::{Arc, Mutex};
 use blit_desktop::{Application, Config, EventLoopProxy, Session, TaskScope};
 use blit_gui::image::{ImageData, ImageFormat, ImagePixels};
 
+use crate::emu::{Emu, Restart, file_name};
 use crate::face::{self, Action, Face};
 use crate::graphics::{DesktopContext, Graphics, Ui};
 use crate::link::Link;
-
-/// What the user chose that needs a new start of core-emu.
-pub enum Restart {
-    Firmware(PathBuf),
-    Bootloader(PathBuf),
-    NewPassport,
-}
 
 /// What a file dialog chooses.
 #[derive(Clone, Copy)]
@@ -45,9 +42,11 @@ struct Latest {
 /// Blit makes the application: it takes its parts from here.
 struct Start {
     face: Face,
+    emu: Emu,
+    child: Rc<RefCell<Child>>,
     link: Link,
     ended: Arc<AtomicBool>,
-    restart: Rc<RefCell<Option<Restart>>>,
+    failure: Rc<RefCell<Option<String>>>,
 }
 
 thread_local! {
@@ -56,18 +55,71 @@ thread_local! {
 
 struct App {
     face: Face,
+    emu: Emu,
+    /// The running core-emu: `run` waits for its end.
+    child: Rc<RefCell<Child>>,
     link: Link,
     latest: Arc<Mutex<Latest>>,
     seen: u64,
     ended: Arc<AtomicBool>,
-    restart: Rc<RefCell<Option<Restart>>>,
+    /// Why the window ended, when core-emu could not start again.
+    failure: Rc<RefCell<Option<String>>>,
     tasks: TaskScope<Self>,
     wake: EventLoopProxy<()>,
     choosing: bool,
     screenshots: u32,
 }
 
+/// The frames of core-emu from a thread, the last one for the window.
+fn watch(link: &Link, proxy: &EventLoopProxy<()>) -> Arc<Mutex<Latest>> {
+    let latest = Arc::new(Mutex::new(Latest::default()));
+    let mut frames = link.frames();
+    std::thread::spawn({
+        let (latest, proxy) = (latest.clone(), proxy.clone());
+        move || {
+            let mut pixels = Vec::new();
+            loop {
+                let result = frames.update(&mut pixels);
+                let mut l = latest.lock().unwrap();
+                match result {
+                    Ok(()) => {
+                        l.count += 1;
+                        l.size = frames.size();
+                        l.pixels.clone_from(&pixels);
+                    }
+                    Err(_) => l.ended = true,
+                }
+                let ended = l.ended;
+                drop(l);
+                proxy.send_event(()).ok();
+                if ended {
+                    break;
+                }
+            }
+        }
+    });
+    latest
+}
+
 impl App {
+    /// A new core-emu in this window, with the choice of the user.
+    fn restart(&mut self, restart: Restart) {
+        let restarted = self.emu.restart(restart, &mut self.child.borrow_mut(), &mut self.link);
+        match restarted {
+            Ok(()) => {
+                self.latest = watch(&self.link, &self.wake);
+                self.seen = 0;
+                self.face.held.clear();
+                self.face.firmware = file_name(&self.emu.firmware);
+                self.face.bootloader = file_name(&self.emu.bootloader);
+            }
+            Err(e) => {
+                self.failure.replace(Some(e));
+                self.ended.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// The last frame of core-emu as the picture of the screen.
     fn upload(&mut self, context: &mut DesktopContext) {
         let latest = self.latest.lock().unwrap();
@@ -117,23 +169,22 @@ impl App {
             let path = file.path().to_path_buf();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let line = match choice {
-                Choice::Firmware | Choice::Bootloader => {
-                    let restart = if matches!(choice, Choice::Bootloader) {
-                        Restart::Bootloader(path)
-                    } else {
-                        Restart::Firmware(path)
-                    };
-                    app.restart.replace(Some(restart));
-                    app.ended.store(true, Ordering::Relaxed);
+                Choice::Firmware => {
+                    app.restart(Restart::Firmware(path));
                     None
                 }
-                Choice::Sd => Some((format!("sd {}", path.display()), name, true)),
-                Choice::Camera => Some((format!("camera {}", path.display()), name, false)),
+                Choice::Bootloader => {
+                    app.restart(Restart::Bootloader(path));
+                    None
+                }
+                Choice::Sd => Some((format!("sd {}", path.display()), path, name, true)),
+                Choice::Camera => Some((format!("camera {}", path.display()), path, name, false)),
             };
-            if let Some((line, name, sd)) = line {
+            // the card and the picture stay for the next start
+            if let Some((line, path, name, sd)) = line {
                 match app.link.run(&line) {
-                    Ok(()) if sd => app.face.sd = name,
-                    Ok(()) => app.face.camera = name,
+                    Ok(()) if sd => (app.emu.sd, app.face.sd) = (Some(path), name),
+                    Ok(()) => (app.emu.camera, app.face.camera) = (Some(path), name),
                     Err(e) => println!("core-launcher: {e}"),
                 }
             }
@@ -148,6 +199,9 @@ impl App {
             Action::Battery(level) => Some(format!("battery {level}")),
             _ => None,
         };
+        if let Action::Battery(level) = action {
+            self.emu.battery = level;
+        }
         if let Some(line) = line {
             if self.link.send(&line).is_err() {
                 self.ended.store(true, Ordering::Relaxed);
@@ -162,18 +216,17 @@ impl App {
             Action::ChooseCamera => self.choose(Choice::Camera),
             Action::EjectSd => {
                 if self.link.run("sd off").is_ok() {
+                    self.emu.sd = None;
                     self.face.sd.clear();
                 }
             }
             Action::CameraOff => {
                 if self.link.run("camera off").is_ok() {
+                    self.emu.camera = None;
                     self.face.camera.clear();
                 }
             }
-            Action::NewPassport => {
-                self.restart.replace(Some(Restart::NewPassport));
-                self.ended.store(true, Ordering::Relaxed);
-            }
+            Action::NewPassport => self.restart(Restart::NewPassport),
             // the face fits itself to the new scale
             Action::Scale(_) | Action::Key(..) | Action::Power(_) | Action::Battery(_) => {}
         }
@@ -213,34 +266,9 @@ impl Application for App {
     type Context = DesktopContext;
 
     fn new(proxy: EventLoopProxy<()>, tasks: TaskScope<Self>, context: &mut DesktopContext) -> Self {
-        let Start { mut face, link, ended, restart } = START.take().unwrap();
+        let Start { mut face, emu, child, link, ended, failure } = START.take().unwrap();
         face.skins = upload_skins(context);
-        let latest = Arc::new(Mutex::new(Latest::default()));
-        let mut frames = link.frames();
-        std::thread::spawn({
-            let (latest, proxy) = (latest.clone(), proxy.clone());
-            move || {
-                let mut pixels = Vec::new();
-                loop {
-                    let result = frames.update(&mut pixels);
-                    let mut l = latest.lock().unwrap();
-                    match result {
-                        Ok(()) => {
-                            l.count += 1;
-                            l.size = frames.size();
-                            l.pixels.clone_from(&pixels);
-                        }
-                        Err(_) => l.ended = true,
-                    }
-                    let ended = l.ended;
-                    drop(l);
-                    proxy.send_event(()).ok();
-                    if ended {
-                        break;
-                    }
-                }
-            }
-        });
+        let latest = watch(&link, &proxy);
         // the speed comes once a second: a look at it as often, with a still screen too
         std::thread::spawn({
             let proxy = proxy.clone();
@@ -250,7 +278,20 @@ impl Application for App {
                 }
             }
         });
-        App { face, link, latest, seen: 0, ended, restart, tasks, wake: proxy, choosing: false, screenshots: 0 }
+        App {
+            face,
+            emu,
+            child,
+            link,
+            latest,
+            seen: 0,
+            ended,
+            failure,
+            tasks,
+            wake: proxy,
+            choosing: false,
+            screenshots: 0,
+        }
     }
 
     fn input(&mut self, _: ()) {}
@@ -283,17 +324,26 @@ pub fn upload_skins(
     }
 }
 
-/// Shows the window until the user closes it or core-emu ends; the new start
-/// the user chose, if any.
-pub fn run(face: Face, link: Link) -> Result<Option<Restart>, String> {
+/// Shows the window until the user closes it or core-emu ends. On every way out the link is
+/// closed, so the core-emu of `child` ends too: the caller waits for it.
+pub fn run(face: Face, emu: Emu, child: Rc<RefCell<Child>>, link: Link) -> Result<(), String> {
     let (width, height) = face.size();
     let ended = Arc::new(AtomicBool::new(false));
-    let restart = Rc::new(RefCell::new(None));
-    START.set(Some(Start { face, link, ended: ended.clone(), restart: restart.clone() }));
+    let failure = Rc::new(RefCell::new(None));
+    START.set(Some(Start { face, emu, child, link, ended: ended.clone(), failure: failure.clone() }));
+    let shown = show(width as u32, height as u32, &ended);
+    // the link of a window that did not open
+    drop(START.take());
+    shown?;
+    failure.take().map_or(Ok(()), Err)
+}
+
+/// The end of the session ends the link, and the link ends core-emu.
+fn show(width: u32, height: u32, ended: &AtomicBool) -> Result<(), String> {
     let mut session = Session::<App>::new(Config {
         title: "Passport Core".into(),
-        width: width as u32,
-        height: height as u32,
+        width,
+        height,
         context: DesktopContext::new(Graphics::window()),
     })
     .map_err(|e| format!("no window: {e}"))?;
@@ -305,7 +355,5 @@ pub fn run(face: Face, link: Link) -> Result<Option<Restart>, String> {
             Err(e) => return Err(format!("the window stopped: {e}")),
         }
     }
-    // the end of the session ends the link, and the link ends core-emu
-    drop(session);
-    Ok(restart.take())
+    Ok(())
 }

@@ -11,7 +11,6 @@
 use super::i2c::{I2cTarget, RegisterPointer};
 
 pub const ADDRESS_REV_A: u8 = 0x34;
-pub const ADDRESS_REV_B: u8 = 0x30;
 
 const DEV_ID: u8 = 0x00;
 const CFG: u8 = 0x01;
