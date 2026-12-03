@@ -242,7 +242,7 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
 
 
 /*1: Enable API to take snapshot for object*/
-#define LV_USE_SNAPSHOT         1
+#define LV_USE_SNAPSHOT         0
 
 /*1: Enable grid navigation*/
 #define LV_USE_GRIDNAV  1
@@ -479,7 +479,7 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
 
 #define LV_USE_COLORWHEEL   0
 
-#define LV_USE_IMGBTN       1
+#define LV_USE_IMGBTN       0
 
 #define LV_USE_KEYBOARD     0
 
@@ -501,7 +501,7 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
 
 #define LV_USE_WIN          1
 
-#define LV_USE_SPAN         1
+#define LV_USE_SPAN         0
 #if LV_USE_SPAN
 /*A line text can contain maximum num of span descriptor */
 #  define LV_SPAN_SNIPPET_STACK_SIZE   64
