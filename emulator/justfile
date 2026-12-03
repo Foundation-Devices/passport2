@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The recipes run in the emulator shell of the flake: nix develop ..#emulator
+# Paths given to them are from this directory (emulator/).
+
+set positional-arguments
+
+# List the recipes
+default:
+    @just --list
+
+# Build core-emu and core-launcher, with the versions of Cargo.lock
+build:
+    cargo build --release --locked
+
+# Start the Passport in a window: just run --bootloader FILE --firmware FILE [options]
+run *args: build
+    ./target/release/core-launcher "$@"
+
+# Run the Passport headless: just emu --bootloader FILE --firmware FILE [-c COMMAND]... [options]
+emu *args: build
+    ./target/release/core-emu "$@"
+
+# Run the tests
+test:
+    cargo test --release --locked
+
+# Move stm32h7-rax to the head of its main branch
+bump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    chip=$(git ls-remote https://github.com/GPTechinno/stm32h7-rax refs/heads/main | cut -f1)
+    sed -i -E "/stm32h7-rax/ s/rev = \"[0-9a-f]+\"/rev = \"$chip\"/" Cargo.toml
+    # and rax at the revision that stm32h7-rax pins
+    cargo update -p stm32h7-rax -p rax
+    echo "stm32h7-rax ${chip:0:9}"
+
+# Remove the builds (target/); work/ keeps the images and the benchmark
+clean:
+    cargo clean
