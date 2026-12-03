@@ -214,7 +214,66 @@ def test_compile_matches_cross_implementation_vectors(
     assert hashlib.sha256(script).hexdigest() == expected_hash
 
 
-@pytest.mark.parametrize('expression', ['pk(@0/**)', 'multi_a(1,@0/**)'])
-def test_tapscript_context_is_unsupported(expression):
-    with pytest.raises((PolicyParseError, PolicyTypeError)):
-        compile_miniscript(Parser(expression).parse(), resolve, 0, 0, context='tr')
+TAPSCRIPT_KEYS = tuple(key[1:] for key in KEYS)
+
+
+def resolve_xonly(index, branch, address_index):
+    assert branch in (0, 1)
+    assert address_index == 0
+    return TAPSCRIPT_KEYS[index]
+
+
+# Tapscript leaves, cross-checked against embit's Miniscript compiler with the same
+# x-only keys.
+TAPSCRIPT_VECTORS = (
+    ('multi_a(2,@0/**,@1/**,@2/**)', 104,
+     '394430bbaa617ab4482180f9bba79e0c27083147f0f5bcb4065b72bca0eaf6e7'),
+    ('and_v(v:pk(@0/**),older(144))', 38,
+     'eeb97e181ced6d821e8a0fc8fe8c05ba03417dd415e5fbaffd556b40fc36f1dd'),
+    ('or_d(pk(@0/**),and_v(v:multi_a(2,@1/**,@2/**,@3/**),older(65535)))', 146,
+     'f4aa3467ce700d8dfc810121019a796186ac12f404856d907c074efd75cbef68'),
+    ('and_v(v:multi_a(2,@0/**,@1/**,@2/**),older(52596))', 109,
+     'a98ab8a971308b29df7db77201b2a71b1776ebc2bc05678d009404aac34ae228'),
+    ('thresh(2,pk(@0/**),s:pk(@1/**),sln:older(12960))', 83,
+     '75af02ffb35d30737695a674b240fdf195b2fdcbfdd48fcfe897a55bc5f8816b'),
+    ('and_v(v:thresh(1,pk(@0/**),s:pk(@1/**),s:pk(@2/**)),older(4032))', 112,
+     '0a35173d86ce4770b58b7e0e21bd5cf3e6502514c22ce8aba25238528b7d1507'),
+)
+
+
+@pytest.mark.parametrize('expression, expected_length, expected_hash', TAPSCRIPT_VECTORS)
+def test_tapscript_compile_matches_embit(expression, expected_length, expected_hash):
+    node = Parser(expression).parse()
+    assert validate(node, 'tr').basic == 'B'
+    script = compile_miniscript(node, resolve_xonly, 0, 0, context='tr')
+    assert len(script) == expected_length
+    assert hashlib.sha256(script).hexdigest() == expected_hash
+
+
+@pytest.mark.parametrize('expression, context', [
+    ('multi(1,@0/**)', 'tr'),
+    ('pkh(@0/**)', 'tr'),
+    ('multi_a(1,@0/**)', 'wsh'),
+])
+def test_fragments_stay_in_their_context(expression, context):
+    with pytest.raises(PolicyTypeError):
+        validate(Parser(expression).parse(), context)
+
+
+def test_tapscript_needs_x_only_keys():
+    with pytest.raises(PolicyTypeError, match='invalid public key'):
+        compile_miniscript(Parser('pk(@0/**)').parse(), resolve, 0, 0, context='tr')
+
+
+def test_d_wrapper_is_unit_only_in_tapscript():
+    # Tapscript makes a minimal IF argument consensus.
+    node = Parser('d:v:older(144)').parse()
+    assert analyze(node, 'tr').u
+    assert not analyze(node, 'wsh').u
+
+
+def test_tapscript_has_no_opcode_limit(monkeypatch):
+    import miniscript
+    monkeypatch.setattr(miniscript, 'MAX_P2WSH_OPS', 1)
+    assert compile_miniscript(Parser('multi_a(2,@0/**,@1/**,@2/**)').parse(),
+                              resolve_xonly, 0, 0, context='tr')

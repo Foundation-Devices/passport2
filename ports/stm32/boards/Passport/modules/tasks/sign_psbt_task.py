@@ -66,6 +66,50 @@ async def sign_psbt_task(on_done, psbt):
                     # but in other cases, no more signatures are possible
                     continue
 
+                plan = inp.policy_spend_plan
+                if plan is not None and plan.script_context == 'p2tr':
+                    # A registered Taproot policy: exactly the key path and leaves its
+                    # plan names, which the review showed, each with its own sighash.
+                    # The plan already leaves out what the PSBT has signed.
+                    utxo = inp.get_utxo(txi.prevout.n)
+                    if utxo.nValue != inp.amount:
+                        raise AssertionError('Input #%d changed after it was checked' % in_idx)
+                    history.verify_amount(txi.prevout, inp.amount, in_idx)
+                    plan.assert_taproot_scope(in_idx, inp.tap_subpaths, utxo.scriptPubKey,
+                                              inp.sighash)
+                    del utxo
+                    key_sig = None
+                    script_sigs = []
+                    for path, xonly, leaf_hash in plan.targets:
+                        digest = psbt.make_txn_taproot_sighash(in_idx, inp.sighash,
+                                                               leaf_hash=leaf_hash)
+                        node = derive_from_parent(sv, list(path), parents)
+                        try:
+                            if node.public_key()[1:] != xonly:
+                                raise AssertionError('Path (%s) led to wrong pubkey for input #%d' % (
+                                    keypath_to_str(list(path)), in_idx))
+                            pk = node.private_key()
+                            try:
+                                if leaf_hash is None:
+                                    # The key path, tweaked with the policy's script tree.
+                                    sig = secp256k1.sign_schnorr_taproot(digest, pk, plan.merkle_root)
+                                else:
+                                    sig = secp256k1.sign_schnorr(digest, pk)
+                            finally:
+                                stash.blank_object(pk)
+                        finally:
+                            stash.blank_object(node)
+                        if inp.sighash != 0:
+                            sig += bytes([inp.sighash])
+                        if leaf_hash is None:
+                            key_sig = sig
+                        else:
+                            script_sigs.append((xonly + leaf_hash, sig))
+                    inp.set_taproot_policy_sigs(key_sig, script_sigs)
+                    success[in_idx >> 3] |= 1 << (in_idx & 7)
+                    del inp
+                    continue
+
                 if not inp.is_multisig:
                     assert not (inp.added_sig or inp.tap_key_sig), \
                         "This transaction has already been signed"
