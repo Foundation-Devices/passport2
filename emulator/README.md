@@ -44,8 +44,8 @@ The Passport lives in `~/.foundation/core-emu/color` (or `mono`): its internal f
 serial flash, its EEPROM, its secure element and the seed of its identity. A new one is what
 the factory ships: the bootloader provisions it at its first boot (the pairing secret in the
 flash, the configuration of the secure element), and it keeps its PIN, its seed and its
-settings from one run to the next. `--fresh` (or New Passport in the window) starts a new one:
-it deletes these files of the state directory, and nothing else. `--seed N` gives a new
+settings from one run to the next. `--fresh` (or New Passport in the window, once it knows both
+images) starts a new one: it deletes these files of the state directory, and nothing else. `--seed N` gives a new
 Passport its seed, for the same Passport each time; else the seed comes from the clock.
 A different firmware file given later is installed in place of the one in the flash.
 

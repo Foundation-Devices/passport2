@@ -105,13 +105,13 @@ const MONO_KEYS: [(&str, [f32; 4]); 18] = [
     MONO_KEYPAD[11],
 ];
 
-pub const COLOR: Skin = Skin {
+pub static COLOR: Skin = Skin {
     png: include_bytes!("../../../simulator/background-gen1.2.png"),
     size: (410.0, 933.0),
     screen: [88.0, 104.0, 240.0, 320.0],
     keys: &COLOR_KEYS,
 };
-pub const MONO: Skin = Skin {
+pub static MONO: Skin = Skin {
     png: include_bytes!("../../../simulator/background-gen1.png"),
     size: (410.0, 933.0),
     screen: [90.0, 104.0, 230.0, 303.0],
@@ -304,6 +304,8 @@ pub struct Face {
     /// with the character of the modifiers of its time (Shift+3 gives #, and its release 3
     /// when Shift goes up first).
     typed: Vec<(&'static str, Modifiers)>,
+    /// The other characters pressed and not released: their releases are theirs.
+    others: Vec<char>,
     pub power_held: bool,
     /// The names of the files of the images, for the panel.
     pub firmware: String,
@@ -326,6 +328,7 @@ impl Face {
             battery: 80,
             held: Vec::new(),
             typed: Vec::new(),
+            others: Vec::new(),
             power_held: false,
             firmware: String::new(),
             bootloader: String::new(),
@@ -378,12 +381,26 @@ impl Face {
             self.hold(name, false, actions);
             return;
         }
-        if !key.pressed && matches!(key.key, Key::Character(_)) {
-            // the release of a key typed with other modifiers, under another character
-            let (released, kept) = self.typed.drain(..).partition(|(_, modifiers)| *modifiers != key.modifiers);
-            self.typed = kept;
-            for (typed, _) in released {
-                self.hold(typed, false, actions);
+        // the press of a key of the Passport is above: an other character here
+        if let Key::Character(c) = key.key {
+            let own = self.others.iter().position(|other| *other == c);
+            match (key.pressed, own) {
+                (true, Some(_)) => {}
+                (true, None) => self.others.push(c),
+                (false, Some(own)) => _ = self.others.remove(own),
+                // The release of a key pressed under another character: with other modifiers,
+                // or with AltGr, which is no modifier for Blit on Linux (# is AltGr+3 in France,
+                // Spain, Italy, Switzerland and Belgium).
+                (false, None) => {
+                    let (released, kept) = self
+                        .typed
+                        .drain(..)
+                        .partition(|(typed, modifiers)| *modifiers != key.modifiers || matches!(*typed, "#" | "*"));
+                    self.typed = kept;
+                    for (typed, _) in released {
+                        self.hold(typed, false, actions);
+                    }
+                }
             }
         }
         if name.is_some() {
@@ -541,7 +558,8 @@ impl Face {
         } else if row(&mut panel, &format!("Off ({})", self.camera), false).clicked {
             actions.push(Action::CameraOff);
         }
-        if row(&mut panel, "New Passport", false).clicked {
+        // core-emu makes a new Passport from both images only
+        if !self.firmware.is_empty() && !self.bootloader.is_empty() && row(&mut panel, "New Passport", false).clicked {
             actions.push(Action::NewPassport);
         }
         // every key comes from one seed in the state directory
@@ -661,6 +679,20 @@ mod tests {
         assert_eq!(bench.step(key('1', true, Modifiers::NONE)), [Action::Key("1", true)]);
         assert_eq!(bench.step(key('a', false, Modifiers::NONE)), []);
         assert_eq!(bench.step(key('1', false, Modifiers::NONE)), [Action::Key("1", false)]);
+    }
+
+    #[test]
+    fn a_key_typed_with_altgr_is_released_without_it() {
+        let mut bench = Bench::new(1);
+        let key =
+            |c, pressed, modifiers| Input::Key(KeyInput { key: Key::Character(c), pressed, repeat: false, modifiers });
+        // a French keyboard on Linux: AltGr+" gives #, with no modifier for Blit
+        assert_eq!(bench.step(key('#', true, Modifiers::NONE)), [Action::Key("#", true)]);
+        // another key typed meanwhile, released as itself: # stays down
+        assert_eq!(bench.step(key('a', true, Modifiers::NONE)), []);
+        assert_eq!(bench.step(key('a', false, Modifiers::NONE)), []);
+        // AltGr up, then the key
+        assert_eq!(bench.step(key('"', false, Modifiers::NONE)), [Action::Key("#", false)]);
     }
 
     #[test]

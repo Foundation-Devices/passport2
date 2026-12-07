@@ -410,30 +410,37 @@ impl Machine {
         }
     }
 
-    /// Writes the memories that changed to the state directory.
+    /// Writes the memories that changed to the state directory: all their new files first,
+    /// then their renames back to back, so that a kill leaves the memories of one save.
     pub fn save(&mut self) -> Result<(), String> {
         self.saved_at = Instant::now();
-        let generation = self.chip.flash_generation();
-        if generation != self.saved_flash {
-            file::write(&self.state.join("flash.bin"), &self.chip.flash())?;
-            self.saved_flash = generation;
+        let mut staged = Vec::new();
+        let flash = self.chip.flash_generation();
+        if flash != self.saved_flash {
+            staged.push(file::stage(&self.state.join("flash.bin"), &self.chip.flash())?);
         }
         let board = self.board.clone();
         let board = board.lock().unwrap_or_else(|e| e.into_inner());
-        if board.flash.generation != self.saved_spi_flash {
-            file::write(&self.state.join("spiflash.bin"), &board.flash.bytes)?;
-            self.saved_spi_flash = board.flash.generation;
+        let spi_flash = board.flash.generation;
+        if spi_flash != self.saved_spi_flash {
+            staged.push(file::stage(&self.state.join("spiflash.bin"), &board.flash.bytes)?);
         }
         let eeprom = crate::board::lock(&board.eeprom);
-        if eeprom.generation != self.saved_eeprom {
-            file::write(&self.state.join("eeprom.bin"), &eeprom.bytes)?;
-            self.saved_eeprom = eeprom.generation;
+        let eeprom_generation = eeprom.generation;
+        if eeprom_generation != self.saved_eeprom {
+            staged.push(file::stage(&self.state.join("eeprom.bin"), &eeprom.bytes)?);
         }
         drop(eeprom);
-        if board.se.generation != self.saved_se {
-            file::write(&self.state.join("se.bin"), &board.se.state())?;
-            self.saved_se = board.se.generation;
+        let se = board.se.generation;
+        if se != self.saved_se {
+            staged.push(file::stage(&self.state.join("se.bin"), &board.se.state())?);
         }
+        drop(board);
+        for file in staged {
+            file.commit()?;
+        }
+        (self.saved_flash, self.saved_spi_flash, self.saved_eeprom, self.saved_se) =
+            (flash, spi_flash, eeprom_generation, se);
         Ok(())
     }
 

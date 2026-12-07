@@ -34,7 +34,52 @@ pub struct Emu {
     pub camera: Option<PathBuf>,
 }
 
+/// The variables of the options that the launcher gives core-emu as flags: core-emu does not
+/// see them, or an ejected card would come back at the next start. The others (`CORE_EMU_LOG`)
+/// still reach it.
+const OPTIONS: [&str; 8] = [
+    "CORE_EMU_FIRMWARE",
+    "CORE_EMU_BOOTLOADER",
+    "CORE_EMU_SCREEN",
+    "CORE_EMU_STATE",
+    "CORE_EMU_SEED",
+    "CORE_EMU_BATTERY",
+    "CORE_EMU_SD",
+    "CORE_EMU_CAMERA",
+];
+
 impl Emu {
+    /// The command line of core-emu, for the control socket at its descriptor 3.
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        for name in OPTIONS {
+            command.env_remove(name);
+        }
+        let files = [
+            ("--firmware", &self.firmware),
+            ("--bootloader", &self.bootloader),
+            ("--state", &self.state),
+            ("--sd", &self.sd),
+            ("--camera", &self.camera),
+        ];
+        for (flag, value) in files {
+            if let Some(value) = value {
+                command.arg(flag).arg(value);
+            }
+        }
+        if let Some(screen) = &self.screen {
+            command.arg("--screen").arg(screen);
+        }
+        if self.fresh {
+            command.arg("--fresh");
+        }
+        if let Some(seed) = self.seed {
+            command.arg("--seed").arg(seed.to_string());
+        }
+        command.arg("--battery").arg(self.battery.to_string()).arg("--control").arg("3");
+        command
+    }
+
     /// Starts core-emu with one end of a new socket (`--control 3`): core-emu and the link to it
     /// at the other end, once core-emu has answered.
     pub fn start(&mut self) -> Result<(Child, Link), String> {
@@ -42,29 +87,7 @@ impl Emu {
         let mut child = {
             // The command keeps `theirs` open while it lives: it ends right after the spawn,
             // for `ours` to see the end of core-emu.
-            let mut command = Command::new(&self.program);
-            let files = [
-                ("--firmware", &self.firmware),
-                ("--bootloader", &self.bootloader),
-                ("--state", &self.state),
-                ("--sd", &self.sd),
-                ("--camera", &self.camera),
-            ];
-            for (flag, value) in files {
-                if let Some(value) = value {
-                    command.arg(flag).arg(value);
-                }
-            }
-            if let Some(screen) = &self.screen {
-                command.arg("--screen").arg(screen);
-            }
-            if self.fresh {
-                command.arg("--fresh");
-            }
-            if let Some(seed) = self.seed {
-                command.arg("--seed").arg(seed.to_string());
-            }
-            command.arg("--battery").arg(self.battery.to_string()).arg("--control").arg("3");
+            let mut command = self.command();
             command
                 .fd_mappings(vec![FdMapping { parent_fd: theirs.into(), child_fd: 3 }])
                 .map_err(|e| e.to_string())?;
@@ -84,9 +107,11 @@ impl Emu {
 impl Emu {
     /// Ends the core-emu of `child` and `link`, then starts a new one with the choice of the
     /// user. The running one ends first: it saves the Passport that the new one reads. A
-    /// firmware or a bootloader that the new one refuses leaves the Passport as it was.
+    /// firmware or a bootloader that the new one refuses leaves the Passport as it was; a new
+    /// Passport that does not start is an error, as the one before is gone.
     pub fn restart(&mut self, restart: Restart, child: &mut Child, link: &mut Link) -> Result<(), String> {
         let before = (self.firmware.clone(), self.bootloader.clone());
+        let new_passport = matches!(restart, Restart::NewPassport);
         match restart {
             Restart::Firmware(path) => self.firmware = Some(path),
             Restart::Bootloader(path) => self.bootloader = Some(path),
@@ -94,11 +119,14 @@ impl Emu {
         }
         link.close();
         let _ = child.wait();
-        let started = self.start().or_else(|e| {
-            println!("core-launcher: {e}: the Passport starts again as it was");
-            (self.firmware, self.bootloader) = before;
-            self.start()
-        });
+        let started = match self.start() {
+            Err(e) if !new_passport => {
+                println!("core-launcher: {e}: the Passport starts again as it was");
+                (self.firmware, self.bootloader) = before;
+                self.start()
+            }
+            started => started,
+        };
         (*child, *link) = started?;
         Ok(())
     }
@@ -132,13 +160,17 @@ mod tests {
         );
         std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Emu { fresh: true, ..emu(program) }
+    }
+
+    fn emu(program: PathBuf) -> Emu {
         Emu {
             program,
             firmware: Some("good".into()),
             bootloader: None,
             screen: None,
             state: None,
-            fresh: true,
+            fresh: false,
             seed: None,
             battery: 80,
             sd: None,
@@ -172,5 +204,15 @@ mod tests {
         ];
         assert_eq!(log.lines().collect::<Vec<_>>(), expected);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn core_emu_takes_the_options_of_the_launcher_from_its_flags_only() {
+        let command = emu("core-emu".into()).command();
+        let removed: Vec<_> = command.get_envs().filter(|(_, value)| value.is_none()).map(|(name, _)| name).collect();
+        assert!(removed.contains(&std::ffi::OsStr::new("CORE_EMU_SD")), "an ejected card stays out");
+        assert!(removed.contains(&std::ffi::OsStr::new("CORE_EMU_CAMERA")));
+        assert!(!removed.contains(&std::ffi::OsStr::new("CORE_EMU_LOG")));
+        assert!(!command.get_args().any(|arg| arg == "--sd"));
     }
 }
