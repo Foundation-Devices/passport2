@@ -74,8 +74,10 @@ comment), then `--until TEXT` (the console) and `--seconds N`, and writes
 `--screenshot FILE`. With none of these, it runs until the Passport turns itself off. The
 commands (see `core-emu/src/script.rs`): `wait SECONDS`, `key NAME down|up`, `press NAME...`,
 `until TEXT`, `power down|up`, `battery PERCENT`, `sd FILE|off`, `camera FILE|off`,
-`screenshot FILE`, `get run-state|time|pc|registers|console|stats`, `peek ADDRESS`,
-`string ADDRESS` (memory only: a read of a peripheral can change it).
+`screenshot FILE`, `get run-state|time|pc|registers|console|stats|camera`, `peek ADDRESS`,
+`string ADDRESS` (memory only: a read of a peripheral can change it). `get camera` answers
+whether the firmware has the camera on (while a QR scanner is open) and how many frames the
+DCMI took: `on 42`, `off 42`.
 
 ```sh
 just emu --fresh --seed 1 --bootloader BOOTLOADER --firmware v2.3.11-passport.bin \
