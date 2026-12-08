@@ -191,6 +191,8 @@ pub struct Atecc608 {
     /// The count of the changes of the nonvolatile memory: the machine saves it with the other
     /// memories, as of one instant.
     pub generation: u64,
+    /// A slot and its data for the data lock (see [`Atecc608::preset`]).
+    preset: Option<(usize, Vec<u8>)>,
     // Nonvolatile memory.
     config: [u8; CONFIG_SIZE],
     slots: Box<[[u8; MAX_SLOT_SIZE]; NUM_SLOTS]>,
@@ -234,6 +236,7 @@ impl Atecc608 {
 
         let mut device = Atecc608 {
             generation: 0,
+            preset: None,
             config,
             slots: Box::new([[0xff; MAX_SLOT_SIZE]; NUM_SLOTS]),
             counters: [0; NUM_COUNTERS],
@@ -267,6 +270,18 @@ impl Atecc608 {
     /// Whether the bootloader configured the device: both zones locked.
     pub fn provisioned(&self) -> bool {
         self.config[CONFIG_LOCK_CONFIG] != UNLOCKED && self.data_locked()
+    }
+
+    /// `data` over the start of `slot`: written at the data lock, as by the host right after
+    /// it, and read before the lock too, which the real device refuses. For a key the host
+    /// checks before it provisions the device.
+    pub fn preset(&mut self, slot: usize, data: &[u8]) {
+        self.preset = Some((slot, data.to_vec()));
+    }
+
+    /// The data of `slot`, whatever its configuration.
+    pub fn slot(&self, slot: usize) -> &[u8] {
+        &self.slots[slot][..slot_size(slot)]
     }
 
     fn changed(&mut self) {
@@ -434,12 +449,19 @@ impl Atecc608 {
                     return;
                 };
                 let slot_config = self.slot_config(slot);
-                if !self.data_locked() {
-                    self.respond_status(STATUS_EXECUTION);
-                    return;
+                let mut bytes = self.slots[slot];
+                match &self.preset {
+                    Some((preset, data)) if *preset == slot && !self.data_locked() => {
+                        bytes[..data.len()].copy_from_slice(data);
+                    }
+                    _ if !self.data_locked() => {
+                        self.respond_status(STATUS_EXECUTION);
+                        return;
+                    }
+                    _ => {}
                 }
                 let mut data = [0; 32];
-                data[..available].copy_from_slice(&self.slots[slot][offset..offset + available]);
+                data[..available].copy_from_slice(&bytes[offset..offset + available]);
                 if slot_config & SLOT_CONFIG_IS_SECRET != 0 {
                     if slot_config & SLOT_CONFIG_ENCRYPT_READ == 0
                         || length != 32
@@ -570,6 +592,9 @@ impl Atecc608 {
                     return STATUS_EXECUTION;
                 }
                 self.config[CONFIG_LOCK_VALUE] = LOCKED;
+                if let Some((slot, data)) = self.preset.take() {
+                    self.slots[slot][..data.len()].copy_from_slice(&data);
+                }
                 self.changed();
                 STATUS_SUCCESS
             }
@@ -1024,6 +1049,9 @@ mod tests {
             let mut counts = [0xffu8; 32];
             counts[..8].copy_from_slice(&[0, 4, 0, 0, 0, 4, 0, 0]);
             assert_eq!(self.command(OPCODE_WRITE, 0x82, 6 << 3, &counts), [0]);
+            for block in 0..3u16 {
+                assert_eq!(self.command(OPCODE_WRITE, 0x82, block << 8 | 10 << 3, &[0; 32]), [0], "user key");
+            }
             assert_eq!(self.command(OPCODE_LOCK, 0x81, 0, &[]), [0]);
             assert!(self.device.provisioned());
         }
@@ -1076,6 +1104,23 @@ mod tests {
         }
         assert_eq!(host.command(OPCODE_LOCK, 0x81, 0, &[]), [0]);
         assert!(host.device.provisioned());
+    }
+
+    /// The first boot of the bootloader reads the user key (slot 10) to check the firmware,
+    /// then writes zeros to it in se_setup_config and locks the data zone.
+    #[test]
+    fn a_preset_slot_reads_before_the_data_lock_and_holds_its_data_after() {
+        let mut host = Host::new();
+        let key: Vec<u8> = (1..=64).collect();
+        host.device.preset(10, &key);
+        assert_eq!(host.command(OPCODE_READ, 0x82, 10 << 3, &[]), key[..32]);
+        assert_eq!(host.command(OPCODE_READ, 0x82, 1 << 8 | 10 << 3, &[]), key[32..]);
+        assert_eq!(host.command(OPCODE_READ, 0x82, 9 << 3, &[]), [STATUS_EXECUTION], "another slot");
+        host.provision(&[1; 32]);
+        let mut slot = key.clone();
+        slot.resize(72, 0);
+        assert_eq!(host.device.slot(10), slot, "as the firmware writes it");
+        assert_eq!(host.command(OPCODE_READ, 0x82, 1 << 8 | 10 << 3, &[]), key[32..]);
     }
 
     /// se_hmac32: SHA mode 4 (HMAC Start) on a slot, then End.

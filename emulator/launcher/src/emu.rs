@@ -29,6 +29,7 @@ pub struct Emu {
     /// Delete the Passport of the state directory first: at the next start only.
     pub fresh: bool,
     pub seed: Option<u64>,
+    pub user_pubkey: Option<PathBuf>,
     pub battery: u8,
     pub sd: Option<PathBuf>,
     pub camera: Option<PathBuf>,
@@ -37,12 +38,13 @@ pub struct Emu {
 /// The variables of the options that the launcher gives core-emu as flags: core-emu does not
 /// see them, or an ejected card would come back at the next start. The others (`CORE_EMU_LOG`)
 /// still reach it.
-const OPTIONS: [&str; 8] = [
+const OPTIONS: [&str; 9] = [
     "CORE_EMU_FIRMWARE",
     "CORE_EMU_BOOTLOADER",
     "CORE_EMU_SCREEN",
     "CORE_EMU_STATE",
     "CORE_EMU_SEED",
+    "CORE_EMU_USER_PUBKEY",
     "CORE_EMU_BATTERY",
     "CORE_EMU_SD",
     "CORE_EMU_CAMERA",
@@ -59,6 +61,7 @@ impl Emu {
             ("--firmware", &self.firmware),
             ("--bootloader", &self.bootloader),
             ("--state", &self.state),
+            ("--user-pubkey", &self.user_pubkey),
             ("--sd", &self.sd),
             ("--camera", &self.camera),
         ];
@@ -172,6 +175,7 @@ mod tests {
             state: None,
             fresh: false,
             seed: None,
+            user_pubkey: None,
             battery: 80,
             sd: None,
             camera: None,
