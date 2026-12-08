@@ -22,7 +22,7 @@ Anyone with that file has the wallets. Never send funds to them.
 ## Run
 
 Unix only (core-emu uses Unix sockets), tried on Linux. The window is Wayland only on Linux,
-and its file choosers need `xdg-desktop-portal`.
+and its file choosers need `xdg-desktop-portal` (else, a client of `--listen` gives the files).
 
 ```sh
 nix develop ..#emulator          # or, with direnv: echo 'use flake ..#emulator' > .envrc
@@ -66,7 +66,8 @@ read them: the secure element holds the seed of the wallet in clear.
 Every option is a flag and an environment variable (`CORE_EMU_FIRMWARE`, `CORE_EMU_BOOTLOADER`,
 `CORE_EMU_SCREEN`, `CORE_EMU_STATE`, `CORE_EMU_SEED`, `CORE_EMU_USER_PUBKEY`, `CORE_EMU_BATTERY`,
 `CORE_EMU_SD`, `CORE_EMU_CAMERA`, `CORE_EMU_SCALE` (1, 1.5 or 2), `CORE_EMU` for the emulator
-of the launcher); in the launcher, a control of the window too, but for the seed and the key.
+of the launcher, `CORE_EMU_LISTEN`); in the launcher, a control of the window too, but for the
+seed, the key and the socket.
 
 The window shows the Passport as the simulator does (`../simulator/background-gen1.2.png`
 for the color one, `background-gen1.png` for the Founders Edition), with the screen of the
@@ -75,6 +76,16 @@ emulator each second: millions of instructions of the core per second, and the r
 virtual time to real time. The keys of the computer are the keys of the Passport too: digits,
 `*`, `#`, arrows, Enter (OK), Escape or Backspace (×). P is the power button, S writes the
 screen to `core-N.png`.
+
+`--listen SOCKET` lets a program, a test harness for example, drive the Passport beside the
+person at the window. A client of this Unix socket sends the command lines of the control socket
+(`core-emu/src/control.rs`) and gets the answer of each as core-emu sends it, and nothing else:
+no frames (`screenshot FILE` instead) and no speed. Clients can be several: each gets the answers
+of its own lines only. A line that core-emu does not answer, as it ended or the window started a
+new one, gets an error; `quit` ends core-emu, and the launcher with it. The panel shows the choices
+of the window only: a card, a picture or a battery level from a client is not on it, and a new
+core-emu starts without it. Only the user can connect. The launcher removes the socket at its end,
+and replaces the one of a launcher that was killed.
 
 ### Headless
 
@@ -120,7 +131,7 @@ core-emu/        the machine (library and program)
   src/file.rs        the files of the state directory
 launcher/        core-launcher: the window (face.rs, window.rs), Blit's drawing (graphics.rs),
                  the start of core-emu (emu.rs), the client of the control socket (link.rs,
-                 from prime-launcher)
+                 from prime-launcher), the socket of --listen (listen.rs)
 ```
 
 ## The board

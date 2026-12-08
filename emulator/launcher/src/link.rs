@@ -5,15 +5,16 @@
 //! the screen from it. `core-emu/src/control.rs` has the messages. Taken from prime-launcher
 //! (`launcher/src/rax.rs` of core-emu): the protocol is the same.
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 const DONE: u8 = b'D';
-const ERROR: u8 = b'E';
+pub const ERROR: u8 = b'E';
 const FRAME: u8 = b'F';
 /// The answer of a line with a value (get, peek, a bridge on port 0): done, for the launcher.
 const VALUE: u8 = b'V';
@@ -24,6 +25,10 @@ const FRAME_HEAD: usize = 5;
 const DISPLAY_ON: u8 = 1;
 /// More than a frame of the largest panel.
 const MAX_MESSAGE: usize = FRAME_HEAD + 4 * 2048 * 2048;
+pub const ENDED: &str = "core-emu does not answer";
+
+/// The answer of a line as core-emu sent it: its kind (done, value or error) and its content.
+pub type Answer = (u8, Vec<u8>);
 
 /// The last frame of the emulator.
 #[derive(Default)]
@@ -49,11 +54,8 @@ struct Panel {
 
 pub struct Link {
     stream: UnixStream,
-    /// For each line, in sequence: its value (empty for a line with no value), or why core-emu
-    /// refused it.
-    answers: Receiver<Result<String, String>>,
-    /// The count of the lines of `send` with an answer that is not read.
-    unread: usize,
+    /// Where the answer of each line goes, in the order of the lines; none once core-emu ended.
+    waiting: Arc<Mutex<Option<VecDeque<Sender<Answer>>>>>,
     panel: Arc<Panel>,
 }
 
@@ -87,17 +89,15 @@ impl Link {
     /// `stream` is the end of the socket that core-emu got with `--control`.
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         let panel = Arc::new(Panel::default());
-        let (answer, answers) = mpsc::channel();
+        let waiting = Arc::new(Mutex::new(Some(VecDeque::<Sender<Answer>>::new())));
         thread::spawn({
-            let (mut stream, panel) = (stream.try_clone()?, panel.clone());
+            let (mut stream, waiting, panel) = (stream.try_clone()?, waiting.clone(), panel.clone());
             move || {
                 while let Ok((kind, content)) = read_message(&mut stream) {
-                    let text = || String::from_utf8_lossy(&content).into_owned();
-                    let answered = match kind {
-                        DONE | VALUE => Ok(text()),
-                        ERROR => Err(text()),
+                    match kind {
+                        DONE | VALUE | ERROR => {}
                         STATS => {
-                            let text = text();
+                            let text = String::from_utf8_lossy(&content);
                             let mut numbers = text.split_whitespace().filter_map(|n| n.parse::<f64>().ok());
                             if let (Some(mips), Some(ratio)) = (numbers.next(), numbers.next()) {
                                 panel.latest.lock().unwrap().stats = Some((mips, ratio));
@@ -114,44 +114,50 @@ impl Link {
                             continue;
                         }
                         _ => break,
-                    };
-                    // The launcher can be at its end, with no reader of the answers.
-                    answer.send(answered).ok();
+                    }
+                    let to = waiting.lock().unwrap().as_mut().and_then(VecDeque::pop_front);
+                    // No one reads the answer of a line of `send`, or of an asker that is gone.
+                    if let Some(to) = to {
+                        to.send((kind, content)).ok();
+                    }
                 }
+                *waiting.lock().unwrap() = None;
                 panel.latest.lock().unwrap().ended = true;
                 panel.changed.notify_all();
             }
         });
-        let mut link = Self { stream, answers, unread: 0, panel };
+        let link = Self { stream, waiting, panel };
         link.run("frames").map_err(io::Error::other)?;
         Ok(link)
     }
 
     /// Run one command line of core-emu. The error is its text.
-    pub fn run(&mut self, line: &str) -> Result<(), String> {
+    pub fn run(&self, line: &str) -> Result<(), String> {
         self.value(line).map(drop)
     }
 
     /// Run one command line of core-emu and return its value, as `get NAME` gives it. The error is
     /// its text.
-    pub fn value(&mut self, line: &str) -> Result<String, String> {
-        const ENDED: &str = "core-emu does not answer";
-        writeln!(self.stream, "{line}").map_err(|_| ENDED)?;
-        for _ in 0..std::mem::take(&mut self.unread) {
-            // The answer of a line of `send`: its refusal is not for this line.
-            self.answers.recv().map_err(|_| ENDED)?.ok();
-        }
-        self.answers.recv().map_err(|_| ENDED)?
+    pub fn value(&self, line: &str) -> Result<String, String> {
+        let (to, answer) = mpsc::channel();
+        self.forward(line, to).map_err(|_| ENDED)?;
+        let (kind, content) = answer.recv().map_err(|_| ENDED)?;
+        let text = String::from_utf8_lossy(&content).into_owned();
+        if kind == ERROR { Err(text) } else { Ok(text) }
     }
 
     /// Give one command line to core-emu with no wait for its answer: the answer comes up to 30 ms
     /// later, and the window sends a line for each move of the finger.
-    pub fn send(&mut self, line: &str) -> io::Result<()> {
-        writeln!(self.stream, "{line}")?;
-        self.unread += 1;
-        while self.unread > 0 && self.answers.try_recv().is_ok() {
-            self.unread -= 1;
-        }
+    pub fn send(&self, line: &str) -> io::Result<()> {
+        self.forward(line, mpsc::channel().0)
+    }
+
+    /// Give one command line to core-emu; its answer goes to `to`. An error: core-emu ended.
+    pub fn forward(&self, line: &str, to: Sender<Answer>) -> io::Result<()> {
+        let mut waiting = self.waiting.lock().unwrap();
+        let waiting = waiting.as_mut().ok_or(io::ErrorKind::UnexpectedEof)?;
+        writeln!(&self.stream, "{line}")?;
+        waiting.push_back(to);
         Ok(())
     }
 
@@ -226,8 +232,8 @@ mod tests {
         message(FRAME, &content)
     }
 
-    /// An emulator that refuses the line "bad", gives a frame for a key press and closes
-    /// the socket at "quit".
+    /// An emulator that refuses the line "bad", gives a frame for a key press, a value for
+    /// "get time" and closes the socket at "quit".
     fn emulator(mut stream: UnixStream) -> thread::JoinHandle<Vec<String>> {
         thread::spawn(move || {
             let mut lines = Vec::new();
@@ -239,6 +245,7 @@ mod tests {
                     "bad" => message(ERROR, b"bad command: bad"),
                     "frames" => [message(DONE, &[]), frame(false, 0)].concat(),
                     "speed" => [message(STATS, b"95.2 0.410"), message(DONE, &[])].concat(),
+                    "get time" => message(VALUE, b"12.5"),
                     key if key.starts_with("key ok down") => [frame(true, 7), message(DONE, &[])].concat(),
                     _ => message(DONE, &[]),
                 };
@@ -255,7 +262,7 @@ mod tests {
     fn the_link_gives_the_answers_and_the_frames_of_the_emulator() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let emulator = emulator(theirs);
-        let mut link = Link::new(ours).unwrap();
+        let link = Link::new(ours).unwrap();
         let mut frames = link.frames();
         let mut pixels = Vec::new();
 
@@ -281,6 +288,25 @@ mod tests {
         assert!(link.display_on().is_err());
         let lines = emulator.join().unwrap();
         assert_eq!(lines, ["frames", "bad", "key ok down", "key ok up", "battery 50", "bad", "speed", "quit"]);
+    }
+
+    #[test]
+    fn each_answer_goes_to_the_asker_of_its_line() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let emulator = emulator(theirs);
+        let link = Link::new(ours).unwrap();
+        let (client, answers) = mpsc::channel();
+        link.send("key ok down").unwrap();
+        link.forward("bad", client.clone()).unwrap();
+        assert_eq!(link.run("battery 50"), Ok(()));
+        link.forward("get time", client.clone()).unwrap();
+        assert_eq!(answers.recv().unwrap(), (ERROR, b"bad command: bad".to_vec()));
+        assert_eq!(answers.recv().unwrap(), (VALUE, b"12.5".to_vec()));
+        // a line at which core-emu ends, then one after its end: an error each, not a wait
+        link.forward("quit", client).unwrap();
+        assert!(answers.recv().is_err());
+        assert!(link.forward("battery 50", mpsc::channel().0).is_err());
+        assert_eq!(emulator.join().unwrap(), ["frames", "key ok down", "bad", "battery 50", "get time", "quit"]);
     }
 
     #[test]

@@ -7,10 +7,12 @@
 //! makes one event loop in a process.
 
 use std::cell::RefCell;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::Child;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use blit_desktop::{Application, Config, EventLoopProxy, Session, TaskScope};
@@ -20,6 +22,7 @@ use crate::emu::{Emu, Restart, file_name};
 use crate::face::{self, Action, Face};
 use crate::graphics::{DesktopContext, Graphics, Ui};
 use crate::link::Link;
+use crate::listen::{self, Request};
 
 /// What a file dialog chooses.
 #[derive(Clone, Copy)]
@@ -45,6 +48,7 @@ struct Start {
     emu: Emu,
     child: Rc<RefCell<Child>>,
     link: Link,
+    listener: Option<UnixListener>,
     ended: Arc<AtomicBool>,
     failure: Rc<RefCell<Option<String>>>,
 }
@@ -59,6 +63,8 @@ struct App {
     /// The running core-emu: `run` waits for its end.
     child: Rc<RefCell<Child>>,
     link: Link,
+    /// The lines of the clients of `--listen`.
+    requests: Receiver<Request>,
     latest: Arc<Mutex<Latest>>,
     seen: u64,
     ended: Arc<AtomicBool>,
@@ -260,14 +266,18 @@ impl App {
 }
 
 impl Application for App {
-    /// A new frame of core-emu, or its end.
+    /// A new frame of core-emu, its end, or a line of a client.
     type Input = ();
     type Graphics = Graphics;
     type Context = DesktopContext;
 
     fn new(proxy: EventLoopProxy<()>, tasks: TaskScope<Self>, context: &mut DesktopContext) -> Self {
-        let Start { mut face, emu, child, link, ended, failure } = START.take().unwrap();
+        let Start { mut face, emu, child, link, listener, ended, failure } = START.take().unwrap();
         face.skins = upload_skins(context);
+        let (sender, requests) = mpsc::channel();
+        if let Some(listener) = listener {
+            listen::serve(listener, sender, proxy.clone());
+        }
         let latest = watch(&link, &proxy);
         // the speed comes once a second: a look at it as often, with a still screen too
         std::thread::spawn({
@@ -283,6 +293,7 @@ impl Application for App {
             emu,
             child,
             link,
+            requests,
             latest,
             seen: 0,
             ended,
@@ -294,7 +305,12 @@ impl Application for App {
         }
     }
 
-    fn input(&mut self, _: ()) {}
+    fn input(&mut self, _: ()) {
+        while let Ok((line, to)) = self.requests.try_recv() {
+            // core-emu ended: the client gets an error
+            self.link.forward(&line, to).ok();
+        }
+    }
 
     fn build(&mut self, mut ui: Ui<'_>) {
         self.face.speed = self.link.stats();
@@ -326,11 +342,17 @@ pub fn upload_skins(
 
 /// Shows the window until the user closes it or core-emu ends. On every way out the link is
 /// closed, so the core-emu of `child` ends too: the caller waits for it.
-pub fn run(face: Face, emu: Emu, child: Rc<RefCell<Child>>, link: Link) -> Result<(), String> {
+pub fn run(
+    face: Face,
+    emu: Emu,
+    child: Rc<RefCell<Child>>,
+    link: Link,
+    listener: Option<UnixListener>,
+) -> Result<(), String> {
     let (width, height) = face.size();
     let ended = Arc::new(AtomicBool::new(false));
     let failure = Rc::new(RefCell::new(None));
-    START.set(Some(Start { face, emu, child, link, ended: ended.clone(), failure: failure.clone() }));
+    START.set(Some(Start { face, emu, child, link, listener, ended: ended.clone(), failure: failure.clone() }));
     let shown = show(width as u32, height as u32, &ended);
     // the link of a window that did not open
     drop(START.take());

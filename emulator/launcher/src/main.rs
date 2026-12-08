@@ -10,6 +10,7 @@ mod emu;
 mod face;
 mod graphics;
 mod link;
+mod listen;
 mod window;
 
 use std::cell::RefCell;
@@ -67,6 +68,9 @@ struct Args {
     /// The emulator, core-emu [default: core-emu beside this program]
     #[arg(long, env = "CORE_EMU", value_name = "FILE")]
     emu: Option<PathBuf>,
+    /// A Unix socket for a client: its command lines go to core-emu as the ones of the window
+    #[arg(long, env = "CORE_EMU_LISTEN", value_name = "SOCKET")]
+    listen: Option<PathBuf>,
 }
 
 fn fail(message: impl std::fmt::Display) -> ! {
@@ -96,6 +100,7 @@ fn main() {
         sd: args.sd,
         camera: args.camera,
     };
+    let listener = args.listen.as_deref().map(listen::bind).transpose().unwrap_or_else(|e| fail(e));
     let (child, link) = emu.start().unwrap_or_else(|e| fail(e));
     let mut face = Face::new(scale, (240, 320));
     face.battery = emu.battery;
@@ -104,7 +109,10 @@ fn main() {
     face.sd = file_name(&emu.sd);
     face.camera = file_name(&emu.camera);
     let child = Rc::new(RefCell::new(child));
-    let shown = window::run(face, emu, child.clone(), link);
+    let shown = window::run(face, emu, child.clone(), link, listener);
+    if let Some(path) = &args.listen {
+        std::fs::remove_file(path).ok();
+    }
     // the end of the link ends core-emu, which saves the Passport
     let status = child.borrow_mut().wait();
     if let Err(e) = shown {
