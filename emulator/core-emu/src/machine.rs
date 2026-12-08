@@ -74,12 +74,26 @@ pub struct Options {
     /// The seed of a new Passport (else from the clock). A Passport keeps its
     /// seed in its state directory.
     pub seed: Option<u64>,
+    /// A developer's public key file (`-pub.bin`) for the secure element of a new Passport.
+    pub user_pubkey: Option<PathBuf>,
 }
 
 /// The files of a state directory: `forget` deletes these and nothing else.
 const STATE_FILES: [&str; 5] = ["flash.bin", "spiflash.bin", "eeprom.bin", "se.bin", "seed"];
 /// The longest host time between two saves of the memories that changed.
 const SAVE_PERIOD: Duration = Duration::from_secs(2);
+/// The slot of the developer's public key in the secure element (`KEYNUM_user_fw_pubkey`).
+const SE_USER_PUBKEY: usize = 10;
+
+/// The public key of a developer's `-pub.bin` file, as the firmware reads it: 88 bytes, the
+/// key in the last 64.
+fn user_pubkey(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = file::read(path)?;
+    if bytes.len() != 88 {
+        return Err(format!("{}: not a public key file of 88 bytes (-pub.bin)", path.display()));
+    }
+    Ok(bytes[24..].to_vec())
+}
 
 /// Deletes the Passport of the state directory `state`: its files, then the
 /// directory if nothing else is in it.
@@ -269,7 +283,7 @@ impl Machine {
         let eeprom_path = state.join("eeprom.bin");
         let eeprom = if eeprom_path.exists() { file::read(&eeprom_path)? } else { vec![0xFF; cat24c04::SIZE] };
 
-        let board = Board::new(BoardConfig {
+        let mut board = Board::new(BoardConfig {
             screen: options.screen,
             seed: identity.seed,
             se_serial: identity.se_serial,
@@ -281,6 +295,18 @@ impl Machine {
             sd: options.sd,
             camera: options.camera,
         })?;
+        if let Some(path) = &options.user_pubkey {
+            let key = user_pubkey(path)?;
+            if !board.se.provisioned() {
+                board.se.preset(SE_USER_PUBKEY, &key);
+            } else if board.se.slot(SE_USER_PUBKEY)[..key.len()] != key[..] {
+                return Err(format!(
+                    "{}: this Passport does not have the key of {}; --fresh for a new one with --user-pubkey",
+                    state.display(),
+                    path.display()
+                ));
+            }
+        }
 
         let config = Config {
             hse_hz: HSE_HZ,

@@ -51,6 +51,10 @@ struct Args {
     /// Default: from the clock
     #[arg(long, env = "CORE_EMU_SEED")]
     seed: Option<u64>,
+    /// A developer's public key for a new Passport (the 88-byte `-pub.bin`, beta-pub.bin for
+    /// the betas): its first boot runs firmware signed with that key
+    #[arg(long, env = "CORE_EMU_USER_PUBKEY", value_name = "FILE")]
+    user_pubkey: Option<PathBuf>,
     /// State of charge of the battery at the start, %
     #[arg(long, env = "CORE_EMU_BATTERY", default_value_t = 80)]
     battery: u8,
@@ -134,6 +138,7 @@ fn main() {
         sd: args.sd.clone(),
         camera: args.camera.clone(),
         seed: args.seed,
+        user_pubkey: args.user_pubkey.clone(),
     })
     .unwrap_or_else(|e| fail(e));
     let mut session = Session::new(machine, true);

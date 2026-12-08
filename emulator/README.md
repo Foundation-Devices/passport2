@@ -49,15 +49,24 @@ images) starts a new one: it deletes these files of the state directory, and not
 Passport its seed, for the same Passport each time; else the seed comes from the clock.
 A different firmware file given later is installed in place of the one in the flash.
 
+`--user-pubkey FILE` gives a new Passport a developer's public key (the 88-byte `-pub.bin`
+file that Settings > Advanced > Developer Pubkey > Install PubKey takes, `beta-pub.bin` of a
+beta release): its first boot runs firmware signed with that key. A real Passport cannot: at
+its first boot the bootloader checks the firmware with the key before it provisions the secure
+element, which reads no slot before its data is locked, and the provisioning writes zeros over
+the key. The emulated secure element gives the key to that read, and writes it in its slot (10)
+when its data is locked, as Install PubKey would right after. A Passport provisioned already
+must have that key, or start again with `--fresh`.
+
 These memories are saved together, as of one instant, like a Passport that loses its power
 then: every 2 seconds when they changed, after each command of a script, at the end, and on
 Ctrl-C (SIGINT, SIGTERM, SIGHUP). A kill loses 2 seconds of the run at most. Only the user can
 read them: the secure element holds the seed of the wallet in clear.
 
 Every option is a flag and an environment variable (`CORE_EMU_FIRMWARE`, `CORE_EMU_BOOTLOADER`,
-`CORE_EMU_SCREEN`, `CORE_EMU_STATE`, `CORE_EMU_SEED`, `CORE_EMU_BATTERY`, `CORE_EMU_SD`,
-`CORE_EMU_CAMERA`, `CORE_EMU_SCALE` (1, 1.5 or 2), `CORE_EMU` for the emulator of the
-launcher); in the launcher, a control of the window too, but for the seed.
+`CORE_EMU_SCREEN`, `CORE_EMU_STATE`, `CORE_EMU_SEED`, `CORE_EMU_USER_PUBKEY`, `CORE_EMU_BATTERY`,
+`CORE_EMU_SD`, `CORE_EMU_CAMERA`, `CORE_EMU_SCALE` (1, 1.5 or 2), `CORE_EMU` for the emulator
+of the launcher); in the launcher, a control of the window too, but for the seed and the key.
 
 The window shows the Passport as the simulator does (`../simulator/background-gen1.2.png`
 for the color one, `background-gen1.png` for the Founders Edition), with the screen of the

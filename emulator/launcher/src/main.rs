@@ -48,6 +48,10 @@ struct Args {
     /// The seed of a new Passport, for the same Passport each time. Default: from the clock
     #[arg(long, env = "CORE_EMU_SEED")]
     seed: Option<u64>,
+    /// A developer's public key for a new Passport (`-pub.bin`): its first boot runs firmware
+    /// signed with that key
+    #[arg(long, env = "CORE_EMU_USER_PUBKEY", value_name = "FILE")]
+    user_pubkey: Option<PathBuf>,
     /// State of charge of the battery at the start, %
     #[arg(long, env = "CORE_EMU_BATTERY", default_value_t = 80)]
     battery: u8,
@@ -87,6 +91,7 @@ fn main() {
         state: args.state,
         fresh: args.fresh,
         seed: args.seed,
+        user_pubkey: args.user_pubkey,
         battery: args.battery,
         sd: args.sd,
         camera: args.camera,
