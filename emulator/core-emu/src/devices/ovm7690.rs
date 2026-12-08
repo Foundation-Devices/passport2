@@ -14,12 +14,17 @@ use super::i2c::{I2cTarget, RegisterPointer};
 pub const ADDRESS: u8 = 0x21;
 pub const WIDTH: usize = 396;
 pub const HEIGHT: usize = 330;
+const REG0E: u8 = 0x0E;
+const SLEEP: u8 = 1 << 3;
 
 pub struct Ovm7690 {
     registers: [u8; 256],
     pointer: RegisterPointer,
     /// The picture: RGB, `WIDTH` x `HEIGHT`.
     picture: Option<Vec<[u8; 3]>>,
+    /// REG0E resets awake, but the firmware wakes the sensor only when it opens the scanner (camera_on).
+    pub on: bool,
+    pub frames: u64,
 }
 
 impl Default for Ovm7690 {
@@ -36,7 +41,7 @@ impl Ovm7690 {
         registers[0x0B] = 0x91;
         registers[0x1C] = 0x7F;
         registers[0x1D] = 0xA2;
-        Self { registers, pointer: RegisterPointer::default(), picture: None }
+        Self { registers, pointer: RegisterPointer::default(), picture: None, on: false, frames: 0 }
     }
 
     /// The picture of the camera: a PNG file, or none for a grey frame.
@@ -49,7 +54,8 @@ impl Ovm7690 {
     }
 
     /// A frame as the DCMI gets it: RGB565, the high byte first.
-    pub fn frame(&self) -> Vec<u8> {
+    pub fn frame(&mut self) -> Vec<u8> {
+        self.frames += 1;
         let mut bytes = Vec::with_capacity(WIDTH * HEIGHT * 2);
         for i in 0..WIDTH * HEIGHT {
             let [r, g, b] = self.picture.as_ref().map_or([0x80; 3], |p| p[i]);
@@ -100,7 +106,12 @@ impl I2cTarget for Ovm7690 {
     fn write(&mut self, byte: u8) -> bool {
         match self.pointer.written() {
             None => self.pointer.address = byte,
-            Some(register) => self.registers[usize::from(register)] = byte,
+            Some(register) => {
+                self.registers[usize::from(register)] = byte;
+                if register == REG0E {
+                    self.on = byte & SLEEP == 0;
+                }
+            }
         }
         true
     }
@@ -131,5 +142,19 @@ mod tests {
         let frame = camera.frame();
         assert_eq!(frame.len(), WIDTH * HEIGHT * 2);
         assert_eq!(&frame[..2], &0x8410u16.to_be_bytes());
+    }
+
+    #[test]
+    fn on_from_camera_on_to_camera_off() {
+        let mut camera = Ovm7690::new();
+        assert!(!camera.on, "REG0E is 0 at reset, but the scanner is closed");
+        for (value, on) in [(0x00, true), (SLEEP, false)] {
+            camera.start(ADDRESS, false);
+            camera.write(REG0E);
+            camera.write(value);
+            assert_eq!(camera.on, on);
+        }
+        camera.frame();
+        assert_eq!(camera.frames, 1);
     }
 }
