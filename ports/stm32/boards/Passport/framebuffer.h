@@ -44,6 +44,10 @@
 #define LCD_FRAMEBUFFER_SIZE ((LCD_BUF_HOR_RES / 8) * LCD_VER_RES)
 #endif  // SCREEN_MODE_MONO
 
+// Camera framebuffer memory the display never uses, lent out while the camera is off
+// (see framebuffer_spare()).
+#define FRAMEBUFFER_SPARE_SIZE (24U * 1024U)
+
 void framebuffer_init();
 
 uint16_t* framebuffer_camera(void);
@@ -51,5 +55,9 @@ uint16_t* framebuffer_camera(void);
 void framebuffer_camera_lock(void);
 
 void framebuffer_camera_unlock(void);
+
+uint8_t* framebuffer_spare(void);
+
+uint32_t framebuffer_camera_uses(void);
 
 #endif  // __FRAMEBUFFER_H

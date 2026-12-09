@@ -3,7 +3,7 @@
 #
 
 import sys
-from passport import CONSTRAINED_STARTUP
+from passport import CONSTRAINED_STARTUP, mem
 
 HOR_RES = 396
 VER_RES = 330
@@ -25,6 +25,9 @@ def enable():
     # print("cam_img_rx={}".format(str(cam_img_rx)))
 
     is_enabled = True
+    # The camera takes its framebuffer, and with it mem.psbt_records().
+    mem._camera_on = True
+    mem._camera_uses += 1
     cam_cmd_wx.write(b"enable\n")
 
 
@@ -33,6 +36,7 @@ def disable():
     global cam_cmd_wx, is_enabled
 
     is_enabled = False
+    mem._camera_on = False
     cam_cmd_wx.write(b"disable\n")
 
 

@@ -36,6 +36,18 @@ data = b'psbt\xff' + encode_map(((b'\x00', txn),) + global_fields)
 data += encode_map(input_fields + ((b'\x16' + tap_key, tap_path),))
 data += encode_map(output_fields + ((b'\x07' + tap_key, tap_path),))
 
+
+def check(parsed):
+    for scope, fields in ((parsed, global_fields), (parsed.inputs[0], input_fields),
+                          (parsed.outputs[0], output_fields)):
+        assert len(scope.unknowns) == len(fields)
+        for key, value in fields:
+            assert scope.get(scope.unknowns[key]) == value
+    assert parsed.get(parsed.txn) == txn
+    assert parsed.num_inputs == 1
+    assert parsed.num_outputs == 1
+
+
 original_settings = common.settings
 try:
     common.settings = {}
@@ -43,6 +55,8 @@ try:
     # Known Taproot derivations still use structured serialization.
     for scope in (psbt.inputs[0], psbt.outputs[0]):
         assert scope.parse_subpaths(0x12345678) == 1
+    # Checked before the next PSBT is read, which takes over the input records.
+    check(psbt)
 
     # MicroPython dictionaries may serialize the fields in a different order.
     serialized = BytesIO()
@@ -52,17 +66,8 @@ try:
     for scope in (reparsed.inputs[0], reparsed.outputs[0]):
         assert scope.parse_subpaths(0x12345678) == 1
         assert scope.tap_subpaths[tap_key] == ([0x12345678, 0], [])
+    check(reparsed)
 finally:
     common.settings = original_settings
-
-for parsed in (psbt, reparsed):
-    for scope, fields in ((parsed, global_fields), (parsed.inputs[0], input_fields),
-                          (parsed.outputs[0], output_fields)):
-        assert len(scope.unknowns) == len(fields)
-        for key, value in fields:
-            assert scope.get(scope.unknowns[key]) == value
-    assert parsed.get(parsed.txn) == txn
-    assert parsed.num_inputs == 1
-    assert parsed.num_outputs == 1
 
 return_value.write(b'OK')

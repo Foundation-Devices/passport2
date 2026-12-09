@@ -69,7 +69,8 @@ def psbt_module(monkeypatch):
     module('history', verify_amount=lambda *args: None,
            OutptValueCache=types.SimpleNamespace(record_amounts=lambda entries: list(entries)))
     module('sffile', SizerFile=object)
-    module('passport', mem=types.SimpleNamespace())
+    module('passport', mem=types.SimpleNamespace(psbt_records=lambda: bytearray(24 * 1024),
+                                                 camera_uses=lambda: 0))
     module('constants', PSBT_MAX_SIZE=1024 * 1024)
     module('multisig_wallet', MultisigWallet=object,
            disassemble_multisig_mn=lambda _: (1, 2))

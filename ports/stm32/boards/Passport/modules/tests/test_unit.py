@@ -152,6 +152,10 @@ def test_psbt_input_limit(test):
     assert test('psbt_input_limit.py') == b'OK'
 
 
+def test_psbt_input_records(test):
+    assert test('psbt_input_records.py') == b'OK'
+
+
 def test_status_page_layout(test):
     assert test('status_page_layout.py') == b'OK'
 

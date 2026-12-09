@@ -806,17 +806,13 @@ class psbtOutputProxy(psbtProxy):
 #
 # Per-input state that has to outlive one pass over the inputs lives in fixed-size
 # records instead of Python objects. Every pass parses the inputs it needs again from
-# flash, so each input only adds its record to the heap; on the device its signature
-# goes to flash.
+# flash, so each input only adds its record, which is outside the heap
+# (mem.psbt_records()); on the device its signature goes to flash.
 _REC_SIZE = const(16)
 
 # Inputs between explicit garbage collections in the per-input loops. Each one takes
 # about 18 ms on the device, and the loops no longer keep anything per input.
 _GC_EVERY = const(10)
-
-# Input records per chunk of the table (256 bytes). After other work the heap can
-# have plenty free but no large block, so nothing here asks for one.
-_RECS_PER_CHUNK = const(16)
 
 # Record layout, little-endian: map offset (3 bytes), amount (7), flags (1), key bits
 # (2), signature reference (3). The PSBT area and the signature store are both under
@@ -841,6 +837,12 @@ _MAX_KEY_BITS = const(16)
 
 _NO_AMOUNT = 0xffffffffffffff
 _NO_SIG = 0xffffff
+
+# The record of an input nothing is known about yet: no amount, no signature.
+_EMPTY_REC = b'\x00' * 3 + b'\xff' * 7 + b'\x00' * 3 + b'\xff' * 3
+
+# Tables given mem.psbt_records() so far; the newest one has them.
+_records_lent = 0
 
 _SIG_ONE = const(1)             # added_sig: (pubkey, signature)
 _SIG_MANY = const(2)            # added_sigs: {pubkey: signature}
@@ -959,20 +961,28 @@ class _InputTable:
     # Sequence of the PSBT's inputs. Indexing parses that input from flash and returns
     # a new psbtInputProxy whose learned state (flags, amount, chosen key, signatures)
     # reads and writes this table, so it survives the proxy.
-    def __init__(self, fd, count, my_xfp):
+    #
+    # A PSBT's records are in mem.psbt_records(), which the next PSBT read takes over and
+    # the camera writes over when it runs. Only one PSBT is open at a time, and nothing
+    # uses the camera while one is. If either ever happened, the next use of a record
+    # fails rather than reading what replaced it.
+    def __init__(self, fd, count, my_xfp, records=None):
+        global _records_lent
         self.fd = fd
         self.count = count
         self.my_xfp = my_xfp
-        self.chunks = [None] * ((count + _RECS_PER_CHUNK - 1) // _RECS_PER_CHUNK)
-        left = count
-        for i in range(len(self.chunks)):
-            n = min(left, _RECS_PER_CHUNK)
-            chunk = bytearray(n * _REC_SIZE)
-            for off in range(0, n * _REC_SIZE, _REC_SIZE):
-                _set_uint(chunk, off + _REC_AMOUNT, 7, _NO_AMOUNT)
-                _set_uint(chunk, off + _REC_SIG, 3, _NO_SIG)
-            self.chunks[i] = chunk
-            left -= n
+        if records is None:
+            # A stand-alone input (tests) keeps its record in the heap.
+            records = bytearray(count * _REC_SIZE)
+            self.lease = None
+        else:
+            _records_lent += 1
+            self.lease = _records_lent
+        self.camera_uses = mem.camera_uses()
+        self.records = memoryview(records)[:count * _REC_SIZE]
+        assert len(self.records) == count * _REC_SIZE, 'too many inputs'
+        for off in range(0, count * _REC_SIZE, _REC_SIZE):
+            self.records[off:off + _REC_SIZE] = _EMPTY_REC
         self.other_keys = {}
         self.plans = {}
         self.sigs = _SigStore()
@@ -993,19 +1003,23 @@ class _InputTable:
             yield self[idx]
 
     def _rec(self, idx):
-        return self.chunks[idx // _RECS_PER_CHUNK], (idx % _RECS_PER_CHUNK) * _REC_SIZE
+        if mem.camera_uses() != self.camera_uses:
+            raise RuntimeError('Input records lost to the camera')
+        if self.lease is not None and self.lease != _records_lent:
+            raise RuntimeError('Input records taken by another PSBT')
+        return self.records, idx * _REC_SIZE
 
     def get_pos(self, idx):
-        chunk, off = self._rec(idx)
-        return _get_uint(chunk, off + _REC_POS, 3)
+        buf, off = self._rec(idx)
+        return _get_uint(buf, off + _REC_POS, 3)
 
     def set_pos(self, idx, pos):
-        chunk, off = self._rec(idx)
-        _set_uint(chunk, off + _REC_POS, 3, pos)
+        buf, off = self._rec(idx)
+        _set_uint(buf, off + _REC_POS, 3, pos)
 
     def get_amount(self, idx):
-        chunk, off = self._rec(idx)
-        value = _get_uint(chunk, off + _REC_AMOUNT, 7)
+        buf, off = self._rec(idx)
+        value = _get_uint(buf, off + _REC_AMOUNT, 7)
         return None if value == _NO_AMOUNT else value
 
     def set_amount(self, idx, value):
@@ -1013,12 +1027,12 @@ class _InputTable:
             value = _NO_AMOUNT
         elif not 0 <= value < _NO_AMOUNT:
             raise ValueError('Input #%d: amount out of range' % idx)
-        chunk, off = self._rec(idx)
-        _set_uint(chunk, off + _REC_AMOUNT, 7, value)
+        buf, off = self._rec(idx)
+        _set_uint(buf, off + _REC_AMOUNT, 7, value)
 
     def get_flag(self, idx, bit):
-        chunk, off = self._rec(idx)
-        return bool(chunk[off + _REC_FLAGS] & bit)
+        buf, off = self._rec(idx)
+        return bool(buf[off + _REC_FLAGS] & bit)
 
     def segwit_amount(self, idx):
         # The checked amount of a segwit input, or None, without parsing it again.
@@ -1030,28 +1044,28 @@ class _InputTable:
         return self.get_flag(idx, _F_AMOUNT_PROVEN)
 
     def set_flag(self, idx, bit, on):
-        chunk, off = self._rec(idx)
+        buf, off = self._rec(idx)
         if on:
-            chunk[off + _REC_FLAGS] |= bit
+            buf[off + _REC_FLAGS] |= bit
         else:
-            chunk[off + _REC_FLAGS] &= ~bit
+            buf[off + _REC_FLAGS] &= ~bit
 
     def get_key(self, idx, inp):
-        chunk, off = self._rec(idx)
-        flags = chunk[off + _REC_FLAGS]
+        buf, off = self._rec(idx)
+        flags = buf[off + _REC_FLAGS]
         if not flags & _F_KEY:
             return None
         if flags & _F_KEY_OTHER:
             return self.other_keys[idx]
-        bits = unpack_from('<H', chunk, off + _REC_KEYS)[0]
+        bits = unpack_from('<H', buf, off + _REC_KEYS)[0]
         keys = [inp._key_order[i] for i in range(_MAX_KEY_BITS) if bits & (1 << i)]
         if flags & _F_KEY_SET:
             return set(keys)
         return keys[0]
 
     def set_key(self, idx, value, inp):
-        chunk, off = self._rec(idx)
-        flags = chunk[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET | _F_KEY_OTHER)
+        buf, off = self._rec(idx)
+        flags = buf[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET | _F_KEY_OTHER)
         self.other_keys.pop(idx, None)
         bits = 0
         if value is not None:
@@ -1071,12 +1085,12 @@ class _InputTable:
                     bits = 0
                     break
                 bits |= 1 << i
-        chunk[off + _REC_FLAGS] = flags
-        pack_into('<H', chunk, off + _REC_KEYS, bits)
+        buf[off + _REC_FLAGS] = flags
+        pack_into('<H', buf, off + _REC_KEYS, bits)
 
     def get_sig(self, idx):
-        chunk, off = self._rec(idx)
-        ref = _get_uint(chunk, off + _REC_SIG, 3)
+        buf, off = self._rec(idx)
+        ref = _get_uint(buf, off + _REC_SIG, 3)
         if ref == _NO_SIG:
             return 0, None
         return self.sigs.get(ref)
@@ -1085,8 +1099,8 @@ class _InputTable:
         ref = self.sigs.add(kind, items)
         if not 0 <= ref < _NO_SIG:
             raise ValueError('Input #%d: signature store full' % idx)
-        chunk, off = self._rec(idx)
-        _set_uint(chunk, off + _REC_SIG, 3, ref)
+        buf, off = self._rec(idx)
+        _set_uint(buf, off + _REC_SIG, 3, ref)
 
 
 class psbtInputProxy(psbtProxy):
@@ -2486,7 +2500,7 @@ class psbtObject(psbtProxy):
         gc.collect()
 
         # Only note where each input's map starts. Passes parse inputs from flash.
-        rv.inputs = _InputTable(fd, rv.num_inputs, rv.my_xfp)
+        rv.inputs = _InputTable(fd, rv.num_inputs, rv.my_xfp, mem.psbt_records())
         progress.count(rv.num_inputs)
         for idx in range(rv.num_inputs):
             rv.inputs.set_pos(idx, fd.tell())
