@@ -2249,6 +2249,8 @@ class psbtObject(psbtProxy):
         signs_one_amount = False
         # Whether an amount counts only because every signature of ours commits to it.
         relies_on_taproot = False
+        # Whether we sign an input that no registered policy describes.
+        signs_outside_policy = False
         # One bit per digest of each outpoint seen so far, in a table of fixed size: a
         # set grows by reallocating, and the heap may have no free block big enough
         # for it. A digest already marked is checked exactly against earlier inputs.
@@ -2304,6 +2306,8 @@ class psbtObject(psbtProxy):
             inp.determine_my_signing_key(i, utxo, self.my_xfp, self)
             if inp.required_key and not inp.tap_subpaths:
                 signs_one_amount = True
+            if inp.required_key and inp.policy_spend_plan is None:
+                signs_outside_policy = True
 
             if inp.witness_utxo and not inp.utxo:
                 # Without its previous transaction, the input's amount is only what the
@@ -2327,6 +2331,13 @@ class psbtObject(psbtProxy):
                     amounts_to_prove[i >> 3] |= 1 << (i & 7)
 
             del utxo, inp
+
+        # The review of a registered policy describes its own inputs only: its pages
+        # say "Policy transaction", and the prompt names the policy. Any other input
+        # we signed would never be shown. Other mixes are refused as each input is
+        # matched; only an input that matches no wallet gets here.
+        if self.active_policy and signs_outside_policy:
+            raise FatalPSBTIssue('Cannot mix registered wallet policy and single-sig inputs')
 
         del prevouts
         if any(witness_inputs_to_verify):

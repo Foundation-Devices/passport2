@@ -191,6 +191,60 @@ async def run_test():
             MiniscriptPolicy.match_derivations = original_match
 
 
+# The PSBT above with one more input, paying the policy's own BIP84 account key at
+# 0/9: a single-sig input Passport signs. First before the policy input, then after.
+SINGLE_SIG_FIRST_PSBT_BASE64 = (
+    'cHNidP8BAKYCAAAAAgwO1lgCo15abm/HOBX5GaOknTW2a0iOmRlp2Gz5QrdIAAAAAAD+////ERERERERERERERERERERERER'
+    'EREREREREREREREREREAAAAAAP7///8CQJwAAAAAAAAWABT5Uo4HRjEJf8kgU5Scfim/vqmbG3jmAAAAAAAAIgAgFA3HSpT6'
+    'IuuSPxzCS0HT8kNc/GAdrEcnBATgBfZuI0cAAAAAAAEBH1DDAAAAAAAAFgAUDXWCAWIGWf7w7SzVJl7PzIQ9qnAiBgKObsVp'
+    'yPkMIV6elI07Tu3T7QmY2u6h0j7k6taUQplHIhhLpDYDVAAAgAAAAIAAAACAAAAAAAkAAAAAAQEroIYBAAAAAAAiACC9b0BD'
+    'VHSqLpXitSWcxkEmpI1X+hHb/gtPaDhM5BjxuwEFSyECBOFvs4LWAPYMhwVaB9EE8A3ib+HCGo4lDdM1rkRxKUasc2QhA0n3'
+    'MFtvi0asUed8JEMrKNFeemZnJhDdQbvcNCVIMY55rVqyaCIGAgThb7OC1gD2DIcFWgfRBPAN4m/hwhqOJQ3TNa5EcSlGGEuk'
+    'NgNUAACAAAAAgAAAAIAAAAAABQAAACIGA0n3MFtvi0asUed8JEMrKNFeemZnJhDdQbvcNCVIMY55GI38mzRUAACAAAAAgAAA'
+    'AIAAAAAABQAAAAAAAQFLIQKVjsTPKHfg8d0fYqBv1YvyHm73e3DAs/8dcYsc4YGY+qxzZCED1ZRYn3u5C/p73g/GnWytS6vw'
+    'zMC6A5cfxhU9JI/Kpf6tWrJoIgIClY7Ezyh34PHdH2Kgb9WL8h5u93twwLP/HXGLHOGBmPoYS6Q2A1QAAIAAAACAAAAAgAEA'
+    'AAAGAAAAIgID1ZRYn3u5C/p73g/GnWytS6vwzMC6A5cfxhU9JI/Kpf4YjfybNFQAAIAAAACAAAAAgAEAAAAGAAAAAA=='
+)
+SINGLE_SIG_LAST_PSBT_BASE64 = (
+    'cHNidP8BAKYCAAAAAhERERERERERERERERERERERERERERERERERERERERERAAAAAAD+////DA7WWAKjXlpub8c4FfkZo6Sd'
+    'NbZrSI6ZGWnYbPlCt0gAAAAAAP7///8CQJwAAAAAAAAWABT5Uo4HRjEJf8kgU5Scfim/vqmbG3jmAAAAAAAAIgAgFA3HSpT6'
+    'IuuSPxzCS0HT8kNc/GAdrEcnBATgBfZuI0cAAAAAAAEBK6CGAQAAAAAAIgAgvW9AQ1R0qi6V4rUlnMZBJqSNV/oR2/4LT2g4'
+    'TOQY8bsBBUshAgThb7OC1gD2DIcFWgfRBPAN4m/hwhqOJQ3TNa5EcSlGrHNkIQNJ9zBbb4tGrFHnfCRDKyjRXnpmZyYQ3UG7'
+    '3DQlSDGOea1asmgiBgIE4W+zgtYA9gyHBVoH0QTwDeJv4cIajiUN0zWuRHEpRhhLpDYDVAAAgAAAAIAAAACAAAAAAAUAAAAi'
+    'BgNJ9zBbb4tGrFHnfCRDKyjRXnpmZyYQ3UG73DQlSDGOeRiN/Js0VAAAgAAAAIAAAACAAAAAAAUAAAAAAQEfUMMAAAAAAAAW'
+    'ABQNdYIBYgZZ/vDtLNUmXs/MhD2qcCIGAo5uxWnI+QwhXp6UjTtO7dPtCZja7qHSPuTq1pRCmUciGEukNgNUAACAAAAAgAAA'
+    'AIAAAAAACQAAAAAAAQFLIQKVjsTPKHfg8d0fYqBv1YvyHm73e3DAs/8dcYsc4YGY+qxzZCED1ZRYn3u5C/p73g/GnWytS6vw'
+    'zMC6A5cfxhU9JI/Kpf6tWrJoIgIClY7Ezyh34PHdH2Kgb9WL8h5u93twwLP/HXGLHOGBmPoYS6Q2A1QAAIAAAACAAAAAgAEA'
+    'AAAGAAAAIgID1ZRYn3u5C/p73g/GnWytS6vwzMC6A5cfxhU9JI/Kpf4YjfybNFQAAIAAAACAAAAAgAEAAAAGAAAAAA=='
+)
+
+
+async def run_single_sig_beside_policy_test():
+    # A policy's review shows only the policy's inputs, so another input of ours is
+    # refused, wherever it is (SFT-8813).
+    policy = MiniscriptPolicy(
+        'Recovery', 'BTC',
+        'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older(10))))',
+        (OWNED_KEY, FOREIGN_KEY), (0,))
+    common.settings.set('chain', 'BTC')
+    common.settings.set('xfp', 53912651)
+    common.settings.set('wallet_policies', [policy.serialize()])
+    history.verify_amount = lambda *args: None
+
+    for encoded, single_sig in ((SINGLE_SIG_FIRST_PSBT_BASE64, 0), (SINGLE_SIG_LAST_PSBT_BASE64, 1)):
+        mixed = psbtObject.read_psbt(BytesIO(a2b_base64(encoded)))
+        await mixed.validate()
+        try:
+            mixed.consider_inputs()
+            assert False, 'A single-sig input was signed beside a policy'
+        except FatalPSBTIssue as exc:
+            message = exc.args[0]
+        assert message == 'Cannot mix registered wallet policy and single-sig inputs', message
+        assert mixed.active_policy.policy_id == policy.policy_id
+        assert mixed.inputs[single_sig].required_key
+        assert mixed.inputs[single_sig].policy_spend_plan is None
+
+
 LIANA_DESCRIPTOR = (
     "wsh(or_i(and_v(v:thresh(2,pkh([9f141cf0/48'/1'/0'/2']tpubDFnReAwXvYd6RA46X55HuFpmvZsLanD"
     "rwHAUsdYEGEpNGTRnCdbDRXJGLTwDeqKURCPZUDgdkuuu9dYkuBNQHmSNBUu7V2CdLKwpJjx2JuC/<2;3>/*),a:pkh([daba2d5"
@@ -374,6 +428,7 @@ async def run_liana_recovery_signing_test():
 
 async def run_all():
     await run_test()
+    await run_single_sig_beside_policy_test()
     await run_liana_multipath_change_test()
     await run_liana_recovery_signing_test()
 

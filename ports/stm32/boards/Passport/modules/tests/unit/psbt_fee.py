@@ -129,6 +129,7 @@ class MockInputPSBT:
     def __init__(self, psbt_input, my_xfp=0):
         self.inputs = [psbt_input]
         self.my_xfp = my_xfp
+        self.active_policy = None
         self.total_value_in = None
         self.fee_is_verified = True
         self.presigned_inputs = set()

@@ -31,6 +31,7 @@ class MockInput:
         self.is_segwit = False
         self.tap_subpaths = {}
         self.witness_utxo = False
+        self.policy_spend_plan = None
 
     def has_utxo(self):
         return True
@@ -46,6 +47,7 @@ class MockInputPSBT:
     def __init__(self, values):
         self.inputs = [MockInput(value) for value in values]
         self.my_xfp = 0
+        self.active_policy = None
         self.total_value_in = None
         self.fee_is_verified = True
         self.presigned_inputs = set()
