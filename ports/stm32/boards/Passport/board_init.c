@@ -9,6 +9,7 @@
 #include "backlight.h"
 #include "display.h"
 #include "camera-ovm7690.h"
+#include "foundation.h"
 #include "frequency.h"
 #include "gpio.h"
 #include "pprng.h"
@@ -45,6 +46,10 @@ void Passport_board_init(void) {
     camera_init();
     adc_init();
     se_setup();
+
+    // The UR decoder is in DTCM, which isn't loaded at boot. Writing it takes
+    // 17 KB of stack, so it is done here, while the stack is nearly empty.
+    ur_decoder_init(&UR_DECODER);
 
 #if PASSPORT_DEBUG_STACK
     check_stack("Passport_board_init() complete", true);

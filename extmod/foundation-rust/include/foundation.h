@@ -609,6 +609,16 @@ bool ur_decoder_is_complete(UR_Decoder *decoder);
 uint32_t ur_decoder_estimated_percent_complete(UR_Decoder *decoder);
 
 /**
+ * Write a new decoder over whatever `decoder` holds, without reading it.
+ *
+ * The decoder is larger than the firmware stack. The compiler builds it in
+ * place, except for its 17 KB part queue: heapless's `Deque::new` builds that
+ * on the stack and copies it in. So this runs once, at boot, while the stack
+ * is nearly empty.
+ */
+void ur_decoder_init(UR_Decoder *decoder);
+
+/**
  * Clear the decoder in order so a new message can be received.
  */
 void ur_decoder_clear(UR_Decoder *decoder);
