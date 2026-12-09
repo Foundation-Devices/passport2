@@ -35,6 +35,9 @@
 #define MICROPY_HW_ENABLE_DAC (0)
 #define MICROPY_HW_ENABLE_USB (0)
 #define MICROPY_HW_ENABLE_SDCARD (1)
+// Passport mounts the card on each use. A mount at boot would run boot.py from the card, which
+// can't run here, and the card's first use would go through it even after a swap.
+#define MICROPY_HW_SDCARD_MOUNT_AT_BOOT (0)
 #define MICROPY_HW_ENABLE_DCMI (1)
 #define MICROPY_HW_HAS_SWITCH (0)
 
