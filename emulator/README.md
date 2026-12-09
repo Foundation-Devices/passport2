@@ -35,7 +35,10 @@ The recipes run in `emulator/`: paths are from there.
 
 - `BOOTLOADER`: `../ports/stm32/boards/Passport/bootloader/arm/release/bootloader-COLOR-LIGHT.elf`
   (or its `.bin`, without the secrets that `add-secrets` appends), from
-  `just build-bootloader color`.
+  `just build-bootloader color`. The mono Passport (Founders Edition) runs the Gen 1 bootloader
+  of [passport-firmware](https://github.com/Foundation-Devices/passport-firmware), which this
+  repository does not build: `just mono-bootloader` builds it in
+  `work/passport-firmware/ports/stm32/boards/Passport/bootloader/arm/release/bootloader.elf`.
 - `FIRMWARE`: the file of a release, for example `v2.3.11-passport.bin` of
   [the releases](https://github.com/Foundation-Devices/passport2/releases) (`-founders-` for
   the mono Passport), or `../ports/stm32/build-Passport/firmware-COLOR.bin` signed with cosign.
@@ -163,5 +166,9 @@ secure element, the signature checks, MicroPython up to the setup screens, the k
 settings in the serial flash. A run with the fast loop of rax is the same as one with its
 reference interpreter (`CORE_EMU_REFERENCE=true`), byte for byte.
 
-Wired but not run end to end yet: the mono Passport (no mono bootloader tried), the flows of
-the microSD card (backups, updates) and of the camera (QR codes). To do: the console's input.
+Runs the mono Passport too, with the release build of its Gen 1 bootloader and the official
+founders firmware: the first boot, the manual setup (PIN, a new seed and its microSD backup) to
+the home screen, the shutdown, and the next boot with its PIN.
+
+Wired but not run end to end yet: the flows of the microSD card (updates, and backups on the
+color Passport) and of the camera (QR codes). To do: the console's input.

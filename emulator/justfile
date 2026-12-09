@@ -26,6 +26,16 @@ emu *args: build
 test:
     cargo test --release --locked
 
+# Build the bootloader of the mono Passport, the Gen 1 one of passport-firmware, in work/
+mono-bootloader:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -d work/passport-firmware ] || git clone --depth 1 --branch v1.1.0 \
+        https://github.com/Foundation-Devices/passport-firmware work/passport-firmware
+    # its display.h takes u_int8_t from sys/types.h, which newer newlib headers leave out
+    nix develop ..#build -c make -C work/passport-firmware/ports/stm32/boards/Passport/bootloader \
+        release CC="arm-none-eabi-gcc -include sys/types.h"
+
 # Move stm32h7-rax to the head of its main branch
 bump:
     #!/usr/bin/env bash
