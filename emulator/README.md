@@ -85,11 +85,13 @@ screen to `core-N.png`.
 person at the window. A client of this Unix socket sends the command lines of the control socket
 (`core-emu/src/control.rs`) and gets the answer of each as core-emu sends it, and nothing else:
 no frames (`screenshot FILE` instead) and no speed. Clients can be several: each gets the answers
-of its own lines only. A line that core-emu does not answer, as it ended or the window started a
-new one, gets an error; `quit` ends core-emu, and the launcher with it. The panel shows the choices
-of the window only: a card, a picture or a battery level from a client is not on it, and a new
-core-emu starts without it. Only the user can connect. The launcher removes the socket at its end,
-and replaces the one of a launcher that was killed.
+of its own lines only. A line that is not UTF-8 gets an error and does not reach core-emu. A line
+that core-emu does not answer, as it ended or the window started a new one, gets an error; `quit`
+ends core-emu, and the launcher with it. The panel shows the choices of the window only: a card, a
+picture or a battery level from a client is not on it, and a new core-emu starts without it. Only
+the user can connect, from the start. The launcher removes the socket at its end, and replaces the
+one of a launcher that was killed (a socket that refuses connections); anything else at that path
+stops it.
 
 ### Headless
 

@@ -5,13 +5,11 @@
 //! the answer of each as core-emu sends it (`core-emu/src/control.rs`), and nothing else.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-
-use blit_desktop::EventLoopProxy;
 
 use crate::link::{Answer, ENDED, ERROR};
 
@@ -21,21 +19,58 @@ pub type Request = (String, Sender<Answer>);
 /// The longest line of core-emu (its `MAX_LINE`): a longer one ends the client, not core-emu.
 const MAX_LINE: u64 = 4096;
 
-/// Listens at `path`, for the user only, in place of a socket that no one listens at: the one of a
-/// launcher that was killed.
+/// Listens at `path`, for the user only from the start, in place of a socket that no one listens
+/// at: the one of a launcher that was killed. Anything else at `path` stays there, and is an error.
 pub fn bind(path: &Path) -> Result<UnixListener, String> {
     let error = |e: io::Error| format!("--listen {}: {e}", path.display());
-    let socket = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket());
-    if socket && UnixStream::connect(path).is_err() {
-        std::fs::remove_file(path).map_err(error)?;
+    let stale = stale(path).map_err(error)?;
+    let mut private = path.as_os_str().to_owned();
+    private.push(format!(".{}", std::process::id()));
+    let private = PathBuf::from(private);
+    std::fs::DirBuilder::new().mode(0o700).create(&private).map_err(error)?;
+    let listener = publish(&private.join("s"), path, stale);
+    std::fs::remove_dir_all(&private).ok();
+    listener.map_err(error)
+}
+
+/// The device and inode of the socket at `path` that refuses connections, or none for no file.
+fn stale(path: &Path) -> io::Result<Option<(u64, u64)>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !metadata.file_type().is_socket() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "not a socket"));
     }
-    let listener = UnixListener::bind(path).map_err(error)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(error)?;
+    match UnixStream::connect(path) {
+        Ok(_) => Err(io::ErrorKind::AddrInUse.into()),
+        Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(Some((metadata.dev(), metadata.ino()))),
+        Err(e) => Err(e),
+    }
+}
+
+/// Binds `socket`, in a directory of the user's only, then puts it at `path`: where there was no
+/// file, or in place of the `stale` socket.
+fn publish(socket: &Path, path: &Path, stale: Option<(u64, u64)>) -> io::Result<UnixListener> {
+    let listener = UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    match stale {
+        // a link, unlike a rename, fails when a file came to `path` since the probe
+        None => std::fs::hard_link(socket, path)?,
+        Some(probed) => {
+            let now = std::fs::symlink_metadata(path)?;
+            if (now.dev(), now.ino()) != probed {
+                return Err(io::Error::new(io::ErrorKind::AddrInUse, "replaced while starting"));
+            }
+            std::fs::rename(socket, path)?;
+        }
+    }
     Ok(listener)
 }
 
 /// Takes the clients of `listener`: their lines go to the window, which `wake` wakes.
-pub fn serve(listener: UnixListener, requests: Sender<Request>, wake: EventLoopProxy<()>) {
+pub fn serve(listener: UnixListener, requests: Sender<Request>, wake: impl Fn() + Clone + Send + 'static) {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (requests, wake) = (requests.clone(), wake.clone());
@@ -44,8 +79,12 @@ pub fn serve(listener: UnixListener, requests: Sender<Request>, wake: EventLoopP
     });
 }
 
+fn message(kind: u8, content: &[u8]) -> Vec<u8> {
+    [&[kind][..], &(content.len() as u32).to_le_bytes(), content].concat()
+}
+
 /// The lines of one client, each after the answer of the one before.
-fn client(mut stream: UnixStream, requests: &Sender<Request>, wake: &EventLoopProxy<()>) -> io::Result<()> {
+fn client(mut stream: UnixStream, requests: &Sender<Request>, wake: &impl Fn()) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     loop {
         let mut line = Vec::new();
@@ -53,10 +92,97 @@ fn client(mut stream: UnixStream, requests: &Sender<Request>, wake: &EventLoopPr
         if line.pop() != Some(b'\n') {
             return Ok(());
         }
-        let (to, answer) = mpsc::channel();
-        requests.send((String::from_utf8_lossy(&line).into_owned(), to)).ok();
-        wake.send_event(()).ok();
-        let (kind, content) = answer.recv().unwrap_or_else(|_| (ERROR, ENDED.into()));
-        stream.write_all(&[&[kind][..], &(content.len() as u32).to_le_bytes(), &content].concat())?;
+        // a lossy conversion can make the line longer than core-emu takes
+        let (kind, content) = match String::from_utf8(line) {
+            Ok(line) => {
+                let (to, answer) = mpsc::channel();
+                requests.send((line, to)).ok();
+                wake();
+                answer.recv().unwrap_or_else(|_| (ERROR, ENDED.into()))
+            }
+            Err(_) => (ERROR, b"a line that is not UTF-8".to_vec()),
+        };
+        stream.write_all(&message(kind, &content))?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::Link;
+
+    fn directory(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("core-launcher-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn bind_replaces_a_stale_socket_only() {
+        let dir = directory("bind");
+        let path = dir.join("core.sock");
+        // the socket of a launcher that was killed
+        drop(bind(&path).unwrap());
+        let live = bind(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // a socket that refuses the probe, as one of another user does, can be live
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+        assert!(bind(&path).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(bind(&path).is_err());
+        UnixStream::connect(&path).expect("the socket of the live launcher");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the socket");
+        drop(live);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A core-emu that answers each line with its text, and ends at a line longer than its MAX_LINE.
+    fn emulator(mut stream: UnixStream) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        thread::spawn(move || {
+            loop {
+                let mut line = Vec::new();
+                (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line).unwrap();
+                if line.pop() != Some(b'\n') {
+                    break;
+                }
+                stream.write_all(&message(b'V', &line)).unwrap();
+            }
+        });
+    }
+
+    fn ask(stream: &mut UnixStream, line: &[u8]) -> Answer {
+        stream.write_all(&[line, b"\n"].concat()).unwrap();
+        let mut head = [0; 5];
+        stream.read_exact(&mut head).unwrap();
+        let mut content = vec![0; u32::from_le_bytes(head[1..].try_into().unwrap()) as usize];
+        stream.read_exact(&mut content).unwrap();
+        (head[0], content)
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_goes_no_further_than_the_launcher() {
+        let dir = directory("utf8");
+        let path = dir.join("core.sock");
+        let listener = bind(&path).unwrap();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        emulator(theirs);
+        let link = Link::new(ours).unwrap();
+        let (requests, lines) = mpsc::channel::<Request>();
+        serve(listener, requests, || {});
+        // the window
+        thread::spawn(move || {
+            for (line, to) in lines {
+                link.forward(&line, to).ok();
+            }
+        });
+
+        let mut first = UnixStream::connect(&path).unwrap();
+        // the longest line, of bytes that a lossy conversion triples
+        assert_eq!(ask(&mut first, &[0xFF; MAX_LINE as usize - 1]).0, ERROR);
+        assert_eq!(ask(&mut first, b"get time"), (b'V', b"get time".to_vec()));
+        let mut second = UnixStream::connect(&path).unwrap();
+        assert_eq!(ask(&mut second, b"get camera"), (b'V', b"get camera".to_vec()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

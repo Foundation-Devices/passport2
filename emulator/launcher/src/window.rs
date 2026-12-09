@@ -276,7 +276,10 @@ impl Application for App {
         face.skins = upload_skins(context);
         let (sender, requests) = mpsc::channel();
         if let Some(listener) = listener {
-            listen::serve(listener, sender, proxy.clone());
+            let wake = proxy.clone();
+            listen::serve(listener, sender, move || {
+                wake.send_event(()).ok();
+            });
         }
         let latest = watch(&link, &proxy);
         // the speed comes once a second: a look at it as often, with a still screen too
