@@ -361,8 +361,7 @@ class CTxOut(object):
             # aka. P2WSH
             return 'p2sh', self.scriptPubKey[2:2 + 32], True
 
-        if len(self.scriptPubKey) == 34 and \
-                self.scriptPubKey[0] == 81 and self.scriptPubKey[1] == 32:
+        if self.is_p2tr():
             return 'p2tr', self.scriptPubKey[2:2 + 32], True
 
         if self.is_p2pkh():
@@ -387,6 +386,11 @@ class CTxOut(object):
         return len(self.scriptPubKey) == 25 and self.scriptPubKey[0] == 0x76 \
             and self.scriptPubKey[1] == 0xa9 and self.scriptPubKey[2] == 0x14 \
             and self.scriptPubKey[23] == 0x88 and self.scriptPubKey[24] == 0xac
+
+    def is_p2tr(self):
+        # Witness version 1 with a 32-byte program (BIP-341)
+        return len(self.scriptPubKey) == 34 and self.scriptPubKey[0] == 0x51 \
+            and self.scriptPubKey[1] == 32
 
     def is_p2pk(self):
         return (len(self.scriptPubKey) == 35 or len(self.scriptPubKey) == 67) \

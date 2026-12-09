@@ -201,12 +201,14 @@ async def run_all():
         assert not parsed.is_complete()
 
         # A Taproot key path signature given in PSBT_IN_TAP_KEY_SIG, with no derivation:
-        # Passport didn't add it, and nothing classified it, so it isn't counted. It stays
+        # the input is signed, since its UTXO is Taproot, but Passport didn't add the
+        # signature, and finalize() takes a given one only with a derivation. It stays
         # in the signed PSBT for the coordinator.
-        parsed = await sign(P2TR_KEY_PATH_PSBT, set())
+        parsed = await sign(P2TR_KEY_PATH_PSBT)
         theirs = parsed.inputs[0]
         assert theirs.get(theirs.tap_key_sig) == TAP_KEY_SIG
         assert not theirs.added_tap_sig
+        assert not parsed.presigned_final
         assert not parsed.is_complete()
     finally:
         (common.settings, stash.SensitiveValues, history.OutptValueCache,

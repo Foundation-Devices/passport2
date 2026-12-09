@@ -357,8 +357,13 @@ class psbtProxy:
             return None
         raise AttributeError(nm)
 
-    def parse(self, fd):
+    def parse(self, fd, check_keys=True):
         self.fd = fd
+        # BIP-174 refuses a map with a key twice: here the later value would replace
+        # the earlier one, while another reader could take the earlier. The keys seen
+        # are only kept while the map is read. Inputs are read again on every pass,
+        # and check only the first time.
+        seen = set() if check_keys else None
 
         while True:
             ks = deser_compact_size(fd)
@@ -370,6 +375,11 @@ class psbtProxy:
             key = fd.read(ks)
             vs = deser_compact_size(fd)
             assert vs is not None, 'eof'
+
+            if seen is not None:
+                if key in seen:
+                    raise FatalPSBTIssue('Duplicate key in PSBT')
+                seen.add(key)
 
             kt = key[0]
             # print('kt={}'.format(kt))
@@ -764,6 +774,11 @@ class psbtOutputProxy(psbtProxy):
                     self.is_change = False
                     return
 
+                if is_segwit and not witness_script:
+                    # A P2WSH output pays the hash of its witness script, so only
+                    # that script, not a redeem script, can show what it pays.
+                    raise FatalPSBTIssue("Missing witness script for output #%d" % out_idx)
+
                 # redeem script must be exactly what we expect
                 # - pubkeys will be reconstructed from derived paths here
                 # - BIP45, BIP67 rules applied
@@ -858,9 +873,9 @@ _F_FULLY_SIGNED = const(0x01)
 _F_SEGWIT = const(0x02)
 _F_MULTISIG = const(0x04)
 _F_P2SH = const(0x08)
-_F_KEY = const(0x10)            # required_key is set
+_F_KEY = const(0x10)            # required_key is set (see _InputTable.set_key)
 _F_KEY_SET = const(0x20)        # ... and is a set of keys
-_F_KEY_OTHER = const(0x40)      # ... and is kept in _InputTable.other_keys
+_F_TAPROOT = const(0x40)        # spends a Taproot output
 _F_AMOUNT_PROVEN = const(0x80)  # amount bound to its outpoint (see consider_inputs)
 
 # Key bits index the input's derivation keys in the order they appear in the PSBT.
@@ -1109,8 +1124,9 @@ class _InputTable:
         flags = buf[off + _REC_FLAGS]
         if not flags & _F_KEY:
             return None
-        if flags & _F_KEY_OTHER:
-            return self.other_keys[idx]
+        other = self.other_keys.get(idx)
+        if other is not None:
+            return other
         bits = unpack_from('<H', buf, off + _REC_KEYS)[0]
         keys = [inp._key_order[i] for i in range(_MAX_KEY_BITS) if bits & (1 << i)]
         if flags & _F_KEY_SET:
@@ -1119,7 +1135,7 @@ class _InputTable:
 
     def set_key(self, idx, value, inp):
         buf, off = self._rec(idx)
-        flags = buf[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET | _F_KEY_OTHER)
+        flags = buf[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET)
         self.other_keys.pop(idx, None)
         bits = 0
         if value is not None:
@@ -1134,7 +1150,6 @@ class _InputTable:
                     i = _MAX_KEY_BITS
                 if i >= _MAX_KEY_BITS:
                     # Not one of the input's first 16 derivation keys: keep it as is.
-                    flags |= _F_KEY_OTHER
                     self.other_keys[idx] = value
                     bits = 0
                     break
@@ -1185,6 +1200,7 @@ class psbtInputProxy(psbtProxy):
     is_segwit = _flag(_F_SEGWIT)
     is_multisig = _flag(_F_MULTISIG)
     is_p2sh = _flag(_F_P2SH)
+    is_taproot = _flag(_F_TAPROOT)
     amount_proven = _flag(_F_AMOUNT_PROVEN)
 
     def __init__(self, fd, idx, table=None):
@@ -1200,14 +1216,14 @@ class psbtInputProxy(psbtProxy):
         self._tbl = table
         self._idx = idx
 
-        self.parse(fd)
+        self.parse(fd, check_keys=not table.validated)
 
         if table.validated:
             # Parsed again for a later pass: redo what validate() derives from the
             # PSBT itself, which isn't stored.
             self.parse_subpaths(table.my_xfp)
             if self.sighash is None:
-                self.sighash = SIGHASH_DEFAULT if len(self.tap_subpaths) > 0 else SIGHASH_ALL
+                self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
     @property
     def amount(self):
@@ -1299,18 +1315,27 @@ class psbtInputProxy(psbtProxy):
         # rework the pubkey => subpath mapping
         self.parse_subpaths(my_xfp)
 
-        # sighash, but we're probably going to ignore anyway.
-        is_taproot = len(self.tap_subpaths) > 0
+        # Whether the input is Taproot comes from the output it spends, never from the
+        # fields the PSBT gives: its sighash types, digest and signature follow from
+        # it. BIP-371's Taproot fields belong on Taproot inputs only. Without a UTXO,
+        # consider_inputs() refuses the PSBT.
+        utxo = self.get_utxo(txin.prevout.n) if self.has_utxo() else None
+        self.is_taproot = utxo is not None and utxo.is_p2tr()
+        if utxo is not None and not self.is_taproot and (
+                self.tap_subpaths or self.tap_leaf_scripts or self.tap_script_sigs or
+                self.tap_internal_key or self.tap_merkle_root or self._tap_key_sig_raw):
+            raise FatalPSBTIssue("Input #%d: Taproot fields for a UTXO that isn't Taproot" % idx)
+        del utxo
 
         if self.sighash is None:
             # Taproot PSBTs can be built with no explicit sighash
-            self.sighash = SIGHASH_DEFAULT if is_taproot else SIGHASH_ALL
+            self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
         # Which types are supported depends on how this input gets signed.
         # SIGHASH_DEFAULT only exists for taproot (BIP-341); elsewhere zero is not a
         # defined hash type, so the signers below have nothing to do with it.
         # - someday we will expand to other types, but not yet
-        supported = VALID_SIGHASHES if is_taproot else (SIGHASH_ALL,)
+        supported = VALID_SIGHASHES if self.is_taproot else (SIGHASH_ALL,)
 
         if self.sighash not in supported:
             raise FatalPSBTIssue('Input #%d: unsupported sighash type %d' % (idx, self.sighash))
@@ -1322,7 +1347,7 @@ class psbtInputProxy(psbtProxy):
         # - could consider structure of MofN in p2sh cases
         num_subpaths = len(self.subpaths)
 
-        if len(self.tap_subpaths) > 0:
+        if self.is_taproot:
             # For key-path taproot signing, presence of tap_key_sig means the input is signed.
             self.fully_signed = self._tap_key_sig_raw is not None
         elif num_subpaths > 0:
@@ -1949,8 +1974,6 @@ class psbtObject(psbtProxy):
         elif kt == PSBT_GLOBAL_VERSION:
             if len(key) != 1 or val[1] != 4:
                 raise FatalPSBTIssue('Invalid PSBT version field')
-            if self.psbt_version is not None:
-                raise FatalPSBTIssue('Duplicate PSBT version field')
             # BIP174: no key data and exactly four little-endian version bytes.
             # This parser supports only v0, whether explicit or omitted.
             if self.get(val) != b'\x00\x00\x00\x00':

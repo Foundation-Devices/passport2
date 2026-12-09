@@ -378,7 +378,7 @@ def test_legacy_multisig_ignores_a_nonowned_fingerprint_collision(monkeypatch, p
         has_utxo=lambda: True,
         required_key={owned_pub, foreign_pub} if collision else {owned_pub}, fully_signed=False,
         scriptSig=b'script', policy_spend_plan=None, is_segwit=True, is_multisig=True,
-        tap_subpaths={}, amount=10000, scriptCode=b'script', sighash=1,
+        tap_subpaths={}, is_taproot=False, amount=10000, scriptCode=b'script', sighash=1,
         subpaths={owned_pub: [xfp, 0], foreign_pub: [xfp, 0]}, added_sigs=None,
         added_sig=None, tap_key_sig=None, amount_proven=False,
         get_utxo=lambda n: types.SimpleNamespace(nValue=10000),

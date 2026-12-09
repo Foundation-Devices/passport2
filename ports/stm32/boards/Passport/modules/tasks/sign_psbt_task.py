@@ -137,7 +137,7 @@ async def sign_psbt_task(on_done, psbt):
                 if not inp.is_segwit:
                     # Hash by serializing/blanking various subparts of the transaction
                     digest = psbt.make_txn_sighash(in_idx, txi, inp.sighash)
-                elif len(inp.tap_subpaths) > 0:
+                elif inp.is_taproot:
                     # TODO: add annex and ext_flag
                     digest = psbt.make_txn_taproot_sighash(in_idx, inp.sighash)
                 else:
@@ -168,7 +168,7 @@ async def sign_psbt_task(on_done, psbt):
 
                         pk = node.private_key()
                         try:
-                            if len(inp.tap_subpaths) > 0:
+                            if inp.is_taproot:
                                 # BIP86 Taproot key-path signature.
                                 inp.tap_key_sig = taproot_sign_key(
                                     None, pk, inp.sighash, digest)

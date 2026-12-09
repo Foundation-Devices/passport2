@@ -1,18 +1,22 @@
 # SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Which sighash types are supported depends on how an input gets signed.
-# SIGHASH_DEFAULT only exists for taproot; legacy and segwit v0 inputs can only do
-# SIGHASH_ALL. Digests are checked against straight-line reimplementations of the
-# legacy and BIP-341 preimages, and taproot signatures against a pure Python BIP-340
-# verifier, so nothing here shares code with what it is checking.
+# Which sighash types are supported depends on how an input gets signed, and that
+# depends on the output it spends. SIGHASH_DEFAULT only exists for taproot; legacy and
+# segwit v0 inputs can only do SIGHASH_ALL. Digests are checked against straight-line
+# reimplementations of the legacy and BIP-341 preimages, and taproot signatures against
+# a pure Python BIP-340 verifier, so nothing here shares code with what it is checking.
 
 from uio import BytesIO
 from ustruct import pack
 
 from exceptions import FatalPSBTIssue
 from foundation import secp256k1
-from psbt import psbtInputProxy, psbtObject
+from psbt import _InputTable, psbtInputProxy, psbtObject
+from public_constants import (PSBT_IN_SIGHASH_TYPE, PSBT_IN_TAP_BIP32_DERIVATION,
+                              PSBT_IN_TAP_INTERNAL_KEY, PSBT_IN_TAP_KEY_SIG,
+                              PSBT_IN_TAP_LEAF_SCRIPT, PSBT_IN_TAP_MERKLE_ROOT,
+                              PSBT_IN_TAP_SCRIPT_SIG, PSBT_IN_WITNESS_UTXO)
 from serializations import (COutPoint, CTxIn, CTxOut, SIGHASH_ALL, SIGHASH_DEFAULT,
                             ser_compact_size, ser_string, sha256)
 from taproot import (bytes_from_int, int_from_bytes, output_script, scalar_multiply,
@@ -115,31 +119,45 @@ def message_of(call):
 
 # ---------------------------------------------------------------- input validation
 
-class MockInputProxy:
-    def __init__(self, sighash, taproot):
-        self.witness_script = None
-        self.redeem_script = None
-        self.sighash = sighash
-        self.subpaths = {}
-        self.tap_subpaths = {b'\x02' * 32: None} if taproot else {}
-        self._tap_key_sig_raw = None
-        self.part_sig = {}
-        self.utxo = None
-        self.fully_signed = None
-
-    def parse_subpaths(self, my_xfp):
-        pass
+def psbt_field(key_type, value, key=b''):
+    full_key = bytes([key_type]) + key
+    return ser_compact_size(len(full_key)) + full_key + ser_compact_size(len(value)) + value
 
 
-def validate(sighash=None, taproot=False):
-    inp = MockInputProxy(sighash, taproot)
-    psbtInputProxy.validate(inp, 0, None, 0)
+XONLY = b'\x02' * 32
+TAP_DERIVATION = (PSBT_IN_TAP_BIP32_DERIVATION, b'\x00' + pack('<II', 0x12345678, 1), XONLY)
+# One of each of BIP-371's input fields.
+TAPROOT_FIELDS = [
+    TAP_DERIVATION,
+    (PSBT_IN_TAP_INTERNAL_KEY, XONLY),
+    (PSBT_IN_TAP_MERKLE_ROOT, b'\x03' * 32),
+    (PSBT_IN_TAP_KEY_SIG, b'\x04' * 64),
+    (PSBT_IN_TAP_SCRIPT_SIG, b'\x04' * 64, XONLY + b'\x05' * 32),
+    (PSBT_IN_TAP_LEAF_SCRIPT, b'\x51\xc0', b'\xc0' + XONLY),
+]
+TXIN = CTxIn(COutPoint(0xa1a1, 0), b'', 0xffffffff)
+
+
+def input_map(taproot, sighash, fields):
+    spk = b'\x51\x20' + XONLY if taproot else b'\x00\x14' + b'\x33' * 20
+    data = psbt_field(PSBT_IN_WITNESS_UTXO, CTxOut(1000, spk).serialize())
+    if sighash is not None:
+        data += psbt_field(PSBT_IN_SIGHASH_TYPE, pack('<I', sighash))
+    for field in fields:
+        data += psbt_field(*field)
+    return data + b'\x00'
+
+
+def validate(sighash=None, taproot=False, fields=()):
+    inp = psbtInputProxy(BytesIO(input_map(taproot, sighash, fields)), 0)
+    inp.validate(0, TXIN, 0)
     return inp.sighash
 
 
-# An absent type still defaults by input type.
+# An absent type defaults by what the input spends.
 assert validate() == SIGHASH_ALL
 assert validate(taproot=True) == SIGHASH_DEFAULT
+assert validate(taproot=True, fields=[TAP_DERIVATION]) == SIGHASH_DEFAULT
 
 # Explicit SIGHASH_ALL is supported everywhere, including on taproot.
 assert validate(sighash=SIGHASH_ALL) == SIGHASH_ALL
@@ -152,6 +170,24 @@ must_raise(FatalPSBTIssue, lambda: validate(sighash=SIGHASH_DEFAULT))
 for bad in (2, 3, 0x81, 0xffffffff):
     must_raise(FatalPSBTIssue, lambda: validate(sighash=bad))
     must_raise(FatalPSBTIssue, lambda: validate(sighash=bad, taproot=True))
+
+# Taproot is what the UTXO is, not what the PSBT says: on any other input a Taproot
+# field is refused, rather than making the input take Taproot's sighash and be signed
+# with Taproot's digest.
+for field in TAPROOT_FIELDS:
+    assert validate(taproot=True, fields=[field]) == SIGHASH_DEFAULT
+    must_raise(FatalPSBTIssue, lambda: validate(fields=[field]))
+    must_raise(FatalPSBTIssue, lambda: validate(sighash=SIGHASH_ALL, fields=[field]))
+
+# Later passes parse the input again, and take the default from what validation found.
+for taproot, expected in ((False, SIGHASH_ALL), (True, SIGHASH_DEFAULT)):
+    fd = BytesIO(input_map(taproot, None, ()))
+    table = _InputTable(fd, 1, 0)
+    table.set_pos(0, 0)
+    table[0].validate(0, TXIN, 0)
+    table.validated = True
+    assert table[0].is_taproot == taproot
+    assert table[0].sighash == expected
 
 
 # ------------------------------------------------------------------ the transaction
