@@ -100,7 +100,7 @@ commands (see `core-emu/src/script.rs`): `wait SECONDS`, `key NAME down|up`, `pr
 `screenshot FILE`, `get run-state|time|pc|registers|console|stats|camera`, `peek ADDRESS`,
 `string ADDRESS` (memory only: a read of a peripheral can change it). `get camera` answers
 whether the firmware has the camera on (while a QR scanner is open) and how many frames the
-DCMI took: `on 42`, `off 42`.
+DCMI took since core-emu started: `on 42`, `off 42`.
 
 ```sh
 just emu --fresh --seed 1 --bootloader BOOTLOADER --firmware v2.3.11-passport.bin \

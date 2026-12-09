@@ -53,6 +53,13 @@ impl Ovm7690 {
         Ok(())
     }
 
+    /// The level of PWDN, active high: powered down, the sensor sleeps until the firmware wakes it.
+    pub fn set_power_down(&mut self, level: bool) {
+        if level {
+            self.on = false;
+        }
+    }
+
     /// A frame as the DCMI gets it: RGB565, the high byte first.
     pub fn frame(&mut self) -> Vec<u8> {
         self.frames += 1;

@@ -17,7 +17,7 @@
 //! - `get NAME`: `run-state`, `time`, `pc`, `registers`, `console` (what it printed),
 //!   `stats` (instructions, virtual and host seconds, MIPS and ratio to real time since the start),
 //!   `camera` (`on` or `off`: the firmware woke the sensor to scan, or put it to sleep; then the
-//!   frames the DCMI took).
+//!   frames the DCMI took since core-emu started).
 //! - `peek ADDRESS`: a word of the memory (not of the peripherals: a read can change them).
 //! - `string ADDRESS`: the C string at an address of the memory.
 

@@ -17,6 +17,7 @@
 //! | UART4 TX (PA0), half duplex | ATECC608A secure element |
 //! | USART2 | the console |
 //! | PE2 | keypad reset |
+//! | PE7 | camera power down (PWDN): high puts the sensor to sleep |
 //! | PD14 (color) / PB2 (mono) | power latch: high turns the Passport off |
 //! | PB0 | power button, low when pressed |
 //! | PE3 | microSD detect, low when a card is in |
@@ -211,6 +212,7 @@ impl Board {
                 self.flash.select(level);
             }
             (PORT_E, 2) => lock(&self.keypad).set_reset(level),
+            (PORT_E, 7) => lock(&self.camera).set_power_down(level),
             // PA1, the keypad backlight, has no picture
             (PORT_D, pin @ 8..=10) => self.noise_enables[usize::from(pin - 8)] = level,
             p if p == self.power_latch() && level => {
@@ -508,6 +510,31 @@ mod tests {
         b.i2c2.start(adp5587::ADDRESS_REV_A, true);
         assert_eq!(b.i2c2.read(), 103 | 0x80);
         b.i2c2.stop();
+    }
+
+    #[test]
+    fn camera_init_puts_the_camera_off_until_a_scanner_wakes_it() {
+        let mut b = board(Screen::Color);
+        let wake = |b: &mut Board| {
+            b.i2c1.start(ovm7690::ADDRESS, false);
+            for byte in [0x0E, 0x00] {
+                b.i2c1.write(byte);
+            }
+            b.i2c1.stop();
+        };
+        let camera = |b: &Board| {
+            let camera = lock(&b.camera);
+            (camera.on, camera.frames)
+        };
+        wake(&mut b);
+        b.camera_frame();
+        assert_eq!(camera(&b), (true, 1));
+        // the pulse of camera_init() after a reset of the chip, which keeps the board
+        b.gpio_output(PORT_E, 7, true, 0);
+        b.gpio_output(PORT_E, 7, false, 1);
+        assert_eq!(camera(&b), (false, 1));
+        wake(&mut b);
+        assert_eq!(camera(&b), (true, 1));
     }
 
     #[test]
