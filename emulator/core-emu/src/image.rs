@@ -18,6 +18,9 @@ pub const FLASH_BASE: u32 = 0x0800_0000;
 pub const FLASH_SIZE: usize = 2 << 20;
 /// The end of the firmware area (`FW_END` of fwheader.h).
 pub const FW_END: u32 = 0x081E_0000;
+/// The sector after the firmware, where the mono bootloader takes the supply-chain
+/// key from at its first boot (`USER_SETTINGS_FLASH_ADDR` of passport-firmware).
+pub const USER_SETTINGS: u32 = FW_END;
 pub const FW_HEADER_SIZE: usize = 2048;
 pub const NVROM_SIZE: usize = 0x100;
 const MAGIC_MONO: u32 = 0x5041_5353;

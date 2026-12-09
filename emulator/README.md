@@ -142,7 +142,7 @@ and the firmware:
 | Chip | Device |
 |---|---|
 | SPI1, PA15 CS, PE15 D/C, PA8 RST | ST7789 240 × 320 LCD (color); Sharp LS018B7DH02 230 × 303 (mono) |
-| SPI4, PE11 CS | W25Q64JV serial flash, 8 MB (settings, updates; supply-chain key at 0 in the factory) |
+| SPI4, PE11 CS | W25Q64JV serial flash, 8 MB (settings, updates; supply-chain key at 0 in the factory, color only: the mono one has it at 0x081E0000 in the internal flash) |
 | I2C2 | ADP5587 keypad controller (0x34), CAT24C04 EEPROM (0x50), BQ27520 fuel gauge (0x55) |
 | UART4 TX (PA0), half duplex | ATECC608A secure element, single-wire interface |
 | USART2 | the console, 115200 |

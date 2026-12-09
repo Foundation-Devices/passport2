@@ -13,7 +13,8 @@
 //!
 //! A new Passport is what the factory ships: the bootloader and the firmware
 //! in the internal flash with blank ROM secrets, an unconfigured secure
-//! element, and the supply-chain key at the start of the serial flash. The
+//! element, and the supply-chain key at the start of the serial flash (color)
+//! or in the user settings sector of the internal flash (mono). The
 //! bootloader provisions it at its first boot.
 //!
 //! The memories are saved together, as of one instant, like a Passport that
@@ -44,7 +45,7 @@ use crate::devices::rng::Rng;
 use crate::devices::sdcard::Response;
 use crate::devices::{cat24c04, w25q64};
 use crate::file;
-use crate::image::{self, FLASH_BASE, FLASH_SIZE, FW_END, Image, Screen};
+use crate::image::{self, FLASH_BASE, FLASH_SIZE, FW_END, Image, Screen, USER_SETTINGS};
 
 pub const PS_PER_S: u64 = 1_000_000_000_000;
 pub const PS_PER_MS: u64 = 1_000_000_000;
@@ -273,13 +274,15 @@ impl Machine {
 
         // The serial flash, the EEPROM.
         let spi_path = state.join("spiflash.bin");
-        let spi_flash = if spi_path.exists() {
-            file::read(&spi_path)?
-        } else {
-            let mut bytes = vec![0xFF; w25q64::SIZE];
-            bytes[..32].copy_from_slice(&identity.supply_chain_key);
-            bytes
-        };
+        let mut spi_flash = if spi_path.exists() { file::read(&spi_path)? } else { vec![0xFF; w25q64::SIZE] };
+        if !existing {
+            // where the first boot of each bootloader reads the key from, then erases it
+            let key = match options.screen {
+                Screen::Color => &mut spi_flash[..32],
+                Screen::Mono => &mut flash[(USER_SETTINGS - FLASH_BASE) as usize..][..32],
+            };
+            key.copy_from_slice(&identity.supply_chain_key);
+        }
         let eeprom_path = state.join("eeprom.bin");
         let eeprom = if eeprom_path.exists() { file::read(&eeprom_path)? } else { vec![0xFF; cat24c04::SIZE] };
 
@@ -588,5 +591,43 @@ impl CameraSensor for Wire {
 impl AdcInput for Wire {
     fn sample(&mut self, channel: u8, bits: u8) -> u32 {
         self.board().adc_sample(self.1, channel, bits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_passport_has_the_supply_chain_key_where_its_bootloader_reads_it() {
+        // the magic of the firmware header, as bytes
+        for (screen, magic) in [(Screen::Color, b"PASS"), (Screen::Mono, b"SSAP")] {
+            let dir = std::env::temp_dir().join(format!("core-emu-machine-{}-{}", std::process::id(), screen.name()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (bootloader, firmware) = (dir.join("bootloader.bin"), dir.join("firmware.bin"));
+            std::fs::write(&bootloader, [0u8; 4]).unwrap();
+            let mut header = vec![0u8; image::FW_HEADER_SIZE];
+            header[..4].copy_from_slice(magic);
+            std::fs::write(&firmware, header).unwrap();
+            let machine = Machine::new(Options {
+                screen,
+                state: dir.join("state"),
+                bootloader: Some(bootloader),
+                firmware: Some(firmware),
+                battery: 80,
+                reference: false,
+                sd: None,
+                camera: None,
+                seed: Some(1),
+                user_pubkey: None,
+            })
+            .unwrap();
+            let key = Identity::new(1).supply_chain_key;
+            let at = (USER_SETTINGS - FLASH_BASE) as usize;
+            let in_flash = machine.chip.flash()[at..at + 32] == key;
+            let in_serial_flash = machine.board().flash.bytes[..32] == key;
+            assert_eq!((in_flash, in_serial_flash), (screen == Screen::Mono, screen == Screen::Color), "{screen:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
