@@ -148,10 +148,20 @@ def wiped(node):
 
 
 verified_amounts = []
+# What the history says of each amount: None when nothing is recorded, else whether
+# it was recorded from verified data.
+history_says = None
+
+
+def mock_verify_amount(_prevout, amount, idx):
+    verified_amounts.append((amount, idx))
+    return history_says
+
+
 original_verify_amount = history.verify_amount
 original_sensitive_values = stash.SensitiveValues
 original_blank_object = stash.blank_object
-history.verify_amount = lambda _prevout, amount, idx: verified_amounts.append((amount, idx))
+history.verify_amount = mock_verify_amount
 stash.SensitiveValues = MockSensitiveValues
 stash.blank_object = wiped_nodes.append
 try:
@@ -159,11 +169,16 @@ try:
     psbtObject.consider_inputs(external_input_psbt)
     assert not external_input_psbt.fee_is_verified
 
-    owned_input = make_owned_input()
-    owned_input.validate(0, MockTxIn(), MY_XFP)
-    owned_input_psbt = MockInputPSBT(owned_input, MY_XFP)
-    psbtObject.consider_inputs(owned_input_psbt)
-    assert owned_input_psbt.fee_is_verified
+    # Passport's own SegWit v0 input, without its previous transaction: proving the
+    # key doesn't prove the amount, which counts only if the history has it from
+    # verified data.
+    for history_says, fee_is_verified in ((None, False), (False, False), (True, True)):
+        owned_input = make_owned_input()
+        owned_input.validate(0, MockTxIn(), MY_XFP)
+        owned_input_psbt = MockInputPSBT(owned_input, MY_XFP)
+        psbtObject.consider_inputs(owned_input_psbt)
+        assert owned_input_psbt.fee_is_verified == fee_is_verified
+        assert owned_input.amount_proven == fee_is_verified
     assert owned_input.num_our_keys == 1
     assert owned_input.required_key == OWNED_PUBKEY
     # The key derived to prove ownership is wiped as soon as the proof is done.
@@ -193,7 +208,7 @@ finally:
     stash.SensitiveValues = original_sensitive_values
     stash.blank_object = original_blank_object
 
-assert verified_amounts == [(2000, 0), (2000, 0)]
+assert verified_amounts == [(2000, 0)] * 4
 
 taproot_input = MockSigningInput()
 taproot_input.is_multisig = False

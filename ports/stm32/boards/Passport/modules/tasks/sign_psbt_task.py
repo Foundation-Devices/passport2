@@ -178,11 +178,11 @@ async def sign_psbt_task(on_done, psbt):
                 if table is not None:
                     amount = table.segwit_amount(in_idx)
                     if amount is not None:
-                        yield txi.prevout, amount, in_idx
+                        yield txi.prevout, amount, in_idx, table.amount_proven(in_idx)
                 else:
                     inp = psbt.inputs[in_idx]
                     if inp.is_segwit:
-                        yield txi.prevout, inp.amount, in_idx
+                        yield txi.prevout, inp.amount, in_idx, inp.amount_proven
 
         history.OutptValueCache.record_amounts(signed_amounts())
 

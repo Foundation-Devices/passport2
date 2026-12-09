@@ -379,7 +379,7 @@ def test_legacy_multisig_ignores_a_nonowned_fingerprint_collision(monkeypatch, p
         scriptSig=b'script', policy_spend_plan=None, is_segwit=True, is_multisig=True,
         tap_subpaths={}, amount=10000, scriptCode=b'script', sighash=1,
         subpaths={owned_pub: [xfp, 0], foreign_pub: [xfp, 0]}, added_sigs=None,
-        added_sig=None, tap_key_sig=None,
+        added_sig=None, tap_key_sig=None, amount_proven=False,
         get_utxo=lambda n: types.SimpleNamespace(nValue=10000),
         signing_scripts=lambda utxo, idx: (b'script', b'script'))
     # The integrated signer delegates legacy candidate selection to this helper.
@@ -672,7 +672,7 @@ def test_finalized_save_progress_climbs_through_every_pass(psbt_module, monkeypa
     module_globals = psbt_class.finalize.__globals__
     progress = module_globals['progress']
     monkeypatch.setitem(module_globals, 'mem', types.SimpleNamespace(psbt_tmp256=bytearray(256)))
-    monkeypatch.setattr(module_globals['history'], 'add_segwit_utxos_finalize', lambda txid: None,
+    monkeypatch.setattr(module_globals['history'], 'add_segwit_utxos_finalize', lambda txid, outputs: None,
                         raising=False)
 
     ser = sys.modules['serializations']
@@ -713,6 +713,51 @@ def test_finalized_save_progress_climbs_through_every_pass(psbt_module, monkeypa
     assert any(45 < value < 90 for value in shown), shown
     # The transaction ID is read back in 17 blocks; the page sees it move, up to 99.
     assert len({value for value in shown if value > 90}) >= 5 and max(shown) == 99, shown
+
+
+def test_a_failed_finalization_leaves_no_change_for_the_next(psbt_module, monkeypatch):
+    # Change outputs are recorded as verified under the txid of their transaction. One
+    # that fails after its outputs are written must not leave them for the next one.
+    monkeypatch.setitem(sys.modules, 'utime',
+                        types.SimpleNamespace(ticks_ms=lambda: 0, ticks_diff=lambda end, begin: end - begin))
+    monkeypatch.setattr(sys.modules['constants'], 'PSBT_MAX_INPUTS', 1000, raising=False)
+    psbt_class = psbt_module.psbtObject
+    module_globals = psbt_class.finalize.__globals__
+    monkeypatch.setitem(module_globals, 'mem', types.SimpleNamespace(psbt_tmp256=bytearray(256)))
+    recorded = []
+    monkeypatch.setattr(module_globals['history'], 'add_segwit_utxos_finalize',
+                        lambda txid, outputs: recorded.append(list(outputs)), raising=False)
+
+    ser = sys.modules['serializations']
+    raw = struct.pack('<i', 2) + ser.ser_compact_size(1) + ser.CTxIn(ser.COutPoint(1, 0)).serialize()
+    raw += ser.ser_compact_size(2) + ser.CTxOut(1000, b'\x00\x20' + b'\x11' * 32).serialize()
+    raw += ser.CTxOut(2000, b'\x00\x14' + b'\x22' * 20).serialize() + struct.pack('<I', 0)
+
+    class PSBT:
+        input_iter = psbt_class.input_iter
+        output_iter = psbt_class.output_iter
+        input_witness_iter = psbt_class.input_witness_iter
+
+        def __init__(self):
+            self.fd = io.BytesIO(raw)
+            self.txn = (0, len(raw))
+            self.total_value_out = None
+
+    psbt = PSBT()
+    psbt_class.parse_txn(psbt)
+    psbt.inputs = [types.SimpleNamespace(is_segwit=True, is_p2sh=False, is_multisig=False, tap_key_sig=None,
+                                         added_sig=(b'\x02' + b'\x22' * 32, b'\x30' * 71))]
+    psbt.outputs = [types.SimpleNamespace(is_change=True, witness_script=b'\x51'),
+                    types.SimpleNamespace(is_change=False, witness_script=None)]
+
+    # the lock time, written after the outputs, fails
+    psbt.lock_time = None
+    with pytest.raises(struct.error):
+        psbt_class.finalize(psbt, io.BytesIO())
+    assert recorded == []
+    psbt.lock_time = 0
+    psbt_class.finalize(psbt, io.BytesIO())
+    assert recorded == [[(0, 1000)]]
 
 
 def test_signed_psbt_check_steps_through_its_flash_read(psbt_module, monkeypatch):

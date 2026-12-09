@@ -144,11 +144,14 @@ class OutptValueCache:
             cls.entries = entries
 
     @classmethod
-    def _key(cls, prevout):
+    def _key(cls, prevout, verified):
         # hash up the txid and output number, truncate, and encode as base64
         # - truncating at (mod3) bytes so no padding on b64 output
         # - expects a COutPoint
-        md = trezorcrypto.sha256('OutputValueCache')
+        # A verified amount came from data bound to its outpoint: the previous
+        # transaction, or a transaction Passport hashed. Other amounts are only what a
+        # PSBT said, and keep the old tag, which every entry saved before had.
+        md = trezorcrypto.sha256('VerifiedOutputValue' if verified else 'OutputValueCache')
         md.update(prevout.serialize())
         return b2a_base64(md.digest()[:15])[:-1]
 
@@ -170,17 +173,25 @@ class OutptValueCache:
         return unpack('<Q', val)[0]
 
     @classmethod
-    def fetch_amount(cls, prevout):
-        # Return the amount we expect for this utxo, if we have it, else None
+    def _find(cls, prevout):
+        # (amount, verified) recorded for this utxo, or None. A verified amount can be
+        # recorded beside an unverified one, so it is looked for first.
         cls.load_cache()
 
         if not cls.entries:
             return None
 
-        value = cls.entries.find(cls._key(prevout))
-        if value is None:
-            return None
-        return cls.decode_value(prevout, value)
+        for verified in (True, False):
+            value = cls.entries.find(cls._key(prevout, verified))
+            if value is not None:
+                return cls.decode_value(prevout, value), verified
+        return None
+
+    @classmethod
+    def fetch_amount(cls, prevout):
+        # Return the amount we expect for this utxo, if we have it, else None
+        found = cls._find(prevout)
+        return None if found is None else found[0]
 
     @classmethod
     def verify_amount(cls, prevout, amount, in_idx):
@@ -191,9 +202,13 @@ class OutptValueCache:
         # loses cross-attempt comparison until we sign; history remains a
         # secondary check, not a replacement for non_witness_utxo verification.
         # raises IncorrectUTXOAmount with details if it fails, which should abort any signing
-        exp = cls.fetch_amount(prevout)
+        # Returns None when nothing is recorded, else whether the amount was verified.
+        found = cls._find(prevout)
+        if found is None:
+            return None
+        exp, verified = found
 
-        if exp is not None and exp != amount:
+        if exp != amount:
             # Found the hacking we are looking for!
             ch = chains.current_chain()
             exp, units = ch.render_value(exp, True)
@@ -201,29 +216,30 @@ class OutptValueCache:
 
             raise IncorrectUTXOAmount(in_idx, "Expected %s but PSBT claims %s %s" % (
                 exp, amount, units))
-        return exp
+        return verified
 
     @classmethod
     def record_amounts(cls, entries):
-        # Record each (prevout, amount, in_idx) not seen before. Only pass inputs whose
-        # ownership was verified and which we signed. The saved copy is updated once
-        # at the end rather than after every input.
+        # Record each (prevout, amount, in_idx, verified) of an input we signed. An
+        # amount already recorded is added again only once it is verified. The saved
+        # copy is updated once at the end rather than after every input.
         cls.load_cache()
         added = False
         try:
-            for prevout, amount, in_idx in entries:
-                if cls.verify_amount(prevout, amount, in_idx) is None:
-                    cls.add(prevout, amount, save=False)
+            for prevout, amount, in_idx, verified in entries:
+                known = cls.verify_amount(prevout, amount, in_idx)
+                if known is None or (verified and not known):
+                    cls.add(prevout, amount, verified, save=False)
                     added = True
         finally:
             if added:
                 flash_cache.set(cls.KEY, cls.entries)
 
     @classmethod
-    def add(cls, prevout, amount, save=True):
+    def add(cls, prevout, amount, verified, save=True):
         # protect privacy, compress a little, and save it.
         # - we know it's not yet in our lists
-        key = cls._key(prevout)
+        key = cls._key(prevout, verified)
         # print('add to cache: prevout={} amount={}'.format(prevout, amount))
 
         # Holds the newest _HISTORY_MAX_MEM entries, all of which are saved.
@@ -239,34 +255,14 @@ class OutptValueCache:
             flash_cache.set(cls.KEY, cls.entries)
 
 
-# As we build a new transaction, track what we need to capture
-new_outpts = []
-
-
-def add_segwit_utxos(out_idx, amount):
-    # After signing and finalization, we would know all change outpoints
-    # (but not the txid yet)
-    global new_outpts
-    new_outpts.append((out_idx, amount))
-
-
-def add_segwit_utxos_finalize(txid):
-    # Once we know the final txid, assume this txn will be broadcast, mined,
-    # and capture the future UTXO outputs it will represent at that point.
-    global new_outpts
-
-    # might not have any change, or they may not be segwit
-    if not new_outpts:
-        # print('No new outputs!')
-        return
-
-    # add it to the cache
+def add_segwit_utxos_finalize(txid, outputs):
+    # Record the (index, amount) of each change output of a finalized transaction,
+    # assuming it will be broadcast and mined. Verified: the txid Passport computed
+    # commits to the amount of each output.
     prevout = COutPoint(uint256_from_bytes(txid), 0)
-    for oi, amount in new_outpts:
+    for oi, amount in outputs:
         prevout.n = oi
-        OutptValueCache.add(prevout, amount)
-
-    new_outpts.clear()
+        OutptValueCache.add(prevout, amount, True)
 
 
 def load():
@@ -278,7 +274,7 @@ def load():
 
 # shortcut
 def verify_amount(*a):
-    OutptValueCache.verify_amount(*a)
+    return OutptValueCache.verify_amount(*a)
 
 
 # EOF

@@ -166,7 +166,7 @@ async def run_test():
     class MockValueCache:
         @staticmethod
         def record_amounts(entries):
-            for prevout, amount, in_idx in entries:
+            for prevout, amount, in_idx, _proven in entries:
                 recorded_amounts.append((amount, in_idx))
 
     history.OutptValueCache = MockValueCache
