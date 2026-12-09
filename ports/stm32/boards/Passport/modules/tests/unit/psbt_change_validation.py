@@ -11,6 +11,7 @@ from psbt import psbtObject, psbtOutputProxy
 from serializations import CTxOut, hash160
 from taproot import output_script
 from ubinascii import unhexlify
+from utils import swab32
 import trezorcrypto
 
 
@@ -260,5 +261,26 @@ for script_pubkey, subpaths, tap_subpaths in (
     payment = MockOutput(script_pubkey, subpaths=subpaths, tap_subpaths=tap_subpaths)
     payment.validate(0, payment._txo, MY_XFP, None)
     assert payment.is_change is False and payment.change_key is None
+
+
+# A path is ours in either byte order of the fingerprint, so the change check
+# treats both alike, on inputs and on change (SFT-8807).
+def change_warnings(input_xfp, change_xfp, change_index):
+    inputs = [MockInput(subpaths={PUBKEY: [input_xfp] + BIP84_INPUT_SUBPATH[1:]},
+                        required_key=PUBKEY)]
+    change = MockOutput(NATIVE_P2WPKH,
+                        subpaths={PUBKEY: [change_xfp] + BIP84_CHANGE_SUBPATH[1:-1] + [change_index]})
+    change.validate(0, change._txo, MY_XFP, None)
+    assert change.is_change is True
+    mock_psbt = MockPsbt(inputs, [change])
+    mock_psbt.consider_dangerous_change(MY_XFP)
+    return [title for title, _ in mock_psbt.warnings]
+
+
+for input_xfp in (MY_XFP, swab32(MY_XFP)):
+    for change_xfp in (MY_XFP, swab32(MY_XFP)):
+        assert change_warnings(input_xfp, change_xfp, 7) == []
+        # The inputs' largest index is 3, so 1000 is beyond the gap.
+        assert change_warnings(input_xfp, change_xfp, 1000) == ['Suspicious Change Outputs']
 
 return_value.write(b'OK')

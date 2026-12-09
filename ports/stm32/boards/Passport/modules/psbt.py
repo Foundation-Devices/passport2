@@ -2126,6 +2126,9 @@ class psbtObject(psbtProxy):
         # are used below, so track those instead of keeping every input's path.
         first_path = None
         shortest = longest = last_max = 0
+        # Either byte order of the fingerprint makes a path ours, as in parse_subpaths(),
+        # so a path in the other order gets the same checks.
+        mine = (my_xfp, swab32(my_xfp))
         progress.part(10, 100)
         progress.count(len(self.inputs))
         for inp in self.inputs:
@@ -2142,7 +2145,7 @@ class psbtObject(psbtProxy):
             if inp.tap_subpaths:
                 paths.extend([path for (path, tap_hash) in inp.tap_subpaths.values()])
             for path in paths:
-                if path[0] == my_xfp:
+                if path[0] in mine:
                     path = path[1:]
                     if first_path is None:
                         first_path = path
@@ -2196,7 +2199,7 @@ class psbtObject(psbtProxy):
             if out.tap_subpaths:
                 paths.extend([path for (path, tap_hash) in out.tap_subpaths.values()])
             for path in paths:
-                if path[0] != my_xfp:
+                if path[0] not in mine:
                     continue          # possible in p2sh case
 
                 path = path[1:]
