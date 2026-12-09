@@ -857,6 +857,7 @@ _F_P2SH = const(0x08)
 _F_KEY = const(0x10)            # required_key is set
 _F_KEY_SET = const(0x20)        # ... and is a set of keys
 _F_KEY_OTHER = const(0x40)      # ... and is kept in _InputTable.other_keys
+_F_TAPROOT = const(0x80)        # spends a Taproot output
 
 # Key bits index the input's derivation keys in the order they appear in the PSBT.
 _MAX_KEY_BITS = const(16)
@@ -1145,6 +1146,7 @@ class psbtInputProxy(psbtProxy):
     is_segwit = _flag(_F_SEGWIT)
     is_multisig = _flag(_F_MULTISIG)
     is_p2sh = _flag(_F_P2SH)
+    is_taproot = _flag(_F_TAPROOT)
 
     def __init__(self, fd, idx, table=None):
         # Not super().__init__(): unknowns stays the shared empty map until used.
@@ -1166,7 +1168,7 @@ class psbtInputProxy(psbtProxy):
             # PSBT itself, which isn't stored.
             self.parse_subpaths(table.my_xfp)
             if self.sighash is None:
-                self.sighash = SIGHASH_DEFAULT if len(self.tap_subpaths) > 0 else SIGHASH_ALL
+                self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
     @property
     def amount(self):
@@ -1259,18 +1261,27 @@ class psbtInputProxy(psbtProxy):
         # rework the pubkey => subpath mapping
         self.parse_subpaths(my_xfp)
 
-        # sighash, but we're probably going to ignore anyway.
-        is_taproot = len(self.tap_subpaths) > 0
+        # Whether the input is Taproot comes from the output it spends, never from the
+        # fields the PSBT gives: its sighash types, digest and signature follow from
+        # it. BIP-371's Taproot fields belong on Taproot inputs only. Without a UTXO,
+        # consider_inputs() refuses the PSBT.
+        utxo = self.get_utxo(txin.prevout.n) if self.has_utxo() else None
+        self.is_taproot = utxo is not None and utxo.is_p2tr()
+        if utxo is not None and not self.is_taproot and (
+                self.tap_subpaths or self.tap_leaf_scripts or self.tap_script_sigs or
+                self.tap_internal_key or self.tap_merkle_root or self._tap_key_sig_raw):
+            raise FatalPSBTIssue("Input #%d: Taproot fields for a UTXO that isn't Taproot" % idx)
+        del utxo
 
         if self.sighash is None:
             # Taproot PSBTs can be built with no explicit sighash
-            self.sighash = SIGHASH_DEFAULT if is_taproot else SIGHASH_ALL
+            self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
         # Which types are supported depends on how this input gets signed.
         # SIGHASH_DEFAULT only exists for taproot (BIP-341); elsewhere zero is not a
         # defined hash type, so the signers below have nothing to do with it.
         # - someday we will expand to other types, but not yet
-        supported = VALID_SIGHASHES if is_taproot else (SIGHASH_ALL,)
+        supported = VALID_SIGHASHES if self.is_taproot else (SIGHASH_ALL,)
 
         if self.sighash not in supported:
             raise FatalPSBTIssue('Input #%d: unsupported sighash type %d' % (idx, self.sighash))
@@ -1282,7 +1293,7 @@ class psbtInputProxy(psbtProxy):
         # - could consider structure of MofN in p2sh cases
         num_subpaths = len(self.subpaths)
 
-        if len(self.tap_subpaths) > 0:
+        if self.is_taproot:
             # For key-path taproot signing, presence of tap_key_sig means the input is signed.
             self.fully_signed = self._tap_key_sig_raw is not None
         elif num_subpaths > 0:
