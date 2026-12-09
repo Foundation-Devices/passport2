@@ -9,6 +9,34 @@ from styles.colors import FOCUSED_LIST_ITEM_TEXT, TEXT_GREY
 from styles import Stylize
 import passport
 
+# Room for the icon before each cell's text: lv_table.c draws the text, and sizes its
+# row, this much narrower.
+ICON_SPACE = 28 if passport.IS_COLOR else 18
+# Lines an item may wrap onto before it is cut.
+MAX_LINES = 3
+
+
+def text_height(text, font, letter_space, line_space, width):
+    size = lv.point_t()
+    lv.txt_get_size(size, text, font, letter_space, line_space, width, lv.TEXT_FLAG.NONE)
+    return size.y
+
+
+def fit_lines(text, font, letter_space, line_space, width, max_lines):
+    # The text if it wraps onto at most max_lines lines, or else the longest start of
+    # it that does with '...' after it.
+    limit = max_lines * (font.line_height + line_space)
+    if text_height(text, font, letter_space, line_space, width) <= limit:
+        return text
+    lo, hi = 0, len(text) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if text_height(text[:mid] + '...', font, letter_space, line_space, width) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + '...'
+
 
 class Table(View):
     def __init__(self,
@@ -44,10 +72,7 @@ class Table(View):
         # If the cells are drawn...
         if dsc.part == lv.PART.ITEMS:
             label_dsc = lv.draw_label_dsc_t.__cast__(dsc.label_dsc)
-            if passport.IS_COLOR:
-                label_dsc.ofs_x += 28
-            else:
-                label_dsc.ofs_x += 18
+            label_dsc.ofs_x += ICON_SPACE
 
     def draw_part_end_event_cb(self, e):
         dsc = lv.obj_draw_part_dsc_t.__cast__(e.get_param())
@@ -94,6 +119,24 @@ class Table(View):
 
     def create_lvgl_root(self, lvgl_parent):
         table = lv.table(lvgl_parent)
+        table.set_col_width(0, self.col_width)
+
+        # Add an event callback to apply some custom drawing
+        table.add_event_cb(self.draw_part_begin_event_cb, lv.EVENT.DRAW_PART_BEGIN, None)
+        table.add_event_cb(self.draw_part_end_event_cb, lv.EVENT.DRAW_PART_END, None)
+        # table.add_event_cb(self.change_event_cb, lv.EVENT.VALUE_CHANGED, None)
+        return table
+
+    def mount(self, lvgl_parent):
+        table = super().mount(lvgl_parent)
+
+        # Items are cut to fit their lines here, since the cells' font and padding
+        # apply only once mounted.
+        font = table.get_style_text_font(lv.PART.ITEMS)
+        letter_space = table.get_style_text_letter_space(lv.PART.ITEMS)
+        line_space = table.get_style_text_line_space(lv.PART.ITEMS)
+        width = self.col_width - ICON_SPACE - table.get_style_pad_left(lv.PART.ITEMS) - \
+            table.get_style_pad_right(lv.PART.ITEMS)
 
         for i, item in enumerate(self.items):
             if self.get_cell_info is not None:
@@ -102,18 +145,12 @@ class Table(View):
                 label = item
                 is_alt_icon = False
 
-            table.set_cell_value(i, 0, label)
+            table.set_cell_value(i, 0, fit_lines(label, font, letter_space, line_space, width, MAX_LINES))
             if is_alt_icon:
                 table.add_cell_ctrl(i, 0, lv.table.CELL_CTRL.CUSTOM_1)
             else:
                 table.clear_cell_ctrl(i, 0, lv.table.CELL_CTRL.CUSTOM_1)
 
-        table.set_col_width(0, self.col_width)
-
-        # Add an event callback to apply some custom drawing
-        table.add_event_cb(self.draw_part_begin_event_cb, lv.EVENT.DRAW_PART_BEGIN, None)
-        table.add_event_cb(self.draw_part_end_event_cb, lv.EVENT.DRAW_PART_END, None)
-        # table.add_event_cb(self.change_event_cb, lv.EVENT.VALUE_CHANGED, None)
         return table
 
     def get_selected_row(self):

@@ -22,6 +22,14 @@
  *********************/
 #define MY_CLASS &lv_table_class
 
+/* FOUNDATION CHANGE: room for the icon Passport draws before a cell's text.
+ * The text is drawn narrower by this much, and its row is sized for that width. */
+#ifdef SCREEN_MODE_COLOR
+#define ICON_SPACE 28
+#else
+#define ICON_SPACE 18
+#endif
+
 /**********************
  *      TYPEDEFS
  **********************/
@@ -745,11 +753,7 @@ static void draw_main(lv_event_t * e)
 
             if(table->cell_data[cell]) {
                 txt_area.x1 = cell_area.x1 + cell_left;
-#ifdef SCREEN_MODE_COLOR
-                txt_area.x2 = cell_area.x2 - cell_right - 28;  // FOUNDATION CHANGE ===================================
-#else
-                txt_area.x2 = cell_area.x2 - cell_right - 18;  // FOUNDATION CHANGE ===================================
-#endif
+                txt_area.x2 = cell_area.x2 - cell_right - ICON_SPACE;  // FOUNDATION CHANGE
                 txt_area.y1 = cell_area.y1 + cell_top;
                 txt_area.y2 = cell_area.y2 - cell_bottom;
 
@@ -906,7 +910,7 @@ static lv_coord_t get_row_height(lv_obj_t *obj, uint16_t row_id, const lv_font_t
         else
         {
             lv_point_t txt_size;
-            txt_w -= cell_left + cell_right;
+            txt_w -= cell_left + cell_right + ICON_SPACE;  // FOUNDATION CHANGE
 
             lv_txt_get_size(&txt_size, table->cell_data[cell] + 1, font,
                             letter_space, line_space, txt_w, LV_TEXT_FLAG_NONE);
