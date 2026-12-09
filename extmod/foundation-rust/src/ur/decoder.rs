@@ -3,7 +3,7 @@
 
 //! Decoder.
 
-use core::{ptr, slice, str};
+use core::{mem::MaybeUninit, ptr, slice, str};
 
 use foundation_ur::{
     bytewords, bytewords::Style, decoder::Error, max_fragment_len,
@@ -45,6 +45,10 @@ pub const UR_DECODER_QUEUE_SIZE: usize = 8;
 pub const UR_DECODER_MAX_UR_TYPE: usize = "crypto-coin-info".len();
 
 /// Statically allocted decoder.
+///
+/// On Passport it is in DTCM, which isn't loaded at boot, so this initialiser
+/// never gets there. `Passport_board_init` writes the decoder with
+/// `ur_decoder_init` before anything uses it.
 #[no_mangle]
 #[used]
 #[cfg_attr(dtcm, link_section = ".dtcm")]
@@ -140,6 +144,19 @@ pub extern "C" fn ur_decoder_estimated_percent_complete(
     decoder: &mut UR_Decoder,
 ) -> u32 {
     (decoder.inner.estimated_percent_complete() * 100.0) as u32
+}
+
+/// Write a new decoder over whatever `decoder` holds, without reading it.
+///
+/// The decoder is larger than the firmware stack. The compiler builds it in
+/// place, except for its 17 KB part queue: heapless's `Deque::new` builds that
+/// on the stack and copies it in. So this runs once, at boot, while the stack
+/// is nearly empty.
+#[no_mangle]
+pub extern "C" fn ur_decoder_init(decoder: &mut MaybeUninit<UR_Decoder>) {
+    decoder.write(UR_Decoder {
+        inner: HeaplessDecoder::new(),
+    });
 }
 
 /// Clear the decoder in order so a new message can be received.
@@ -284,8 +301,89 @@ pub unsafe extern "C" fn ur_decode_single_part(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ur::{UR_ErrorKind, UR_ERROR_TEST_LOCK};
-    use foundation_ur::fountain::part::Part;
+    use crate::ur::{
+        encoder::{UR_ENCODER_MAX_FRAGMENT_LEN, UR_ENCODER_MAX_SEQUENCE_COUNT},
+        UR_ErrorKind, UR_ERROR_TEST_LOCK,
+    };
+    use foundation_ur::{fountain::part::Part, HeaplessEncoder};
+
+    /// Scans `message` into `decoder`, in parts of 100 bytes.
+    fn scan(decoder: &mut UR_Decoder, message: &[u8]) {
+        let mut encoder = HeaplessEncoder::<
+            UR_ENCODER_MAX_FRAGMENT_LEN,
+            UR_ENCODER_MAX_SEQUENCE_COUNT,
+        >::new();
+        encoder.start("crypto-psbt", message, 100);
+        let mut error = UR_Error {
+            kind: UR_ErrorKind::UR_ERROR_KIND_OTHER,
+            message: core::ptr::null(),
+            len: 0,
+        };
+        let mut frames = 0;
+        while !decoder.inner.is_complete() {
+            let ur = encoder.next_part().to_string();
+            // SAFETY: `ur` is a live string, and the caller's lock keeps
+            // other tests off UR_ERROR.
+            assert!(unsafe {
+                ur_decoder_receive(
+                    decoder,
+                    ur.as_ptr(),
+                    ur.len(),
+                    &mut error,
+                    &mut frames,
+                )
+            });
+        }
+        assert_eq!(frames as usize, message.len().div_ceil(100));
+        assert_eq!(decoder.inner.message().unwrap(), Some(message));
+    }
+
+    #[test]
+    fn init_starts_the_decoder_whatever_its_memory_held() {
+        // A test that failed while holding the lock leaves nothing to undo.
+        let _ur_error =
+            UR_ERROR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let message: Vec<u8> = (0..800u32).map(|i| i as u8).collect();
+        // What UR_DECODER holds at boot depends on what DTCM held before:
+        // zero on core-emu, bootloader leftovers on a device.
+        for leftover in [0x00, 0xa5, 0xff] {
+            let mut decoder = Box::new(MaybeUninit::<UR_Decoder>::uninit());
+            // SAFETY: fills exactly the decoder's memory.
+            unsafe { decoder.as_mut_ptr().write_bytes(leftover, 1) };
+            ur_decoder_init(&mut decoder);
+            // SAFETY: the init wrote a decoder.
+            scan(unsafe { decoder.assume_init_mut() }, &message);
+        }
+    }
+
+    #[test]
+    fn clearing_drops_the_scan_in_progress() {
+        // A test that failed while holding the lock leaves nothing to undo.
+        let _ur_error =
+            UR_ERROR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut decoder = Box::new(MaybeUninit::<UR_Decoder>::uninit());
+        ur_decoder_init(&mut decoder);
+        // SAFETY: the init wrote a decoder.
+        let decoder = unsafe { decoder.assume_init_mut() };
+        let first: Vec<u8> = (0..500u32).map(|i| i as u8).collect();
+        let second: Vec<u8> = (0..800u32).map(|i| (i * 7) as u8).collect();
+
+        // A scan left after 2 of its 5 parts. Without the clear, the next
+        // message's parts would be refused as inconsistent with it.
+        let mut encoder = HeaplessEncoder::<
+            UR_ENCODER_MAX_FRAGMENT_LEN,
+            UR_ENCODER_MAX_SEQUENCE_COUNT,
+        >::new();
+        encoder.start("crypto-psbt", &first, 100);
+        for _ in 0..2 {
+            let ur = encoder.next_part().to_string();
+            decoder.inner.receive(UR::parse(&ur).unwrap()).unwrap();
+        }
+        assert!(!decoder.inner.is_empty());
+
+        ur_decoder_clear(decoder);
+        scan(decoder, &second);
+    }
 
     #[test]
     fn decoding_a_ur_without_a_type_is_unsupported() {
