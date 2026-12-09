@@ -18,3 +18,5 @@ png = "0.18"
 signal-hook = "0.3"
 # The ATECC608A model.
 sha2 = "0.10"
+# --user-pubkey: a point of secp256k1, as Install PubKey checks.
+k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }

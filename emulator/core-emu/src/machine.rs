@@ -86,14 +86,17 @@ const SAVE_PERIOD: Duration = Duration::from_secs(2);
 /// The slot of the developer's public key in the secure element (`KEYNUM_user_fw_pubkey`).
 const SE_USER_PUBKEY: usize = 10;
 
-/// The public key of a developer's `-pub.bin` file, as the firmware reads it: 88 bytes, the
-/// key in the last 64.
+/// The public key of a developer's `-pub.bin` file, as Install PubKey takes it: 88 bytes, the
+/// key in the last 64, x then y of a point of secp256k1.
 fn user_pubkey(path: &Path) -> Result<Vec<u8>, String> {
     let bytes = file::read(path)?;
     if bytes.len() != 88 {
         return Err(format!("{}: not a public key file of 88 bytes (-pub.bin)", path.display()));
     }
-    Ok(bytes[24..].to_vec())
+    let key = &bytes[24..];
+    k256::PublicKey::from_sec1_bytes(&[&[0x04][..], key].concat())
+        .map_err(|_| format!("{}: its key is not a point of secp256k1", path.display()))?;
+    Ok(key.to_vec())
 }
 
 /// Deletes the Passport of the state directory `state`: its files, then the
@@ -596,6 +599,8 @@ impl AdcInput for Wire {
 
 #[cfg(test)]
 mod tests {
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
+
     use super::*;
 
     #[test]
@@ -629,5 +634,24 @@ mod tests {
             assert_eq!((in_flash, in_serial_flash), (screen == Screen::Mono, screen == Screen::Color), "{screen:?}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_user_pubkey_is_a_point_of_secp256k1() {
+        let dir = std::env::temp_dir().join(format!("core-emu-pubkey-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pub_bin = |name: &str, key: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, [&[0; 24][..], key].concat()).unwrap();
+            path
+        };
+        let generator = k256::AffinePoint::GENERATOR.to_encoded_point(false);
+        let point = &generator.as_bytes()[1..];
+        assert_eq!(user_pubkey(&pub_bin("g-pub.bin", point)).unwrap(), point);
+        assert!(user_pubkey(&pub_bin("zero-pub.bin", &[0; 64])).is_err(), "the empty slot of a provisioned Passport");
+        let mut off_curve = point.to_vec();
+        off_curve[63] ^= 1;
+        assert!(user_pubkey(&pub_bin("off-pub.bin", &off_curve)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

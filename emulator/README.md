@@ -59,7 +59,8 @@ its first boot the bootloader checks the firmware with the key before it provisi
 element, which reads no slot before its data is locked, and the provisioning writes zeros over
 the key. The emulated secure element gives the key to that read, and writes it in its slot (10)
 when its data is locked, as Install PubKey would right after. A Passport provisioned already
-must have that key, or start again with `--fresh`.
+must have that key, or start again with `--fresh`. A key that Install PubKey refuses, not a point
+of secp256k1 (all zeros, for one), stops core-emu at its start.
 
 These memories are saved together, as of one instant, like a Passport that loses its power
 then: every 2 seconds when they changed, after each command of a script, at the end, and on
