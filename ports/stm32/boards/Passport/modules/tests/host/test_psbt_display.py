@@ -46,6 +46,13 @@ def test_input_policy_mismatch_gets_the_same_fail_closed_guidance():
     assert detail == technical
 
 
+def test_single_sig_input_beside_a_policy_is_an_incompatible_mix():
+    technical = 'Cannot mix registered wallet policy and single-sig inputs'
+    friendly, detail = format_psbt_error(technical)
+    assert friendly.startswith('This transaction combines inputs from incompatible wallet configurations.')
+    assert detail == technical
+
+
 def test_unmapped_error_is_preserved_without_redundant_details_page():
     assert format_psbt_error('Transaction is already fully signed.') == (
         'Transaction is already fully signed.', None)
