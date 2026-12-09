@@ -246,3 +246,7 @@ def test_multisig_distinct_cosigners(test):
 
 def test_camera_capture_redraw(test):
     assert test('camera_capture_redraw.py') == b'OK'
+
+
+def test_file_picker_layout(test):
+    assert test('file_picker_layout.py') == b'OK'
