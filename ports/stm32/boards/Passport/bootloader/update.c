@@ -291,6 +291,7 @@ void update_firmware(void) {
     uint8_t                    new_board_hash[HASH_LEN]       = {0};
     uint8_t                    actual_update_hash[HASH_LEN]   = {0};
     uint8_t                    expected_update_hash[HASH_LEN] = {0};
+    uint32_t                   stored_timestamp               = 0;
 
     /*
      * If we fail to either setup the SPI bus or read the SPI flash
@@ -378,6 +379,9 @@ hash_update:
         goto hash_update;
     }
 
+    // The board hash the SE holds once this update is installed
+    hash_board(spi_fw_hash, sizeof(spi_fw_hash), new_board_hash, sizeof(new_board_hash));
+
     if (current_firmware_result == SEC_TRUE) {
 #ifdef DEBUG_PRINT_UPDATE_HASH
         printf("  Current firmware is valid, so doing more checks.\r\n");
@@ -431,9 +435,9 @@ hash_update:
          * the staged update is kept: with the installed firmware incomplete, it's the only
          * way to recover, so it must still be there to retry.
          */
-        hash_board(spi_fw_hash, sizeof(spi_fw_hash), new_board_hash, sizeof(new_board_hash));
     check_update_in_progress:
-        if (se_get_firmware_timestamp(new_board_hash) == 0) {
+        stored_timestamp = se_get_firmware_timestamp(new_board_hash);
+        if (stored_timestamp == 0) {
             if (ui_show_error("PASSPORT", "Update Error",
                               "Unable to confirm this is the update in progress. It has not been installed.",
                               &ICON_SHUTDOWN, &ICON_RETRY, true) != KEY_RIGHT_SELECT)
@@ -466,12 +470,9 @@ hash_update:
 
     if (current_firmware_result == SEC_TRUE) {
         /*
-         * Calculate a new board hash based on the SPI firmware and then
-         * reprogram the board hash in the SE. If the update fails it
-         * will be retried until it succeeds or the board is declared dead.
+         * Reprogram the board hash in the SE with the new one. If the update
+         * fails it will be retried until it succeeds or the board is declared dead.
          */
-        hash_board(spi_fw_hash, sizeof(spi_fw_hash), new_board_hash, sizeof(new_board_hash));
-
         rc = se_program_board_hash(current_board_hash, new_board_hash);
         if (rc < 0) {
         error5:
@@ -485,24 +486,33 @@ hash_update:
                 goto error5;
             }
         }
+    }
 
-        // Update the firmware timestamp, but only if it's an official Foundation release.
-        // NOTE: We need to use the new board hash here as we've just updated the SE with it,
-        //       so the new one is required in order to write the timestamp.
-        if (!is_spi_fw_user_signed) {
-            rc = se_set_firmware_timestamp(new_board_hash, spihdr.info.timestamp);
-            if (rc < 0) {
-            error6:
-                if (ui_show_error(
-                        "PASSPORT", "Update Error",
-                        "Unable to update the firmware timestamp. Update will continue, but may not be successful.",
-                        &ICON_SHUTDOWN, &ICON_CHECKMARK, true) == KEY_RIGHT_SELECT) {
-                    // Nothing to do
-                } else {
-                    ui_ask_shutdown();
-                    goto error6;
-                }
+    /*
+     * Save an official release's timestamp before installing it. Installed without it,
+     * the SE would keep the previous release's, and microSD recovery could install that
+     * release again. The write needs the board hash the SE now holds, the new one.
+     *
+     * Recovery saves it too, as the interrupted update may have stopped before it did,
+     * but never lowers it. If it can't be saved, nothing is installed and the update
+     * stays staged, so a restart comes back here. While the installed firmware still
+     * boots, the user can cancel instead. That is checked against the SE as it is now:
+     * a board hash write can take effect and still report an error.
+     */
+    if (!is_spi_fw_user_signed && (current_firmware_result == SEC_TRUE || spihdr.info.timestamp > stored_timestamp)) {
+    save_timestamp:
+        if (se_set_firmware_timestamp(new_board_hash, spihdr.info.timestamp) < 0) {
+            if (verify_current_firmware(true) == SEC_TRUE) {
+                if (ui_show_error("PASSPORT", "Update Error",
+                                  "Unable to save the firmware timestamp.\n\nRetry, or cancel to keep the current firmware.",
+                                  &ICON_CANCEL, &ICON_RETRY, true) != KEY_RIGHT_SELECT)
+                    goto out;
+            } else if (ui_show_error("PASSPORT", "Update Error",
+                                     "Unable to save the firmware timestamp. The update has not been installed.",
+                                     &ICON_SHUTDOWN, &ICON_RETRY, true) != KEY_RIGHT_SELECT) {
+                ui_ask_shutdown();
             }
+            goto save_timestamp;
         }
     }
 
