@@ -65,6 +65,13 @@ impl Ls018b7dh02 {
         self.on
     }
 
+    /// The Passport turns off: a memory LCD keeps no picture without power.
+    pub fn power_off(&mut self) {
+        self.memory.fill(true);
+        self.generation += 1;
+        self.on = false;
+    }
+
     /// A byte on SPI1.
     pub fn write(&mut self, byte: u8) {
         if !self.selected {
@@ -156,5 +163,18 @@ mod tests {
         lcd.write(0);
         lcd.select(false);
         assert_eq!(lcd.picture()[5 * WIDTH], WHITE);
+    }
+
+    #[test]
+    fn power_off_blanks_it() {
+        let mut lcd = Ls018b7dh02::new();
+        lcd.select(true);
+        for b in header(5).into_iter().chain([0u8; LINE_BYTES]) {
+            lcd.write(b);
+        }
+        lcd.select(false);
+        lcd.power_off();
+        assert!(lcd.picture().iter().all(|&p| p == WHITE));
+        assert!(!lcd.display_on());
     }
 }

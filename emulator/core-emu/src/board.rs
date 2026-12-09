@@ -217,6 +217,7 @@ impl Board {
             (PORT_D, pin @ 8..=10) => self.noise_enables[usize::from(pin - 8)] = level,
             p if p == self.power_latch() && level => {
                 self.powered_off = true;
+                self.sharp.power_off();
             }
             _ => {}
         }
