@@ -692,10 +692,11 @@ def test_finalized_save_progress_climbs_through_every_pass(psbt_module, monkeypa
             self.fd = io.BytesIO(raw)
             self.txn = (0, len(raw))
             self.total_value_out = None
+            self.presigned_final = set()
 
     psbt = PSBT()
     psbt_class.parse_txn(psbt)
-    signed = types.SimpleNamespace(is_segwit=True, is_p2sh=False, is_multisig=False, tap_key_sig=None,
+    signed = types.SimpleNamespace(is_segwit=True, is_p2sh=False, is_multisig=False, added_tap_sig=None,
                                    added_sig=(b'\x02' + b'\x22' * 32, b'\x30' * 71))
     psbt.inputs = [signed] * inputs
     psbt.outputs = [types.SimpleNamespace(is_change=False, witness_script=None)]
@@ -742,10 +743,11 @@ def test_a_failed_finalization_leaves_no_change_for_the_next(psbt_module, monkey
             self.fd = io.BytesIO(raw)
             self.txn = (0, len(raw))
             self.total_value_out = None
+            self.presigned_final = set()
 
     psbt = PSBT()
     psbt_class.parse_txn(psbt)
-    psbt.inputs = [types.SimpleNamespace(is_segwit=True, is_p2sh=False, is_multisig=False, tap_key_sig=None,
+    psbt.inputs = [types.SimpleNamespace(is_segwit=True, is_p2sh=False, is_multisig=False, added_tap_sig=None,
                                          added_sig=(b'\x02' + b'\x22' * 32, b'\x30' * 71))]
     psbt.outputs = [types.SimpleNamespace(is_change=True, witness_script=b'\x51'),
                     types.SimpleNamespace(is_change=False, witness_script=None)]

@@ -19,7 +19,7 @@ class Input:
     is_segwit = True
     is_p2sh = False
     is_multisig = False
-    tap_key_sig = None
+    added_tap_sig = None
     added_sig = (b'\x02' + b'\x22' * 32, b'\x30' * 71)
 
 
@@ -37,6 +37,7 @@ class PSBT:
         self.fd = BytesIO(raw)
         self.txn = (0, len(raw))
         self.total_value_out = None
+        self.presigned_final = set()
 
 
 raw = pack('<i', 2) + ser_compact_size(INPUTS)
