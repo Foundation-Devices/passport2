@@ -15,9 +15,10 @@ except ImportError:  # pragma: no cover - CPython host tests
 
 from descriptor import split_checksum
 from miniscript import (MAX_KEYS, MAX_TEMPLATE_LENGTH, Parser,
-                        compile_miniscript, iter_policy_keys)
+                        compile_miniscript, iter_policy_keys, satisfiable)
 from policy_errors import (PolicyMismatchError, PolicyParseError,
-                           PolicyResourceError, UnsupportedPolicyError, WalletPolicyError)
+                           PolicyResourceError, PolicyTypeError, UnsupportedPolicyError,
+                           WalletPolicyError)
 
 
 POLICY_FORMAT_VERSION = 1
@@ -284,7 +285,7 @@ class MiniscriptPolicy:
                  'policy_id', 'key_names')
 
     def __init__(self, name, network, template, keys, owned_key_indexes,
-                 key_names=None):
+                 key_names=None, registering=False):
         if not isinstance(name, str) or not name or len(name) > MAX_POLICY_NAME_LENGTH:
             raise PolicyParseError('Policy name must contain 1 to {} characters'.format(MAX_POLICY_NAME_LENGTH))
         try:
@@ -304,7 +305,11 @@ class MiniscriptPolicy:
 
         if template.startswith('wsh(') and template.endswith(')'):
             context = 'wsh'
-            miniscript = Parser(template[4:-1]).parse()
+            # Checks added after 2.4.0 apply to new registrations only, so a policy
+            # registered before them still loads and is restored from backups.
+            miniscript = Parser(template[4:-1], single_colon=registering).parse()
+            if registering and not satisfiable(miniscript):
+                raise PolicyTypeError('No spending path of this policy can ever be satisfied')
             # Script size and opcode costs do not depend on derived key bytes.
             # Reject unsafe policies before registration, not just at derivation.
             compile_miniscript(miniscript, lambda *_: b'\x02' + bytes(32), 0, 0,

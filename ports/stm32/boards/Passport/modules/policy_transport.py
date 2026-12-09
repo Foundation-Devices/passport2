@@ -137,7 +137,7 @@ def decode_policy_transport(data, chain, master_xfp, derive_node,
     if not name:
         from descriptor import descriptor_checksum
         name = descriptor_checksum(format_policy_descriptor(template, keys)).upper()
-    policy = MiniscriptPolicy(name, network, template, keys, owned)
+    policy = MiniscriptPolicy(name, network, template, keys, owned, registering=True)
     gc.collect()
     policy.validate_extended_keys(chain)
     policy.verify_owned_key(chain, derive_node)

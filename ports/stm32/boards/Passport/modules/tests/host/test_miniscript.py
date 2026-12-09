@@ -13,7 +13,7 @@ if MODULES not in sys.path:
     sys.path.insert(0, MODULES)
 
 from miniscript import (Parser, _count_non_push_ops, analyze,  # noqa: E402
-                        compile_miniscript, validate)
+                        compile_miniscript, satisfiable, validate)
 from policy_errors import (PolicyParseError, PolicyResourceError,  # noqa: E402
                            PolicyTypeError, UnsupportedPolicyError)
 
@@ -94,6 +94,49 @@ def test_malformed_or_invalid_policies_fail(expression):
     with pytest.raises((PolicyParseError, PolicyTypeError, PolicyResourceError)):
         node = Parser(expression).parse()
         validate(node)
+
+
+# Well-typed and signed, but no witness satisfies them.
+UNSATISFIABLE = (
+    'and_v(v:0,pk(@0/**))',
+    'and_v(v:pk(@0/**),0)',
+    'andor(0,pk(@0/**),0)',
+    'and_n(pk(@0/**),0)',
+    'thresh(2,0,s:pk(@0/**))',
+    'or_i(and_v(v:pk(@0/**),0),and_v(v:pk(@1/**),0))',
+)
+
+
+@pytest.mark.parametrize('expression', UNSATISFIABLE)
+def test_unsatisfiable_policies_are_found(expression):
+    node = Parser(expression).parse()
+    validate(node)
+    assert not satisfiable(node)
+
+
+@pytest.mark.parametrize('expression', tuple(item[0] for item in GOLDEN_SCRIPTS) + (
+    # One way to spend is enough, even beside a branch that can't be satisfied.
+    'or_d(pk(@0/**),and_v(v:pk(@1/**),0))',
+    'andor(pk(@0/**),0,pk(@1/**))',
+    'thresh(1,0,s:pk(@0/**))',
+    'or_i(0,pk(@0/**))',
+))
+def test_satisfiable_policies_are_found(expression):
+    node = Parser(expression).parse()
+    validate(node)
+    assert satisfiable(node)
+
+
+def test_wrappers_split_across_colons_can_be_refused():
+    for expression in ('t:v:pk(@0/**)', 'and_v(v:pk(@0/**),s:l:n:older(10))'):
+        with pytest.raises(PolicyParseError, match='single colon'):
+            Parser(expression, single_colon=True).parse()
+        # Policies registered before the check still parse.
+        Parser(expression).parse()
+    for expression in ('tv:pk(@0/**)', 'and_v(v:pk(@0/**),sln:older(10))'):
+        Parser(expression, single_colon=True).parse()
+    split = compile_miniscript(Parser('t:v:pk(@0/**)').parse(), resolve, 0, 0)
+    assert split == compile_miniscript(Parser('tv:pk(@0/**)').parse(), resolve, 0, 0)
 
 
 def test_hashlocks_are_valid_syntax_but_not_in_phase_a_profile():
