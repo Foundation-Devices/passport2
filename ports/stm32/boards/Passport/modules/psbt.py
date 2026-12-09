@@ -761,6 +761,11 @@ class psbtOutputProxy(psbtProxy):
                     self.is_change = False
                     return
 
+                if is_segwit and not witness_script:
+                    # A P2WSH output pays the hash of its witness script, so only
+                    # that script, not a redeem script, can show what it pays.
+                    raise FatalPSBTIssue("Missing witness script for output #%d" % out_idx)
+
                 # redeem script must be exactly what we expect
                 # - pubkeys will be reconstructed from derived paths here
                 # - BIP45, BIP67 rules applied
