@@ -4,8 +4,9 @@
 //! The socket of `--listen`: a client gives command lines to core-emu through the window, and gets
 //! the answer of each as core-emu sends it (`core-emu/src/control.rs`), and nothing else.
 
+use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
@@ -19,10 +20,25 @@ pub type Request = (String, Sender<Answer>);
 /// The longest line of core-emu (its `MAX_LINE`): a longer one ends the client, not core-emu.
 const MAX_LINE: u64 = 4096;
 
+/// The path of `--listen` while this launcher listens there. Its end removes the socket, then
+/// lets another launcher have the path.
+pub struct Claim {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
+}
+
 /// Listens at `path`, for the user only from the start, in place of a socket that no one listens
-/// at: the one of a launcher that was killed. Anything else at `path` stays there, and is an error.
-pub fn bind(path: &Path) -> Result<UnixListener, String> {
+/// at: the one of a launcher that was killed. Anything else at `path` stays there, and is an error,
+/// as is another launcher that has `path`.
+pub fn bind(path: &Path) -> Result<(UnixListener, Claim), String> {
     let error = |e: io::Error| format!("--listen {}: {e}", path.display());
+    let lock = lock(path).map_err(error)?;
     let stale = stale(path).map_err(error)?;
     let mut private = path.as_os_str().to_owned();
     private.push(format!(".{}", std::process::id()));
@@ -30,7 +46,21 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
     std::fs::DirBuilder::new().mode(0o700).create(&private).map_err(error)?;
     let listener = publish(&private.join("s"), path, stale);
     std::fs::remove_dir_all(&private).ok();
-    listener.map_err(error)
+    Ok((listener.map_err(error)?, Claim { path: path.to_owned(), _lock: lock }))
+}
+
+/// The lock of the launchers at `path`, in `path.lock`, which stays: this launcher holds it from
+/// its probe of `path` until it removes its socket. Two launchers that both found the same stale
+/// socket would both put theirs in its place, and the first to end would remove the other's.
+fn lock(path: &Path) -> io::Result<File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = File::options().write(true).create(true).truncate(false).mode(0o600).open(PathBuf::from(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(io::Error::new(io::ErrorKind::AddrInUse, "another launcher has it")),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// The device and inode of the socket at `path` that refuses connections, or none for no file.
@@ -110,6 +140,7 @@ fn client(mut stream: UnixStream, requests: &Sender<Request>, wake: &impl Fn()) 
 mod tests {
     use super::*;
     use crate::link::Link;
+    use std::sync::{Arc, Barrier};
 
     fn directory(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("core-launcher-{name}-{}", std::process::id()));
@@ -122,17 +153,65 @@ mod tests {
         let dir = directory("bind");
         let path = dir.join("core.sock");
         // the socket of a launcher that was killed
-        drop(bind(&path).unwrap());
-        let live = bind(&path).unwrap();
+        drop(UnixListener::bind(&path).unwrap());
+        let launcher = bind(&path).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // its end removes its socket
+        drop(launcher);
+        assert!(std::fs::symlink_metadata(&path).is_err());
         // a socket that refuses the probe, as one of another user does, can be live
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+        let live = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
         assert!(bind(&path).is_err());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(bind(&path).is_err());
-        UnixStream::connect(&path).expect("the socket of the live launcher");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the socket");
+        UnixStream::connect(&path).expect("the live socket");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "only the socket and the lock");
         drop(live);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_launcher_that_has_the_path_keeps_it() {
+        let dir = directory("lock");
+        let path = dir.join("core.sock");
+        // a launcher that found the socket of a killed one, and hasn't put its own in its place yet
+        drop(UnixListener::bind(&path).unwrap());
+        let stale = std::fs::symlink_metadata(&path).unwrap().ino();
+        let other = lock(&path).unwrap();
+        assert!(bind(&path).is_err());
+        assert_eq!(std::fs::symlink_metadata(&path).unwrap().ino(), stale, "the socket the other one found");
+        drop(other);
+        drop(bind(&path).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn of_two_launchers_that_find_a_stale_socket_one_listens() {
+        let dir = directory("race");
+        for round in 0..50 {
+            // a path of its own: a child that another test forks can hold the lock of the round
+            // before for a moment, until it starts its program
+            let path = dir.join(format!("core-{round}.sock"));
+            // the socket of a launcher that was killed
+            drop(UnixListener::bind(&path).unwrap());
+            let start = Arc::new(Barrier::new(2));
+            let launchers: Vec<_> = (0..2)
+                .map(|_| {
+                    let (path, start) = (path.clone(), start.clone());
+                    thread::spawn(move || {
+                        start.wait();
+                        bind(&path)
+                    })
+                })
+                .collect();
+            let mut listening: Vec<_> = launchers.into_iter().filter_map(|l| l.join().unwrap().ok()).collect();
+            assert_eq!(listening.len(), 1, "one launcher listens");
+            // the other one has ended
+            UnixStream::connect(&path).expect("the socket of the launcher that listens");
+            drop(listening.pop());
+            assert!(std::fs::symlink_metadata(&path).is_err());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -164,7 +243,7 @@ mod tests {
     fn a_line_that_is_not_utf8_goes_no_further_than_the_launcher() {
         let dir = directory("utf8");
         let path = dir.join("core.sock");
-        let listener = bind(&path).unwrap();
+        let (listener, _claim) = bind(&path).unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();
         emulator(theirs);
         let link = Link::new(ours).unwrap();

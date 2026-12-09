@@ -100,7 +100,7 @@ fn main() {
         sd: args.sd,
         camera: args.camera,
     };
-    let listener = args.listen.as_deref().map(listen::bind).transpose().unwrap_or_else(|e| fail(e));
+    let (listener, claim) = args.listen.as_deref().map(listen::bind).transpose().unwrap_or_else(|e| fail(e)).unzip();
     let (child, link) = emu.start().unwrap_or_else(|e| fail(e));
     let mut face = Face::new(scale, (240, 320));
     face.battery = emu.battery;
@@ -110,9 +110,7 @@ fn main() {
     face.camera = file_name(&emu.camera);
     let child = Rc::new(RefCell::new(child));
     let shown = window::run(face, emu, child.clone(), link, listener);
-    if let Some(path) = &args.listen {
-        std::fs::remove_file(path).ok();
-    }
+    drop(claim);
     // the end of the link ends core-emu, which saves the Passport
     let status = child.borrow_mut().wait();
     if let Err(e) = shown {

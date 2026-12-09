@@ -91,7 +91,8 @@ ends core-emu, and the launcher with it. The panel shows the choices of the wind
 picture or a battery level from a client is not on it, and a new core-emu starts without it. Only
 the user can connect, from the start. The launcher removes the socket at its end, and replaces the
 one of a launcher that was killed (a socket that refuses connections); anything else at that path
-stops it.
+stops it. Launchers lock `SOCKET.lock`, a file that stays, from their start to their end, so a
+second launcher at the same path stops too.
 
 ### Headless
 
