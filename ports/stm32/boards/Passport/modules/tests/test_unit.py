@@ -148,6 +148,10 @@ def test_psbt_versions(test):
     assert test('psbt_versions.py') == b'OK'
 
 
+def test_psbt_duplicate_keys(test):
+    assert test('psbt_duplicate_keys.py') == b'OK'
+
+
 def test_psbt_input_limit(test):
     assert test('psbt_input_limit.py') == b'OK'
 

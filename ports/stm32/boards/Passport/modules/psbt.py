@@ -344,8 +344,13 @@ class psbtProxy:
             return None
         raise AttributeError(nm)
 
-    def parse(self, fd):
+    def parse(self, fd, check_keys=True):
         self.fd = fd
+        # BIP-174 refuses a map with a key twice: here the later value would replace
+        # the earlier one, while another reader could take the earlier. The keys seen
+        # are only kept while the map is read. Inputs are read again on every pass,
+        # and check only the first time.
+        seen = set() if check_keys else None
 
         while True:
             ks = deser_compact_size(fd)
@@ -357,6 +362,11 @@ class psbtProxy:
             key = fd.read(ks)
             vs = deser_compact_size(fd)
             assert vs is not None, 'eof'
+
+            if seen is not None:
+                if key in seen:
+                    raise FatalPSBTIssue('Duplicate key in PSBT')
+                seen.add(key)
 
             kt = key[0]
             # print('kt={}'.format(kt))
@@ -1161,7 +1171,7 @@ class psbtInputProxy(psbtProxy):
         self._tbl = table
         self._idx = idx
 
-        self.parse(fd)
+        self.parse(fd, check_keys=not table.validated)
 
         if table.validated:
             # Parsed again for a later pass: redo what validate() derives from the
@@ -1871,8 +1881,6 @@ class psbtObject(psbtProxy):
         elif kt == PSBT_GLOBAL_VERSION:
             if len(key) != 1 or val[1] != 4:
                 raise FatalPSBTIssue('Invalid PSBT version field')
-            if self.psbt_version is not None:
-                raise FatalPSBTIssue('Duplicate PSBT version field')
             # BIP174: no key data and exactly four little-endian version bytes.
             # This parser supports only v0, whether explicit or omitted.
             if self.get(val) != b'\x00\x00\x00\x00':
