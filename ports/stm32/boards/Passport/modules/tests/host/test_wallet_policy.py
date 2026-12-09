@@ -217,6 +217,29 @@ def test_registration_rejects_unsigned_policy():
                          (KEY_INFO,), (0,))
 
 
+@pytest.mark.parametrize('template', (
+    'wsh(and_v(v:0,pk(@0/**)))',
+    'wsh(and_v(v:pk(@0/**),0))',
+    'wsh(andor(0,pk(@0/**),0))',
+    'wsh(thresh(2,0,s:pk(@0/**)))',
+))
+def test_registration_rejects_unsatisfiable_policy(template):
+    with pytest.raises(PolicyTypeError, match='can ever be satisfied'):
+        MiniscriptPolicy('Unspendable', 'BTC', template, (KEY_INFO,), (0,), registering=True)
+    # One registered before the check still loads, and is restored from backups.
+    record = MiniscriptPolicy('Unspendable', 'BTC', template, (KEY_INFO,), (0,)).serialize()
+    assert MiniscriptPolicy.deserialize(record).template == template
+
+
+def test_registration_rejects_wrappers_split_across_colons():
+    with pytest.raises(PolicyParseError, match='single colon'):
+        MiniscriptPolicy('Split', 'BTC', 'wsh(t:v:pk(@0/**))', (KEY_INFO,), (0,),
+                         registering=True)
+    MiniscriptPolicy('Joined', 'BTC', 'wsh(tv:pk(@0/**))', (KEY_INFO,), (0,), registering=True)
+    record = MiniscriptPolicy('Split', 'BTC', 'wsh(t:v:pk(@0/**))', (KEY_INFO,), (0,)).serialize()
+    assert MiniscriptPolicy.deserialize(record).name == 'Split'
+
+
 def test_local_key_names_are_migration_safe_and_do_not_change_policy_identity():
     policy = make_policy()
     legacy_record = policy.serialize()
@@ -472,6 +495,16 @@ def test_policy_transport_round_trip_rediscovers_owned_key():
     assert decoded.policy_id == policy.policy_id
     assert decoded.name == policy.name
     assert decoded.owned_key_indexes == (0,)
+
+
+def test_policy_import_applies_the_registration_checks():
+    policy = MiniscriptPolicy('Unspendable', 'BTC', 'wsh(and_v(v:pk(@0/**),0))',
+                              (KEY_INFO,), (0,))
+    with pytest.raises(PolicyTypeError, match='can ever be satisfied'):
+        decode_policy_transport(
+            encode_policy_transport(policy), DerivationChain(),
+            int.from_bytes(bytes.fromhex('6738736c'), 'little'),
+            lambda path: OwnedNode(XPUB))
 
 
 @pytest.mark.parametrize('transport', ('descriptor', 'missing-name', 'empty-name'))

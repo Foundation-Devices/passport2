@@ -128,7 +128,7 @@ class Parser:
     _WRAPPERS = 'asctdvjnlu'
 
     def __init__(self, text, max_depth=MAX_PARSE_DEPTH, max_nodes=MAX_AST_NODES,
-                 max_keys=MAX_KEYS):
+                 max_keys=MAX_KEYS, single_colon=False):
         if not isinstance(text, str):
             raise PolicyParseError('Policy template must be text')
         if len(text) > MAX_TEMPLATE_LENGTH:
@@ -145,6 +145,8 @@ class Parser:
         self.max_depth = max_depth
         self.max_nodes = max_nodes
         self.max_keys = max_keys
+        # Refuses wrappers split across colons, t:v:X for tv:X, as Bitcoin Core does.
+        self.single_colon = single_colon
         self.node_count = 0
 
     def _error(self, message):
@@ -235,7 +237,7 @@ class Parser:
             self._error('Unexpected trailing characters')
         return node
 
-    def _expr(self, depth):
+    def _expr(self, depth, wrapped=False):
         if depth > self.max_depth:
             raise PolicyResourceError('Policy nesting exceeds {}'.format(self.max_depth))
 
@@ -247,8 +249,10 @@ class Parser:
             wrappers = self.text[start:self.pos]
             if not wrappers or any(ch not in self._WRAPPERS for ch in wrappers):
                 self._error('Unknown Miniscript wrapper')
+            if wrapped and self.single_colon:
+                self._error('Wrappers must be written before a single colon')
             self.pos += 1
-            child = self._expr(depth + 1)
+            child = self._expr(depth + 1, wrapped=True)
             for wrapper in reversed(wrappers):
                 child = self._apply_wrapper(wrapper, child)
             return child
@@ -501,6 +505,28 @@ def analyze(node, context='wsh'):
                         s=x.s, f=x.f, e=x.e, locks=locks)
 
     raise PolicyTypeError("Unsupported AST node '{}'".format(kind))
+
+
+def satisfiable(node):
+    """Return whether any witness satisfies node, as Bitcoin Core's IsNotSatisfiable().
+
+    Where a fragment's satisfaction dissatisfies a child, the type rules require that
+    child to be d, which always has a dissatisfaction, so only satisfactions are tracked.
+    """
+    kind = node.kind
+    if kind == '0':
+        return False
+    children = [child for child in node.args if isinstance(child, Node)]
+    if not children:
+        return True
+    if kind == 'thresh':
+        return sum(1 for child in children if satisfiable(child)) >= node.value
+    if kind == 'andor':
+        return (satisfiable(children[0]) and satisfiable(children[1])) or satisfiable(children[2])
+    if kind in ('or_b', 'or_c', 'or_d', 'or_i'):
+        return any(satisfiable(child) for child in children)
+    # and_v, and_b, and the wrappers with one child.
+    return all(satisfiable(child) for child in children)
 
 
 def _walk(node):
