@@ -61,21 +61,20 @@ def create_envoy_export(sw_wallet=None,
               serial=serial_num,
               device_name=device_name)
 
-    for name, mode in [
-        ('bip84', 84),
-        ('bip86', 86)
-    ]:
-        with stash.SensitiveValues() as sv:
+    # One session for both accounts: each session reads the secret from the secure
+    # element and turns the words into the seed again.
+    with stash.SensitiveValues() as sv:
+        for name, mode in [
+            ('bip84', 84),
+            ('bip86', 86)
+        ]:
             acct_path = "m/{mode}'/{coin}'/{acct}'".format(
                 mode=mode,
                 coin=chain.b44_cointype,
                 acct=acct_num)
 
             child_node = sv.derive_path(acct_path)
-            xfp = settings.get('xfp')
             xpub = sv.chain.serialize_public(child_node, AF_CLASSIC)
-            # print('xfp to export: {}'.format(xfp))
-            # print('xpub to export: {}'.format(xpub))
 
             rv[name] = dict(derivation=acct_path,
                             xfp=xfp,
