@@ -42,6 +42,13 @@ def blank_object(item):
         raise TypeError(item)
 
 
+def _stretch_progress(_done, _total):
+    # bip39.seed() calls this every 128 of the 2048 rounds of HMAC-SHA512 that turn
+    # the words into the seed. trezor-crypto is built without its seed cache, so every
+    # session runs them all. Keep a spinner turning meanwhile (see progress.py).
+    progress.refresh()
+
+
 # Chip can hold 72-bytes as a secret: we need to store either
 # a list of seed words (packed), of various lengths, or maybe
 # a raw master secret, and so on
@@ -105,7 +112,8 @@ class SecretStash:
 
             # make master secret, using the memonic words, and passphrase (or empty string)
             seed_bits = secret[1:1 + ll]
-            ms = trezorcrypto.bip39.seed(trezorcrypto.bip39.from_data(seed_bits), _bip39pw)
+            ms = trezorcrypto.bip39.seed(trezorcrypto.bip39.from_data(seed_bits), _bip39pw,
+                                         _stretch_progress)
 
             hd = trezorcrypto.bip32.from_seed(ms, 'secp256k1')
 

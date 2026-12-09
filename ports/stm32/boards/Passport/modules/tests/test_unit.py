@@ -250,3 +250,7 @@ def test_camera_capture_redraw(test):
 
 def test_file_picker_layout(test):
     assert test('file_picker_layout.py') == b'OK'
+
+
+def test_seed_stretch_progress(test):
+    assert test('seed_stretch_progress.py') == b'OK'
