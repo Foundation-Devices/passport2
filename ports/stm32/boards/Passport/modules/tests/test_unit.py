@@ -204,6 +204,10 @@ def test_multisig_depth_one_xfp(test):
     assert test('multisig_depth_one_xfp.py') == b'OK'
 
 
+def test_multisig_missing_xfp(test):
+    assert test('multisig_missing_xfp.py') == b'OK'
+
+
 def test_multisig_backup_records(test):
     assert test('multisig_backup_records.py') == b'OK'
 
