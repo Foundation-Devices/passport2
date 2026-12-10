@@ -30,7 +30,7 @@ Code specific to Passport is included in the following folders:
     -   [`common`](ports/stm32/boards/Passport/common) Common C code shared between the bootloader and the main firmware.
     -   [`images`](ports/stm32/boards/Passport/images) Images and a build script that converts the images to C data for LVGL to load.
     -   [`modules`](ports/stm32/boards/Passport/modules) The MicroPython code that implements the user interface and menu actions.
-    -   [`trezor-firmware`](extmod/trezor-firmware) Contains a copy of the Trezor source code in order to use Trezor's crypto library. Only a small subset of this source code is included in Passport.
+    -   [`trezor-firmware`](extmod/trezor-firmware) Contains the parts of the Trezor source code that Passport builds: its crypto library (`crypto`) and the MicroPython bindings for it (`core/embed/extmod/modtrezorcrypto`). It also keeps `vendor/secp256k1-zkp`, which the crypto library's own tests build against. To run those tests, install Check and Valgrind's headers, then run `make CC=clang OPTFLAGS='-O3 -g -Wno-error=strict-prototypes' tests/test_check && tests/test_check` in `crypto`. The Makefile needs clang, and the extra flag lets clang 19 build Trezor's `zkp_context.c`. The rest of Trezor's repository was removed.
     -   [`tools`](ports/stm32/boards/Passport/tools) - Folder that contains the following tools for Passport development
         -   [`add-secrets`](ports/stm32/boards/Passport/tools/add-secrets) - Simple tool for Foundation developers to append Secure Element secrets to the bootloader when testing new versions.
         -   [`cosign`](ports/stm32/boards/Passport/tools/cosign) - A C-based utility that implements the code signing that keeps Passport's firmware safe.
@@ -71,7 +71,7 @@ Passport's firmware incorporates open-source software from several third-party p
 
 -   [Coldcard Firmware](https://github.com/Coldcard/firmware) - Passport's security model has a lot in common with Coldcard, and the Passport firmware was originally based directly on the ColdCard repository. As development progressed, however, we chose to follow MicroPython best practices and start with a fresh MicroPython repository. We've ported numerous files from Coldcard as needed, and we thank them for their great contribution to open source.
 
--   [Trezor Firmware](https://github.com/trezor/trezor-firmware) - Trezor has kindly open-sourced a highly-optimized library of crypto algorithms. Rather than modify the Trezor code, we decided to include the original source. This will make it easier to incorporate future improvements and fixes from Trezor and their contributors. We may convert this to a git submodule in the future.
+-   [Trezor Firmware](https://github.com/trezor/trezor-firmware) - Trezor has kindly open-sourced a highly-optimized library of crypto algorithms. We include the parts of the original source that Passport builds, which makes it easier to incorporate future improvements and fixes from Trezor and their contributors.
 
 -   [Quirc](https://github.com/dlbeer/quirc) - Quirc is a QR decoding library that offers an embedded-friendly interface to process images from a camera for QR codes. This library has proven to be fast and reliable in Passport. We made some changes and contributed back to Quirc (pull request pending).
 
