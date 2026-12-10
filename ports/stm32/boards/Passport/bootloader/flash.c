@@ -91,15 +91,9 @@ __attribute__((section(".ramfunc"))) static inline uint32_t _flash_wait_done(uin
 }
 
 __attribute__((section(".ramfunc"))) void flash_lock(void) {
-    // see HAL_FLASH_Lock();
+    // see HAL_FLASH_Lock(): both banks, as flash_unlock() unlocks both
     SET_BIT(FLASH->CR1, FLASH_CR_LOCK);
-    if (READ_BIT(FLASH->CR1, FLASH_CR_LOCK)) {
-        return;
-    }
     SET_BIT(FLASH->CR2, FLASH_CR_LOCK);
-    if (READ_BIT(FLASH->CR2, FLASH_CR_LOCK)) {
-        return;
-    }
 }
 
 __attribute__((section(".ramfunc"))) void flash_unlock(void) {
