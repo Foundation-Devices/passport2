@@ -16,7 +16,7 @@ import ustruct
 import ure
 import tcc
 from ubinascii import hexlify as b2a_hex
-from utils import xfp2str, str2xfp, cleanup_deriv_path, keypath_to_str, str_to_keypath
+from utils import xfp2str, str2xfp, cleanup_deriv_path, keypath_to_str, str_to_keypath, swab32
 from public_constants import (AF_P2SH, AF_P2WSH_P2SH, AF_P2WSH, AFC_SCRIPT,
                               MUSIG_DEFAULT, MUSIG_SKIP, MUSIG_REQUIRE, MAX_SIGNERS)
 from constants import MAX_MULTISIG_NAME_LEN
@@ -832,15 +832,21 @@ class MultisigWallet:
 
         depth = node.depth()
 
-        if depth == 1:
-            if not xfp:
-                # allow a shortcut: zero/omit xfp => use observed parent value
-                xfp = node.fingerprint()
-            else:
-                # generally cannot check fingerprint values, but if we can, do so.
-                assert node.fingerprint() == xfp, 'xfp depth=1 wrong'
+        if depth == 1 and xfp:
+            # The xpub records its parent's fingerprint, here the master's. fingerprint()
+            # reads it big-endian; Passport keeps fingerprints little-endian.
+            assert swab32(node.fingerprint()) == xfp, 'xfp depth=1 wrong'
 
-        assert xfp, 'Only an xpub was imported, a fingerprint (xfp) is needed.'          # happens if bare xpub given
+        if not xfp:
+            # Some wallets, like Ledger Live, export a cosigner's xpub without its master
+            # fingerprint, and coordinators list it as 00000000, in the config and in each
+            # PSBT. Passport finds a cosigner's xpub by the fingerprint a PSBT gives, so it
+            # stays 00000000, even at depth one, where the xpub has its parent's. Passport
+            # can't check another cosigner's fingerprint anyway: inputs and change are
+            # checked against keys derived from the xpubs. Fingerprints tell cosigners
+            # apart, so only one can be missing.
+            assert all(other for other, _, _ in xpubs), \
+                'Only one cosigner can be imported without a fingerprint (xfp).'
 
         # In most cases, we cannot verify the derivation path because it's hardened
         # and we know none of the private keys involved.
@@ -862,7 +868,10 @@ class MultisigWallet:
             'Key info of (xfp=%s) invalid, key derivation path length = (%d) while \
 configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
 
-        if xfp == my_xfp:
+        # A missing fingerprint is never ours. validate_psbt_xpubs() passes my_xfp=0
+        # to skip this check.
+        is_mine = bool(xfp) and xfp == my_xfp
+        if is_mine:
             # its supposed to be my key, so I should be able to generate pubkey
             # - might indicate collision on xfp value between co-signers,
             #   and that's not supported
@@ -876,7 +885,7 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
         # - this has effect of stripping SLIP-132 confusion away
         xpubs.append((xfp, deriv, chain.serialize_public(node, AF_P2SH)))
 
-        return (xfp == my_xfp)
+        return is_mine
 
     def make_fname(self, prefix, suffix='txt'):
         rv = '%s-%s.%s' % (prefix, self.name, suffix)
