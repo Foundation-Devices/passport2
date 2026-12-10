@@ -8,6 +8,8 @@ import common
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from psbt import psbtObject
 from serializations import CTxOut
+from styles.colors import BLACK_HEX, HIGHLIGHT_TEXT_HEX
+from utils import recolor
 
 P2WPKH = b'\x00\x14' + (b'\x11' * 20)
 OP_RETURN = b'\x6a\x04memo'
@@ -94,11 +96,11 @@ try:
     # Review gives the warning a page of its own, after the network fee page.
     psbt, _ = burn_warnings([(1000, P2WPKH), (100, OP_RETURN)])
     pages = list(MockFlow(psbt).review_pages())
-    fee_page = [index for index, page in enumerate(pages) if 'Network Fee' in page]
-    burn_page = [index for index, page in enumerate(pages) if 'Burned Amount' in page]
+    fee_page = [index for index, page in enumerate(pages) if recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in page]
+    burn_page = [index for index, page in enumerate(pages) if recolor(BLACK_HEX, 'Burned Amount') in page]
     assert len(fee_page) == 1 and len(burn_page) == 1
     assert fee_page[0] < burn_page[0]
-    assert 'Warning 1/1' in pages[burn_page[0]]
+    assert recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/1') in pages[burn_page[0]]
     assert 'can never be spent' in pages[burn_page[0]]
 finally:
     common.settings = original_settings
