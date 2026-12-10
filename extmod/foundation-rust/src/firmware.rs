@@ -159,23 +159,22 @@ pub unsafe extern "C" fn verify_update_header(
     // SAFETY: The C ABI supplies a raw buffer; the caller guarantees slice validity.
     let header = unsafe { slice::from_raw_parts(header, header_len) };
 
-    match verify_update_header_impl(header, current_timestamp, result) {
-        Some(header) => {
-            let version_bytes = header.information.version.as_bytes();
-            let mut version = [0; VERSION_LEN];
-            for (i, &b) in version_bytes.iter().enumerate() {
-                version[i] = b as c_char;
-            }
-            version[version_bytes.len()] = b'\0' as c_char;
-
-            *result = FirmwareResult::HeaderOk {
-                version,
-                magic: header.information.magic,
-                signed_by_user: header.is_signed_by_user(),
-            };
+    // On failure, verify_update_header_impl has already set the result.
+    if let Some(header) =
+        verify_update_header_impl(header, current_timestamp, result)
+    {
+        let version_bytes = header.information.version.as_bytes();
+        let mut version = [0; VERSION_LEN];
+        for (i, &b) in version_bytes.iter().enumerate() {
+            version[i] = b as c_char;
         }
-        // Verification failed.
-        None => (),
+        version[version_bytes.len()] = b'\0' as c_char;
+
+        *result = FirmwareResult::HeaderOk {
+            version,
+            magic: header.information.magic,
+            signed_by_user: header.is_signed_by_user(),
+        };
     }
 }
 
@@ -208,7 +207,7 @@ pub unsafe extern "C" fn verify_update_signatures(
         .map(|v| {
             let mut buf = [0; 65];
             buf[0] = 0x04;
-            (&mut buf[1..]).copy_from_slice(v);
+            buf[1..].copy_from_slice(v);
             buf
         })
         .and_then(|v| {

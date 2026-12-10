@@ -48,8 +48,8 @@ impl UR_Error {
     ///
     /// - Single thread assumed.
     /// - Once a new error is created with `new` any `UR_Error` will contain
-    /// an invalid message. So the data pointed by `message` should be copied
-    /// and `UR_Error` must be dropped.
+    ///   an invalid message. So the data pointed by `message` should be copied
+    ///   and `UR_Error` must be dropped.
     pub unsafe fn new(message: &dyn fmt::Display, kind: UR_ErrorKind) -> Self {
         let error = &mut *ptr::addr_of_mut!(UR_ERROR);
         error.clear();
