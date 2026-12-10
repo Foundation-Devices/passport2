@@ -116,7 +116,13 @@ impl GraphicsBackend for Graphics {
 
     fn resume(&mut self, window: Arc<Window>) -> Result<(), GraphicsError> {
         match self {
-            Graphics::Window(backend) => backend.resume(window),
+            Graphics::Window(backend) => {
+                // WSLg's compositor crashes on winit's client-side frame (microsoft/wslg#1386).
+                if std::path::Path::new("/mnt/wslg").is_dir() {
+                    window.set_decorations(false);
+                }
+                backend.resume(window)
+            }
             Graphics::Offscreen(_) => Ok(()),
         }
     }
