@@ -11,7 +11,7 @@ from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from pages.long_text_page import LongTextPage
 from psbt import psbtOutputProxy
 from serializations import CTxOut
-from styles.colors import HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
+from styles.colors import BLACK_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
 from uio import BytesIO
 from utils import escape_text, recolor, stylize_address
 
@@ -112,21 +112,73 @@ destinations = [stylize_address('destination-{}'.format(index)) for index in ran
 assert len(texts) == 9
 assert texts[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/2')) and destinations[0] in texts[0]
 assert texts[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 2/2')) and destinations[2] in texts[1]
-assert 'Change Amount' in texts[2] and '6 sats' in texts[2]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount') in texts[2] and '6 sats' in texts[2]
 assert texts[3].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Change 1/2')) and destinations[1] in texts[3]
 assert texts[4].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Change 2/2')) and destinations[3] in texts[4]
-assert 'Network Fee' in texts[5] and '42 sats' in texts[5] and 'Big Fee' in texts[5]
-assert 'Suspicious Change Outputs' in texts[6] and 'Output ##1' in texts[6]
-assert '1-of-2 Multisig' in texts[7]
-assert escape_text('Other #warning') in texts[8] and escape_text('#ff0000 message#') in texts[8]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[5] and '42 sats' in texts[5]
+assert recolor(BLACK_HEX, 'Big Fee') in texts[5]
+assert recolor(BLACK_HEX, 'Suspicious Change Outputs') in texts[6] and 'Output ##1' in texts[6]
+assert recolor(BLACK_HEX, '1-of-2 Multisig') in texts[7]
+assert recolor(BLACK_HEX, escape_text('Other #warning')) in texts[8] and escape_text('#ff0000 message#') in texts[8]
 for index in range(3):
     assert texts[6 + index].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/3'.format(index + 1)))
+
+
+def drawn(line):
+    # What LVGL draws of one line of recolored text (_lv_txt_is_cmd in lv_txt.c).
+    # Each line starts outside a colour command. '#' opens one, its colour runs to the
+    # next space, and the next '#' closes it. Outside a command, '##' draws one '#'.
+    out = ''
+    state = None
+    for char in line:
+        if char == '#' and state is None:
+            state = 'colour'
+        elif char == '#' and state == 'in':
+            state = None
+        elif state == 'colour':
+            if char == '#':
+                state = None
+                out += char
+            elif char == ' ':
+                state = 'in'
+        else:
+            out += char
+    return out
+
+
+def wraps_inside_a_command(text):
+    # Whether LVGL could wrap the text at a space or line break inside a colour command.
+    state = None
+    for char in text:
+        if char == '#':
+            state = {None: 'colour', 'colour': None, 'in': None}[state]
+        elif state == 'colour':
+            if char == ' ':
+                state = 'in'
+        elif char in ' \n' and state == 'in':
+            return True
+    return False
+
+
+# "Suspicious Change Outputs" is too wide for one line on the device and wraps after
+# "Change". A command spanning that wrap lost its end on the next line, where its
+# closing '#' opened a new command that hid the line break and "Output #1:".
+page = texts[6]
+wrap = page.index(' ', page.index('Change'))
+assert drawn(page[wrap + 1:]).startswith('Outputs\nOutput #1: unusual path')
+assert not any(wraps_inside_a_command(text) for text in texts)
+
+# Inside a colour command any '#' ends the command, so an escaped hash in a recolored
+# label, or in a policy name on the registration prompt, must be drawn outside one.
+assert 'Other #warning\n#ff0000 message#' in drawn(texts[8])
+for name in ('Vault #2', '#1 savings', 'a##b', '#'):
+    assert drawn(recolor(HIGHLIGHT_TEXT_HEX, escape_text(name))) == name
 assert all(sum(destination in text for destination in destinations) <= 1 for text in texts)
 for label in ('Big Fee', 'Huge Fee', 'Unverified Fee'):
     fee_transaction = Transaction(changes=(False,), warnings=[(label, 'Fee warning')])
     fee_transaction.fee_is_verified = label != 'Unverified Fee'
     fee_page = render(fee_transaction)[-1]
-    assert 'Network Fee' in fee_page and label in fee_page
+    assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in fee_page and recolor(BLACK_HEX, label) in fee_page
     assert ('42 sats' in fee_page) == fee_transaction.fee_is_verified
     assert ('Unverified' in fee_page) != fee_transaction.fee_is_verified
 

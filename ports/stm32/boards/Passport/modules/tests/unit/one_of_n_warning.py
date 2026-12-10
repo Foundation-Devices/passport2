@@ -6,6 +6,8 @@
 from psbt import psbtObject
 from serializations import CTxOut
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
+from styles.colors import BLACK_HEX
+from utils import recolor
 
 
 class MockWallet:
@@ -85,7 +87,7 @@ for policy in (None, (1, 1), (1, 2), (1, 15), (2, 3), (3, 3)):
             text = review[-1]
             assert 'Network Fee' not in text
             assert sum('Any other cosigner' in page for page in review) == 1
-            assert '1-of-{} Multisig'.format(policy[1]) in text
+            assert recolor(BLACK_HEX, '1-of-{} Multisig'.format(policy[1])) in text
             assert 'Any other cosigner can spend' in text
             assert 'including change' in text
             assert 'without approval from this wallet' in text
