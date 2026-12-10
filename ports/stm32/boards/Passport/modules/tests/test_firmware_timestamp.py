@@ -274,6 +274,7 @@ def test_recovery_keeps_staged_update_until_installed(tmp_path, production):
 #define HAL_OK 0
 #define BODY_LEN 3000
 #define BODY_READS 3  /* 1 KB reads */
+#define STAGED_TIMESTAMP 0x7e7e7e7e /* the staged header is filled with 0x7e */
 typedef int HAL_StatusTypeDef;
 typedef enum { KEY_LEFT_SELECT = 98, KEY_RIGHT_SELECT = 99 } KEY_ID;
 typedef struct { int unused; } icon_t;
@@ -283,7 +284,9 @@ icon_t ICON_SHUTDOWN, ICON_CHECKMARK, ICON_RETRY, ICON_FORWARD, ICON_CANCEL;
 uint8_t spi[256 + FW_HEADER_SIZE + BODY_LEN];
 uint8_t expected_digest[HASH_LEN];
 int failed_body_reads, body_reads, se_failures, se_reads, signatures_checked, updates, cleared, errors;
-int installed_firmware_valid;
+int installed_firmware_valid, board_hash_writes, board_hash_failures, timestamp_writes, timestamp_failures, messages;
+int board_hash_unconfirmed, board_hash_committed;
+uint32_t stored_timestamp_value;
 KEY_ID answer;
 const icon_t* last_left;
 char last_error[128];
@@ -316,14 +319,23 @@ secresult verify_header(passport_firmware_header_t* hdr) {
     return SEC_TRUE;
 }
 void get_current_board_hash(uint8_t* hash) { memset(hash, 0x11, HASH_LEN); }
-/* Incomplete installed firmware means only the update in progress may be installed. */
+/* Incomplete installed firmware means only the update in progress may be installed.
+   As in production, it verifies only while the SE holds its board hash. */
 secresult verify_current_firmware(bool process_led) {
-    (void)process_led;
-    return installed_firmware_valid ? SEC_TRUE : SEC_FALSE;
+    assert(process_led);
+    return installed_firmware_valid && !board_hash_committed ? SEC_TRUE : SEC_FALSE;
 }
 void hash_board(uint8_t* digest, uint8_t len, uint8_t* board, uint8_t board_len) {
     assert(len == HASH_LEN && board_len == HASH_LEN);
     for (int i = 0; i < HASH_LEN; i++) board[i] = digest[i] ^ 0xa5;
+}
+static bool is_installed_board_hash(const uint8_t* hash) {
+    for (int i = 0; i < HASH_LEN; i++)
+        if (hash[i] != 0x11) return false;
+    return true;
+}
+static void assert_update_board_hash(const uint8_t* hash) {
+    for (int i = 0; i < HASH_LEN; i++) assert(hash[i] == (expected_digest[i] ^ 0xa5));
 }
 uint32_t se_get_firmware_timestamp(uint8_t* board_hash) {
     se_reads++;
@@ -331,8 +343,9 @@ uint32_t se_get_firmware_timestamp(uint8_t* board_hash) {
         se_failures--;
         return 0;
     }
-    for (int i = 0; i < HASH_LEN; i++) assert(board_hash[i] == (expected_digest[i] ^ 0xa5));
-    return 1700000000;
+    /* The normal path reads with the installed firmware's board hash, recovery with the update's. */
+    if (!is_installed_board_hash(board_hash)) assert_update_board_hash(board_hash);
+    return stored_timestamp_value;
 }
 secresult verify_signature(passport_firmware_header_t* hdr, uint8_t* hash, uint32_t len) {
     (void)hdr;
@@ -340,15 +353,26 @@ secresult verify_signature(passport_firmware_header_t* hdr, uint8_t* hash, uint3
     signatures_checked++;
     return SEC_TRUE;
 }
+/* A failure either leaves the SE as it was, or takes effect and fails to confirm. */
 int se_program_board_hash(uint8_t* previous, uint8_t* next) {
-    (void)previous;
-    (void)next;
-    abort();
+    assert(is_installed_board_hash(previous));
+    assert_update_board_hash(next);
+    board_hash_writes++;
+    if (board_hash_failures) return -1;
+    board_hash_committed = 1;
+    return board_hash_unconfirmed ? -1 : 0;
 }
+/* Saved with the update's board hash, after the signature check and before anything is copied. */
 int se_set_firmware_timestamp(uint8_t* board_hash, uint32_t timestamp) {
-    (void)board_hash;
-    (void)timestamp;
-    abort();
+    assert_update_board_hash(board_hash);
+    assert(timestamp == STAGED_TIMESTAMP);
+    assert(signatures_checked == 1 && updates == 0 && cleared == 0);
+    timestamp_writes++;
+    if (timestamp_failures) {
+        timestamp_failures--;
+        return -1;
+    }
+    return 0;
 }
 static int do_update(uint32_t size) {
     assert(size == FW_HEADER_SIZE + BODY_LEN);
@@ -367,23 +391,27 @@ KEY_ID ui_show_error(const char* title, const char* card, const char* message, c
     (void)title;
     (void)card;
     (void)center;
-    /* Nothing is checked, copied or cleared before the user answers. */
-    assert(signatures_checked == 0 && updates == 0 && cleared == 0);
+    /* Nothing is copied or cleared before the user answers, nor checked, except before
+       the timestamp is saved. */
+    assert(updates == 0 && cleared == 0);
+    assert(signatures_checked == (strstr(message, "save the firmware timestamp") ? 1 : 0));
     assert(right == &ICON_RETRY);
     last_left = left;
     snprintf(last_error, sizeof(last_error), "%s", message);
     errors++;
     return answer;
 }
+/* Only for a failed board hash write, which the update continues past. */
 KEY_ID ui_show_message(const char* title, const char* card, const char* message, const icon_t* left,
                        const icon_t* right, bool center) {
     (void)title;
     (void)card;
-    (void)message;
     (void)left;
     (void)right;
     (void)center;
-    abort();
+    assert(strstr(message, "firmware hash"));
+    messages++;
+    return KEY_RIGHT_SELECT;
 }
 void ui_ask_shutdown(void) { abort(); }
 void passport_reset(void) { abort(); }
@@ -392,7 +420,9 @@ void passport_reset(void) { abort(); }
 static void stage(void) {
     failed_body_reads = body_reads = se_failures = se_reads = 0;
     signatures_checked = updates = cleared = errors = 0;
-    installed_firmware_valid = 0;
+    installed_firmware_valid = board_hash_writes = board_hash_failures = timestamp_writes = 0;
+    timestamp_failures = messages = board_hash_unconfirmed = board_hash_committed = 0;
+    stored_timestamp_value = 1700000000;
     answer = KEY_RIGHT_SELECT;
     last_left = NULL;
     memset(spi, 0x55, HASH_LEN);
@@ -420,6 +450,8 @@ int main(void) {
     update_firmware();
     assert(updates == 1 && cleared == 1 && signatures_checked == 1);
     assert(body_reads == BODY_READS);
+    /* Recovery saves the update's timestamp, newer than the SE's, before installing. */
+    assert(timestamp_writes == 1 && board_hash_writes == 0);
 #ifdef PRODUCTION_BUILD
     assert(se_reads == 2 && errors == 1);
     assert(strstr(last_error, "update in progress"));
@@ -448,6 +480,64 @@ int main(void) {
     update_firmware();
     assert(errors == 1 && strstr(last_error, "Unable to read") && last_left == &ICON_CANCEL);
     assert(cleared == 1 && updates == 0 && signatures_checked == 0 && se_reads == 0);
+    assert(timestamp_writes == 0);
+
+    /* Recovery never lowers the SE's timestamp: one as new as the update's stays. */
+    stage();
+    stored_timestamp_value = STAGED_TIMESTAMP;
+    update_firmware();
+    assert(updates == 1 && cleared == 1 && errors == 0);
+#ifdef PRODUCTION_BUILD
+    assert(timestamp_writes == 0);
+#else
+    /* Without the production SE checks, nothing was read, so it's saved as on the normal path. */
+    assert(timestamp_writes == 1);
+#endif
+
+    /* Recovery that can't save the timestamp installs nothing, keeps the update and offers
+       Retry or Shut down. The retry saves it and installs. */
+    stage();
+    timestamp_failures = 1;
+    update_firmware();
+    assert(errors == 1 && strstr(last_error, "timestamp") && last_left == &ICON_SHUTDOWN);
+    assert(timestamp_writes == 2 && updates == 1 && cleared == 1);
+
+    /* The normal path: once the SE has the update's board hash, the installed firmware no
+       longer boots, so a failed timestamp write offers Retry or Shut down, never install. */
+    stage();
+    installed_firmware_valid = 1;
+    timestamp_failures = 1;
+    update_firmware();
+    assert(board_hash_writes == 1 && messages == 0);
+    assert(errors == 1 && strstr(last_error, "timestamp") && last_left == &ICON_SHUTDOWN);
+    assert(timestamp_writes == 2 && updates == 1 && cleared == 1);
+#ifdef PRODUCTION_BUILD
+    assert(se_reads == 1);
+#endif
+
+    /* If the board hash write failed too, the SE still holds the installed firmware's, so it
+       still boots and the timestamp write can't succeed: the user can cancel the update. */
+    stage();
+    installed_firmware_valid = 1;
+    board_hash_failures = 1;
+    timestamp_failures = 1000;
+    answer = KEY_LEFT_SELECT;
+    update_firmware();
+    assert(board_hash_writes == 1 && messages == 1);
+    assert(errors == 1 && strstr(last_error, "timestamp") && last_left == &ICON_CANCEL);
+    assert(timestamp_writes == 1 && updates == 0 && cleared == 1);
+
+    /* A board hash write that took effect but reported an error: the installed firmware
+       no longer verifies against the SE, so a failed timestamp write can't be cancelled.
+       Retry or Shut down only, and the retry saves the timestamp and installs. */
+    stage();
+    installed_firmware_valid = 1;
+    board_hash_unconfirmed = 1;
+    timestamp_failures = 1;
+    update_firmware();
+    assert(board_hash_writes == 1 && messages == 1);
+    assert(errors == 1 && strstr(last_error, "timestamp") && last_left == &ICON_SHUTDOWN);
+    assert(timestamp_writes == 2 && updates == 1 && cleared == 1);
     return 0;
 }
 """
