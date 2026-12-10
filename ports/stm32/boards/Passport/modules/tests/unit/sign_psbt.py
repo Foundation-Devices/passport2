@@ -5,7 +5,7 @@
 
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from styles.colors import HIGHLIGHT_TEXT_HEX
-from utils import escape_text, recolor, stylize_address
+from utils import b2a_hex, escape_text, recolor, stylize_address
 
 
 class MockChain:
@@ -62,8 +62,20 @@ assert assert_op_return_output(1, ' \n ', '200a20').endswith('\n200a20')
 assert assert_op_return_output(1, '\x00A', '0041').endswith('\n0041')
 assert assert_op_return_output(1, 'A\x00B', '410042').endswith('\n410042')
 assert assert_op_return_output(1, 'A\x00', '4100').endswith('\n4100')
-# One drawable character is enough to show the text itself.
-assert assert_op_return_output(1, 'a‘b').endswith('\na‘b')
+# Text is shown only when the font can draw all of it, line breaks aside.
+assert assert_op_return_output(1, 'two\nlines').endswith('\ntwo\nlines')
+assert assert_op_return_output(1, 'a b ~').endswith('\na b ~')
+# One character it can't draw would vanish, and could change what the message says,
+# so the bytes are shown instead.
+assert assert_op_return_output(1, 'a‘b', '61e2809862').endswith('\n61e2809862')
+assert assert_op_return_output(1, 'a\tb', '610962').endswith('\n610962')
+assert assert_op_return_output(1, 'a\r\nb', '610d0a62').endswith('\n610d0a62')
+assert assert_op_return_output(1, 'caf\u00e9', '636166c3a9').endswith('\n636166c3a9')
+# "NOT" in fullwidth letters would read as "I do approve sale of deed #77".
+fullwidth = 'I do \uff2e\uff2f\uff34 approve sale of deed #77'
+rendered = assert_op_return_output(1, fullwidth, b2a_hex(fullwidth.encode()).decode())
+assert rendered.endswith('\n' + b2a_hex(fullwidth.encode()).decode())
+assert 'approve' not in rendered
 
 amount_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
 message_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Message')
