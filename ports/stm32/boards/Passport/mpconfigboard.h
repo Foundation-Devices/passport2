@@ -20,7 +20,10 @@
 
 #ifndef MICROPY_PY_MACHINE
 #define MICROPY_PY_MACHINE          (1)
-#define MICROPY_PY_MACHINE_PULSE    (1)
+// Passport has no use for these, and each is code an attacker could reach.
+#define MICROPY_PY_MACHINE_PULSE    (0)
+#define MICROPY_PY_MACHINE_DHT_READINTO (0)
+#define MICROPY_PY_MACHINE_SOFTSPI  (0)
 #define MICROPY_PY_MACHINE_PIN_MAKE_NEW mp_pin_make_new
 #define MICROPY_PY_MACHINE_I2C      (0)
 #define MICROPY_PY_MACHINE_SPI      (1)

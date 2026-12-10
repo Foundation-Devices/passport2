@@ -30,6 +30,7 @@
 #include "py/mphal.h"
 #include "drivers/bus/spi.h"
 
+#if MICROPY_PY_MACHINE_SOFTSPI
 // Temporary support for legacy construction of SoftSPI via SPI type.
 #define MP_MACHINE_SPI_CHECK_FOR_LEGACY_SOFTSPI_CONSTRUCTION(n_args, n_kw, all_args) \
     do { \
@@ -42,6 +43,9 @@
             return mp_machine_soft_spi_type.make_new(&mp_machine_soft_spi_type, n_args, n_kw, all_args); \
         } \
     } while (0)
+#else
+#define MP_MACHINE_SPI_CHECK_FOR_LEGACY_SOFTSPI_CONSTRUCTION(n_args, n_kw, all_args)
+#endif
 
 // SPI protocol
 typedef struct _mp_machine_spi_p_t {

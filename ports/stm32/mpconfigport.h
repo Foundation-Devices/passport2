@@ -191,6 +191,10 @@
 #define MICROPY_PY_UTIMEQ           (1)
 #endif
 #define MICROPY_PY_LWIP_SOCK_RAW    (MICROPY_PY_LWIP)
+// Whether to provide pyb.dht_readinto
+#ifndef MICROPY_PY_MACHINE_DHT_READINTO
+#define MICROPY_PY_MACHINE_DHT_READINTO (1)
+#endif
 #ifndef MICROPY_PY_MACHINE
 #define MICROPY_PY_MACHINE          (1)
 #define MICROPY_PY_MACHINE_PULSE    (1)

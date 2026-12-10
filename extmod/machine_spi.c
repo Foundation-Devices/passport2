@@ -118,6 +118,8 @@ STATIC const mp_rom_map_elem_t machine_spi_locals_dict_table[] = {
 
 MP_DEFINE_CONST_DICT(mp_machine_spi_locals_dict, machine_spi_locals_dict_table);
 
+#if MICROPY_PY_MACHINE_SOFTSPI
+
 /******************************************************************************/
 // Implementation of soft SPI
 
@@ -257,5 +259,7 @@ const mp_obj_type_t mp_machine_soft_spi_type = {
     .protocol = &mp_machine_soft_spi_p,
     .locals_dict = (mp_obj_dict_t *)&mp_machine_spi_locals_dict,
 };
+
+#endif // MICROPY_PY_MACHINE_SOFTSPI
 
 #endif // MICROPY_PY_MACHINE_SPI
