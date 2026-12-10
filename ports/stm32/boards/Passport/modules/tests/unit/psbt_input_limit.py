@@ -13,7 +13,7 @@ import uasyncio as asyncio
 import common
 import constants
 from exceptions import FatalPSBTIssue
-from psbt import psbtInputProxy, psbtObject, TOO_MANY_INPUTS
+from psbt import psbtInputProxy, psbtObject, TOO_MANY_INPUTS, _spends_tap_script
 from serializations import CTxOut, ser_compact_size, ser_string
 
 
@@ -27,6 +27,16 @@ WITNESS_MAP = input_map(0x05, b'\x51\x21\x02' + b'\x33' * 32 + b'\x51\xae')
 # input. The other one is as long but has witness version 1, so it is one.
 P2WPKH_MAP = input_map(0x04, b'\x00\x14' + b'\x44' * 20)
 OTHER_22_BYTE_MAP = input_map(0x04, b'\x51\x14' + b'\x44' * 20)
+
+
+def tap_map(leaf_hashes=0, leaf_script=False):
+    # A Taproot derivation with this many leaf hashes, and maybe a leaf script.
+    derivation = (ser_compact_size(leaf_hashes) + b'\x55' * 32 * leaf_hashes +
+                  b'\x66' * 4 + pack('<I', 0x80000056))
+    fields = ser_string(b'\x16' + b'\x77' * 32) + ser_string(derivation)
+    if leaf_script:
+        fields += ser_string(b'\x15\xc0' + b'\x77' * 32) + ser_string(b'\x51\xc0')
+    return fields + b'\x00'
 
 
 def read(count, script=False, scripts=(), script_map=WITNESS_MAP):
@@ -73,6 +83,24 @@ def inputs_validated(count, scripts):
     return seen
 
 
+def tap_reads(script_map):
+    # Whether the input spends a script path, and the size of each read from flash
+    # that took.
+    inp = read(1, script=True, script_map=script_map).inputs[0]
+    sizes = []
+    original = psbtInputProxy.get
+
+    def get(inp, ref):
+        sizes.append(ref[1])
+        return original(inp, ref)
+
+    psbtInputProxy.get = get
+    try:
+        return _spends_tap_script(inp), sizes
+    finally:
+        psbtInputProxy.get = original
+
+
 assert TOO_MANY_INPUTS == ('This transaction has too many inputs for Passport to sign.\n\n'
                            'Split it into smaller transactions in your wallet coordinator and try again.')
 
@@ -100,6 +128,16 @@ try:
     validated(4, script=True, script_map=P2WPKH_MAP)
     assert refused(lambda: validated(4, script=True, script_map=OTHER_22_BYTE_MAP))
     validated(3, script=True, script_map=OTHER_22_BYTE_MAP)
+
+    # Taproot: a leaf script or a derivation with leaf hashes spends the script tree.
+    # One key and neither, as for BIP86, doesn't.
+    validated(4, script=True, script_map=tap_map())
+    assert refused(lambda: validated(4, script=True, script_map=tap_map(leaf_hashes=1)))
+    assert refused(lambda: validated(4, script=True, script_map=tap_map(leaf_script=True)))
+    validated(3, script=True, script_map=tap_map(leaf_hashes=2, leaf_script=True))
+    # Of a derivation, only its first byte, the count of leaf hashes, is read.
+    assert tap_reads(tap_map(leaf_hashes=2)) == (True, [1])
+    assert tap_reads(tap_map()) == (False, [1])
 finally:
     common.settings, constants.PSBT_MAX_INPUTS, constants.PSBT_MAX_SCRIPT_INPUTS = original
 

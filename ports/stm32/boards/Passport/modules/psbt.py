@@ -357,8 +357,13 @@ class psbtProxy:
             return None
         raise AttributeError(nm)
 
-    def parse(self, fd):
+    def parse(self, fd, check_keys=True):
         self.fd = fd
+        # BIP-174 refuses a map with a key twice: here the later value would replace
+        # the earlier one, while another reader could take the earlier. The keys seen
+        # are only kept while the map is read. Inputs are read again on every pass,
+        # and check only the first time.
+        seen = set() if check_keys else None
 
         while True:
             ks = deser_compact_size(fd)
@@ -370,6 +375,11 @@ class psbtProxy:
             key = fd.read(ks)
             vs = deser_compact_size(fd)
             assert vs is not None, 'eof'
+
+            if seen is not None:
+                if key in seen:
+                    raise FatalPSBTIssue('Duplicate key in PSBT')
+                seen.add(key)
 
             kt = key[0]
             # print('kt={}'.format(kt))
@@ -610,9 +620,11 @@ class psbtOutputProxy(psbtProxy):
 
         # - must match expected address for this output, coming from unsigned txn
         addr_type, addr_or_pubkey, is_segwit = txo.get_address()
+        is_taproot = addr_type == 'p2tr'
+        taproot_policy = active_policy and active_policy.context == 'tr' and is_taproot
 
-        if active_policy and not (active_policy.context == 'wsh' and
-                                  addr_type == 'p2sh' and is_segwit):
+        if active_policy and not taproot_policy and not (active_policy.context == 'wsh' and
+                                                         addr_type == 'p2sh' and is_segwit):
             # Owning a destination key does not preserve the policy's spending
             # conditions. Only an exact policy match may be hidden as change.
             self.is_change = False
@@ -623,7 +635,6 @@ class psbtOutputProxy(psbtProxy):
         # in PSBT_OUT_BIP32_DERIVATION. Only the map for this output's script can make
         # it change. One of our keys in the other map is fraud: the change check could
         # otherwise derive that key, while the output pays a different one.
-        is_taproot = addr_type == 'p2tr'
         if is_taproot:
             keys = {pubkey: path for pubkey, (path, _) in (self.tap_subpaths or {}).items()}
             other_paths = (self.subpaths or {}).values()
@@ -632,6 +643,31 @@ class psbtOutputProxy(psbtProxy):
             other_paths = [path for path, _ in (self.tap_subpaths or {}).values()]
         if any(path and path[0] in (my_xfp, swab32(my_xfp)) for path in other_paths):
             raise FraudulentChangeOutput(out_idx, CHANGE_WRONG_ACCOUNT_TYPE)
+
+        if taproot_policy:
+            if len(keys) == 1 and not any(hashes for _, hashes in self.tap_subpaths.values()):
+                # One key in no leaf is a single-key Taproot address, not one of the
+                # policy's: shown like any other output.
+                self.is_change = False
+                return
+            # A Taproot policy's own address: its derivations must describe exactly
+            # an address the policy derives, or it's fraud. Change is its change
+            # branch.
+            from policy_errors import WalletPolicyError
+            try:
+                import chains
+                derived = active_policy.match_taproot_change(
+                    self.tap_subpaths, txo.scriptPubKey,
+                    self.get(self.tap_internal_key) if self.tap_internal_key else None,
+                    self.get(self.tap_tree) if self.tap_tree else None,
+                    chains.current_chain(), my_xfp)
+            except (WalletPolicyError, ValueError, TypeError, KeyError) as exc:
+                raise FraudulentChangeOutput(
+                    out_idx, "Wallet policy change output does not match: %s" % exc)
+            self.policy_branch = derived.branch
+            self.policy_address_index = derived.index
+            self.is_change = derived.branch == 1
+            return
 
         if len(keys) == 1:
             # p2pk, p2pkh, p2wpkh, p2tr cases
@@ -738,6 +774,11 @@ class psbtOutputProxy(psbtProxy):
                     self.is_change = False
                     return
 
+                if is_segwit and not witness_script:
+                    # A P2WSH output pays the hash of its witness script, so only
+                    # that script, not a redeem script, can show what it pays.
+                    raise FatalPSBTIssue("Missing witness script for output #%d" % out_idx)
+
                 # redeem script must be exactly what we expect
                 # - pubkeys will be reconstructed from derived paths here
                 # - BIP45, BIP67 rules applied
@@ -832,9 +873,9 @@ _F_FULLY_SIGNED = const(0x01)
 _F_SEGWIT = const(0x02)
 _F_MULTISIG = const(0x04)
 _F_P2SH = const(0x08)
-_F_KEY = const(0x10)            # required_key is set
+_F_KEY = const(0x10)            # required_key is set (see _InputTable.set_key)
 _F_KEY_SET = const(0x20)        # ... and is a set of keys
-_F_KEY_OTHER = const(0x40)      # ... and is kept in _InputTable.other_keys
+_F_TAPROOT = const(0x40)        # spends a Taproot output
 _F_AMOUNT_PROVEN = const(0x80)  # amount bound to its outpoint (see consider_inputs)
 
 # Key bits index the input's derivation keys in the order they appear in the PSBT.
@@ -852,6 +893,9 @@ _records_lent = 0
 _SIG_ONE = const(1)             # added_sig: (pubkey, signature)
 _SIG_MANY = const(2)            # added_sigs: {pubkey: signature}
 _SIG_TAP = const(3)             # tap_key_sig
+# A Taproot wallet policy's signatures: (b'', key path signature) and
+# (x-only key + leaf hash, script path signature).
+_SIG_TAP_POLICY = const(4)
 
 
 def _get_uint(buf, off, size):
@@ -877,6 +921,15 @@ def _flag(bit):
 def _is_p2wpkh(redeem_script):
     # Witness version 0 and a 20-byte push: P2WPKH nested in P2SH.
     return len(redeem_script) == 22 and redeem_script[0] == 0 and redeem_script[1] == 20
+
+
+def _spends_tap_script(inp):
+    # A leaf script, or a derivation with leaf hashes, before validate() parses them.
+    # A derivation's value starts with its count of leaf hashes. Only that byte is
+    # read: the whole value may not fit in the heap that is left.
+    return bool(inp.tap_leaf_scripts) or any(
+        inp.get((pos, min(size, 1))) not in (b'', b'\x00')
+        for pos, size in inp.tap_subpaths.values())
 
 
 class _SigStore:
@@ -927,12 +980,18 @@ class _FlashSigStore:
     # nothing else uses while signing, so signatures take no heap at all. A reference
     # is the entry's offset. Signatures aren't secret, and one changed in flash only
     # makes the transaction invalid.
-    def __init__(self, count):
+    def __init__(self, count, extra=0):
         from sffile import SFFile
-        from public_constants import TXN_OUTPUT_OFFSET
+        from public_constants import TXN_OUTPUT_OFFSET, MAX_TXN_LEN
         # Room for one entry per input: two keys and two signatures at most each
-        # for the common cases; add() fails cleanly if it runs out.
-        self.fd = SFFile(TXN_OUTPUT_OFFSET, max_size=count * 220 + 256)
+        # for the common cases, plus extra for the Taproot policy inputs that need
+        # more; add() fails cleanly if it runs out.
+        size = count * 220 + 256 + extra
+        if size > MAX_TXN_LEN:
+            # Past the outgoing half of the PSBT area.
+            raise FatalPSBTIssue('This transaction needs more signatures than Passport can hold. '
+                                 'Spend fewer inputs at once.')
+        self.fd = SFFile(TXN_OUTPUT_OFFSET, max_size=size)
 
     async def erase(self):
         await self.fd.erase()
@@ -1065,8 +1124,9 @@ class _InputTable:
         flags = buf[off + _REC_FLAGS]
         if not flags & _F_KEY:
             return None
-        if flags & _F_KEY_OTHER:
-            return self.other_keys[idx]
+        other = self.other_keys.get(idx)
+        if other is not None:
+            return other
         bits = unpack_from('<H', buf, off + _REC_KEYS)[0]
         keys = [inp._key_order[i] for i in range(_MAX_KEY_BITS) if bits & (1 << i)]
         if flags & _F_KEY_SET:
@@ -1075,7 +1135,7 @@ class _InputTable:
 
     def set_key(self, idx, value, inp):
         buf, off = self._rec(idx)
-        flags = buf[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET | _F_KEY_OTHER)
+        flags = buf[off + _REC_FLAGS] & ~(_F_KEY | _F_KEY_SET)
         self.other_keys.pop(idx, None)
         bits = 0
         if value is not None:
@@ -1090,7 +1150,6 @@ class _InputTable:
                     i = _MAX_KEY_BITS
                 if i >= _MAX_KEY_BITS:
                     # Not one of the input's first 16 derivation keys: keep it as is.
-                    flags |= _F_KEY_OTHER
                     self.other_keys[idx] = value
                     bits = 0
                     break
@@ -1141,6 +1200,7 @@ class psbtInputProxy(psbtProxy):
     is_segwit = _flag(_F_SEGWIT)
     is_multisig = _flag(_F_MULTISIG)
     is_p2sh = _flag(_F_P2SH)
+    is_taproot = _flag(_F_TAPROOT)
     amount_proven = _flag(_F_AMOUNT_PROVEN)
 
     def __init__(self, fd, idx, table=None):
@@ -1156,14 +1216,14 @@ class psbtInputProxy(psbtProxy):
         self._tbl = table
         self._idx = idx
 
-        self.parse(fd)
+        self.parse(fd, check_keys=not table.validated)
 
         if table.validated:
             # Parsed again for a later pass: redo what validate() derives from the
             # PSBT itself, which isn't stored.
             self.parse_subpaths(table.my_xfp)
             if self.sighash is None:
-                self.sighash = SIGHASH_DEFAULT if len(self.tap_subpaths) > 0 else SIGHASH_ALL
+                self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
     @property
     def amount(self):
@@ -1209,9 +1269,14 @@ class psbtInputProxy(psbtProxy):
 
     @property
     def added_tap_sig(self):
-        # The key path signature we added, not one the PSBT came with
+        # The key path signature we added, not one the PSBT came with. A policy's plan
+        # keeps it under an empty key, beside its script path ones.
         kind, items = self._tbl.get_sig(self._idx)
-        return items[0][1] if kind == _SIG_TAP else None
+        if kind in (_SIG_TAP, _SIG_TAP_POLICY):
+            for key, sig in items:
+                if not key:
+                    return sig
+        return None
 
     @property
     def tap_key_sig(self):
@@ -1221,6 +1286,20 @@ class psbtInputProxy(psbtProxy):
     @tap_key_sig.setter
     def tap_key_sig(self, value):
         self._tbl.set_sig(self._idx, _SIG_TAP, [(b'', value)])
+
+    @property
+    def added_tap_script_sigs(self):
+        # The script path signatures we added for a Taproot wallet policy, by x-only
+        # key and leaf hash.
+        kind, items = self._tbl.get_sig(self._idx)
+        if kind != _SIG_TAP_POLICY:
+            return {}
+        return {key: sig for key, sig in items if key}
+
+    def set_taproot_policy_sigs(self, key_sig, script_sigs):
+        items = [(b'', key_sig)] if key_sig else []
+        items.extend(script_sigs)
+        self._tbl.set_sig(self._idx, _SIG_TAP_POLICY, items)
 
     def validate(self, idx, txin, my_xfp):
         # Validate this txn input: given deserialized CTxIn and maybe witness
@@ -1236,18 +1315,27 @@ class psbtInputProxy(psbtProxy):
         # rework the pubkey => subpath mapping
         self.parse_subpaths(my_xfp)
 
-        # sighash, but we're probably going to ignore anyway.
-        is_taproot = len(self.tap_subpaths) > 0
+        # Whether the input is Taproot comes from the output it spends, never from the
+        # fields the PSBT gives: its sighash types, digest and signature follow from
+        # it. BIP-371's Taproot fields belong on Taproot inputs only. Without a UTXO,
+        # consider_inputs() refuses the PSBT.
+        utxo = self.get_utxo(txin.prevout.n) if self.has_utxo() else None
+        self.is_taproot = utxo is not None and utxo.is_p2tr()
+        if utxo is not None and not self.is_taproot and (
+                self.tap_subpaths or self.tap_leaf_scripts or self.tap_script_sigs or
+                self.tap_internal_key or self.tap_merkle_root or self._tap_key_sig_raw):
+            raise FatalPSBTIssue("Input #%d: Taproot fields for a UTXO that isn't Taproot" % idx)
+        del utxo
 
         if self.sighash is None:
             # Taproot PSBTs can be built with no explicit sighash
-            self.sighash = SIGHASH_DEFAULT if is_taproot else SIGHASH_ALL
+            self.sighash = SIGHASH_DEFAULT if self.is_taproot else SIGHASH_ALL
 
         # Which types are supported depends on how this input gets signed.
         # SIGHASH_DEFAULT only exists for taproot (BIP-341); elsewhere zero is not a
         # defined hash type, so the signers below have nothing to do with it.
         # - someday we will expand to other types, but not yet
-        supported = VALID_SIGHASHES if is_taproot else (SIGHASH_ALL,)
+        supported = VALID_SIGHASHES if self.is_taproot else (SIGHASH_ALL,)
 
         if self.sighash not in supported:
             raise FatalPSBTIssue('Input #%d: unsupported sighash type %d' % (idx, self.sighash))
@@ -1259,9 +1347,9 @@ class psbtInputProxy(psbtProxy):
         # - could consider structure of MofN in p2sh cases
         num_subpaths = len(self.subpaths)
 
-        if len(self.tap_subpaths) > 0:
+        if self.is_taproot:
             # For key-path taproot signing, presence of tap_key_sig means the input is signed.
-            self.fully_signed = self.tap_key_sig is not None
+            self.fully_signed = self._tap_key_sig_raw is not None
         elif num_subpaths > 0:
             self.fully_signed = len(self.part_sig) >= num_subpaths
         else:
@@ -1419,6 +1507,36 @@ class psbtInputProxy(psbtProxy):
 
         return addr_type, addr, addr_is_segwit, redeem_script, script_sig, script_code, flags
 
+    def _match_policy(self, my_idx, my_xfp, psbt, context, make_plan):
+        # Whether this input belongs to exactly one registered policy of this script
+        # type, which becomes the active one, and the plan make_plan() returns for
+        # it. A policy matches only if make_plan() doesn't raise.
+        from common import settings
+        if not settings.get('wallet_policies', []):
+            return False, None
+        from wallet_policy import WalletPolicyRegistry
+        matches = []
+        for policy in WalletPolicyRegistry(settings).iter_policies(xfp2str(my_xfp).lower()):
+            if policy.context != context:
+                continue
+            try:
+                matches.append((policy, make_plan(policy)))
+            except MemoryError:
+                raise
+            except Exception:
+                pass
+        if len(matches) > 1:
+            raise FatalPSBTIssue('Input #%d matches multiple wallet policies' % my_idx)
+        if not matches:
+            return False, None
+        policy, plan = matches[0]
+        if psbt.active_multisig:
+            raise FatalPSBTIssue('Cannot mix registered wallet policy and legacy multisig inputs')
+        if psbt.active_policy and psbt.active_policy.policy_id != policy.policy_id:
+            raise FatalPSBTIssue('Cannot sign inputs from multiple wallet policies')
+        psbt.active_policy = policy
+        return True, plan
+
     def signing_scripts(self, utxo, my_idx):
         # scriptSig and scriptCode for signing, rebuilt from the bytes that were
         # validated. The script type has to come out as validation stored it.
@@ -1430,10 +1548,16 @@ class psbtInputProxy(psbtProxy):
         return script_sig, script_code
 
     def takes_given_sig(self, utxo):
-        # Whether finalize() can put the one signature this input came with into the
-        # final transaction, as it puts ours: one key, the one a P2PKH, P2WPKH or
-        # P2SH-P2WPKH UTXO pays. Sets the script type finalize() reads for it.
-        if self.tap_subpaths or len(self.part_sig) != 1:
+        # Whether finalize() can put the signature this input came with into the final
+        # transaction, as it puts ours. Taproot: a key path signature on a P2TR UTXO,
+        # whose derivations say whose key it is. Otherwise one key, the one a P2PKH,
+        # P2WPKH or P2SH-P2WPKH UTXO pays. Sets the script type finalize() reads for it.
+        if self.tap_subpaths:
+            if self._tap_key_sig_raw is None or utxo.get_address()[0] != 'p2tr':
+                return False
+            self.is_segwit = True
+            return True
+        if len(self.part_sig) != 1:
             return False
         pubkey = next(iter(self.part_sig))
         # P2WPKH is reported as 'p2pkh', with is_segwit set.
@@ -1523,53 +1647,49 @@ class psbtInputProxy(psbtProxy):
 
         elif addr_type == 'p2tr':
             # input is an x-only public key or merkle tree root
-            if len(self.tap_subpaths) == 1:  # No script path
-                subpath = list(self.tap_subpaths.items())[0]
-                pubkey, (path, tap_hashes) = subpath
-                tweaked_pubkey = output_script(pubkey, None)[2:] if not tap_hashes else None
-                if not self.tap_leaf_scripts and path and path[0] == my_xfp and \
-                        tweaked_pubkey == addr_or_pubkey:
+            script_path = self.tap_leaf_scripts or any(hashes for _, hashes in self.tap_subpaths.values())
+            if len(self.tap_subpaths) == 1 and not script_path:
+                # BIP86 single-sig: one key and no script tree.
+                pubkey, (path, _) = list(self.tap_subpaths.items())[0]
+                if path and path[0] == my_xfp and output_script(pubkey, None)[2:] == addr_or_pubkey:
                     which_key = pubkey
 
-            if self.tap_leaf_scripts or any(hashes for _, hashes in self.tap_subpaths.values()):
-                raise FatalPSBTIssue('Taproot script-path signing is not supported')
+            if which_key is None:
+                # Only an exact match of its BIP371 fields belongs to a policy. A
+                # policy's input that needs only other signers has no plan, and is
+                # left to them.
+                import chains
+                leaf_scripts = {bytes(block): self.get(ref) for block, ref in self.tap_leaf_scripts.items()}
+                internal_key = self.get(self.tap_internal_key) if self.tap_internal_key else None
+                merkle_root = self.get(self.tap_merkle_root) if self.tap_merkle_root else None
+                # The plan leaves out the script path signatures given already. With
+                # a key path one, the input is fully signed and never gets here.
+                matched_policy, plan = self._match_policy(
+                    my_idx, my_xfp, psbt, 'tr', lambda policy: policy.make_taproot_spend_plan(
+                        my_idx, self.tap_subpaths, leaf_scripts, internal_key, merkle_root,
+                        utxo.scriptPubKey, chains.current_chain(), my_xfp, self.sighash,
+                        self.tap_script_sigs))
+                if plan is not None:
+                    self.policy_spend_plan = plan
+                    which_key = set(xonly for _, xonly, _ in plan.targets)
+                elif script_path and not matched_policy:
+                    raise FatalPSBTIssue(
+                        'Taproot script-path signing is not supported without a registered wallet policy')
 
         if addr_is_segwit and self.witness_script and self.is_multisig and which_key:
             # Native P2WSH registered policies are matched before the legacy
             # CHECKMULTISIG disassembler.  Only an immutable SpendPlan crosses
             # from policy parsing into the signing task.
-            from common import settings
-            policy_records = settings.get('wallet_policies', [])
-            if policy_records:
-                from wallet_policy import WalletPolicyRegistry
-                import chains
-                matches = []
-                for policy in WalletPolicyRegistry(settings).iter_policies(xfp2str(my_xfp).lower()):
-                    try:
-                        plan = policy.make_spend_plan(
-                            my_idx, self.subpaths, utxo.scriptPubKey,
-                            redeem_script, chains.current_chain(), my_xfp,
-                            self.sighash)
-                        matches.append((policy, plan))
-                    except MemoryError:
-                        raise
-                    except Exception:
-                        pass
-                if len(matches) > 1:
-                    raise FatalPSBTIssue('Input #%d matches multiple wallet policies' % my_idx)
-                if matches:
-                    policy, plan = matches[0]
-                    if psbt.active_multisig:
-                        raise FatalPSBTIssue('Cannot mix registered wallet policy and legacy multisig inputs')
-                    if psbt.active_policy and psbt.active_policy.policy_id != policy.policy_id:
-                        raise FatalPSBTIssue('Cannot sign inputs from multiple wallet policies')
-                    psbt.active_policy = policy
-                    self.policy_spend_plan = plan
-                    unsigned_keys = set(plan.expected_pubkeys) - set(self.part_sig)
-                    which_key = unsigned_keys or None
-                    matched_policy = True
-
-            if not matched_policy:
+            import chains
+            matched_policy, plan = self._match_policy(
+                my_idx, my_xfp, psbt, 'wsh', lambda policy: policy.make_spend_plan(
+                    my_idx, self.subpaths, utxo.scriptPubKey, redeem_script,
+                    chains.current_chain(), my_xfp, self.sighash))
+            if matched_policy:
+                self.policy_spend_plan = plan
+                unsigned_keys = set(plan.expected_pubkeys) - set(self.part_sig)
+                which_key = unsigned_keys or None
+            else:
                 from opcodes import OP_CHECKMULTISIG
                 if not redeem_script or redeem_script[-1] != OP_CHECKMULTISIG:
                     raise FatalPSBTIssue('Unknown registered wallet policy for input #%d' % my_idx)
@@ -1624,13 +1744,20 @@ class psbtInputProxy(psbtProxy):
 
         node = None
         try:
-            if self.is_multisig:
+            plan = self.policy_spend_plan
+            taproot_policy = plan is not None and plan.script_context == 'p2tr'
+            if self.is_multisig or taproot_policy:
                 # The fingerprint is only a hint. Derive each candidate to prove
                 # that Passport owns one of the public keys required by the script.
                 for which_key in self.required_key:
-                    node = derive_from_parent(sv, self.subpaths[which_key], parents)
-                    if node.public_key() == which_key:
-                        return node, which_key
+                    if taproot_policy:
+                        node = derive_from_parent(sv, self.tap_subpaths[which_key][0], parents)
+                        if node.public_key()[1:] == which_key:
+                            return node, which_key
+                    else:
+                        node = derive_from_parent(sv, self.subpaths[which_key], parents)
+                        if node.public_key() == which_key:
+                            return node, which_key
                     # Not the key this input needs.
                     stash.blank_object(node)
                     node = None
@@ -1690,6 +1817,10 @@ class psbtInputProxy(psbtProxy):
         elif kt == PSBT_IN_SIGHASH_TYPE:
             self.sighash = unpack('<I', val)[0]
         elif kt == PSBT_IN_TAP_KEY_SIG:
+            # BIP371: a Schnorr signature, with or without its sighash byte. The final
+            # transaction copies it, so a value of any other length is refused here.
+            if val[1] not in (64, 65):
+                raise FatalPSBTIssue('Input #%d: invalid Taproot key signature' % self._idx)
             self._tap_key_sig_raw = val
         elif kt == PSBT_IN_TAP_SCRIPT_SIG:
             self._map('tap_script_sigs')[key[1:]] = val
@@ -1753,6 +1884,10 @@ class psbtInputProxy(psbtProxy):
 
         for k in self.tap_script_sigs:
             wr(PSBT_IN_TAP_SCRIPT_SIG, self.tap_script_sigs[k], k)
+        added_script_sigs = self.added_tap_script_sigs
+        for k in added_script_sigs:
+            if k not in self.tap_script_sigs:
+                wr(PSBT_IN_TAP_SCRIPT_SIG, added_script_sigs[k], k)
 
         for control_block in self.tap_leaf_scripts:
             wr(PSBT_IN_TAP_LEAF_SCRIPT, self.tap_leaf_scripts[control_block],
@@ -1839,8 +1974,6 @@ class psbtObject(psbtProxy):
         elif kt == PSBT_GLOBAL_VERSION:
             if len(key) != 1 or val[1] != 4:
                 raise FatalPSBTIssue('Invalid PSBT version field')
-            if self.psbt_version is not None:
-                raise FatalPSBTIssue('Duplicate PSBT version field')
             # BIP174: no key data and exactly four little-endian version bytes.
             # This parser supports only v0, whether explicit or omitted.
             if self.get(val) != b'\x00\x00\x00\x00':
@@ -1968,7 +2101,13 @@ class psbtObject(psbtProxy):
         # read from SPI flash itself: tests read theirs from memory.
         from sffile import SFFile
         if isinstance(self.inputs, _InputTable) and isinstance(self.fd, SFFile):
-            sigs = _FlashSigStore(self.num_inputs)
+            # A Taproot policy input can need a signature for its key path and for
+            # each leaf: count what its plan needs beyond the usual entry.
+            extra = 0
+            for plan in self.inputs.plans.values():
+                if getattr(plan, 'script_context', None) == 'p2tr':
+                    extra += 2 + sum(68 + (64 if leaf else 0) for _, _, leaf in plan.targets)
+            sigs = _FlashSigStore(self.num_inputs, extra)
             await sigs.erase()
             self.inputs.sigs = sigs
 
@@ -2085,12 +2224,13 @@ class psbtObject(psbtProxy):
             if idx % _GC_EVERY == 0:
                 gc.collect()
             inp = self.inputs[idx]
-            # Spends a script: a witness script, or a redeem script other than P2WPKH's,
-            # by the rule signing uses. Only one of 22 bytes can be P2WPKH's, so only
-            # those are read.
+            # Spends a script: a witness script, a redeem script other than P2WPKH's,
+            # or a Taproot script tree, by the rules signing uses. Only one redeem
+            # script of 22 bytes can be P2WPKH's, so only those are read.
             redeem = inp.redeem_script
             if over_script_cap and (inp.witness_script or (redeem and (
-                    redeem[1] != 22 or not _is_p2wpkh(inp.get(redeem))))):
+                    redeem[1] != 22 or not _is_p2wpkh(inp.get(redeem)))) or
+                    _spends_tap_script(inp)):
                 raise FatalPSBTIssue(TOO_MANY_INPUTS)
             inp.validate(idx, txin, self.my_xfp)
             del inp
@@ -2750,7 +2890,7 @@ class psbtObject(psbtProxy):
         return trezorcrypto.sha256(rv.digest()).digest()
 
     def make_txn_taproot_sighash(self, input_idx, sighash_type, annex=None,
-                                 ext_flag=0):
+                                 leaf_hash=None):
         # Implement BIP 341 hashing algo for signature of segwit programs.
         # see <https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki#signature-validation-rules>
 
@@ -2761,7 +2901,8 @@ class psbtObject(psbtProxy):
         # its leading hash_type byte below, and taproot_sign_key() appends it to the
         # signature for anything but SIGHASH_DEFAULT (BIP-341)
         assert sighash_type in VALID_SIGHASHES, 'Unsupported sighash type for taproot input'
-        assert ext_flag == 0, 'Taproot script-path signing is not supported'
+        # A script path signature (BIP342) commits to the leaf being spent.
+        ext_flag = 0 if leaf_hash is None else 1
 
         if self.tap_hashPrevouts is None:
             # First time thru, we'll need to hash up this stuff.
@@ -2813,13 +2954,20 @@ class psbtObject(psbtProxy):
         if annex is not None:
             data += trezorcrypto.sha256(ser_string(annex)).digest()
 
+        if leaf_hash is not None:
+            # The leaf, key version 0, and no OP_CODESEPARATOR executed (BIP342).
+            assert len(leaf_hash) == 32, 'Taproot leaf hash'
+            data += leaf_hash + b'\x00' + b'\xff\xff\xff\xff'
+
         fd.seek(old_pos)
         return tagged_hash('TapSighash', bytes([0]) + data)
 
     def is_complete(self):
         # Are all the inputs (now) signed? Each counts once: given signed, if finalize()
         # can put its signature in, or signed by us now. Any other given signature, even
-        # a Taproot one with no derivation, leaves the PSBT for the coordinator.
+        # a Taproot one with no derivation, leaves the PSBT for the coordinator. Of our
+        # Taproot signatures, only a key path one completes an input: script path ones
+        # leave it for the coordinator to finalize.
         for idx, inp in enumerate(self.inputs):
             if inp.is_multisig:
                 # but we can't combine/finalize multisig stuff, so will never't be 'final'
@@ -2926,12 +3074,13 @@ class psbtObject(psbtProxy):
                     assert not wit.scriptWitness.stack, 'replacing non-empty?'
                     assert not inp.is_multisig, 'Multisig PSBT combine not supported'
 
-                    if inp.added_sig or given:
+                    if inp.added_sig or (given and not inp.tap_subpaths):
                         pubkey, der_sig = inp.added_sig or inp.given_sig()
                         assert pubkey[0] in {0x02, 0x03} and len(pubkey) == 33, "bad v0 pubkey"
                         wit.scriptWitness.stack = [der_sig, pubkey]
                     else:
-                        wit.scriptWitness.stack = [inp.added_tap_sig]
+                        # A Taproot key path: the signature alone, ours or the one given
+                        wit.scriptWitness.stack = [inp.added_tap_sig or inp.get(inp._tap_key_sig_raw)]
 
                 fd.write(wit.serialize())
 

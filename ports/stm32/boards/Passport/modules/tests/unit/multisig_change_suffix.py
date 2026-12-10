@@ -6,11 +6,13 @@
 # - that suffix <0;1>/index, or cosigner/<0;1>/index for BIP45 with one of the wallet's
 #   cosigners or the shared one, or the output shows as a payment for the user to review
 #   instead of hiding as change;
-# - either way, the script must be the one the output pays, or the output is refused.
+# - either way, the script must be the one the output pays, or the output is refused;
+#   for P2WSH, that is its witness script.
 # Inputs still accept any suffix: they spend what's already there.
 
 import trezorcrypto
-from exceptions import FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS, CHANGE_MULTISIG_SETUP_MISMATCH
+from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
+                        CHANGE_MULTISIG_SETUP_MISMATCH)
 from multisig_wallet import MultisigWallet
 from psbt import psbtObject, psbtOutputProxy
 from serializations import CTxOut, hash160
@@ -181,5 +183,16 @@ for account, same in ((BIP48, [1, 7]), (BIP45, [0, 1, 7])):
         output = Output(account, [same, odd, same])
         assert refused(CHANGE_MULTISIG_SETUP_MISMATCH, lambda: output.validate(0, output.txo, MY_XFP, wallet))
         assert wallet.validate_script(output.script, subpaths=output.subpaths) is None
+
+# A P2WSH output whose script is given only as a redeem script is refused for the
+# missing witness script, rather than failing while hashing it.
+output = Output(BIP48, [[1, 7]] * 3)
+output.redeem_script, output.witness_script = output.witness_script, None
+try:
+    output.validate(0, output.txo, MY_XFP, Wallet(BIP48))
+except FatalPSBTIssue as exc:
+    assert exc.args[0] == 'Missing witness script for output #0', exc.args[0]
+else:
+    raise AssertionError('P2WSH change without its witness script accepted')
 
 return_value.write(b'OK')

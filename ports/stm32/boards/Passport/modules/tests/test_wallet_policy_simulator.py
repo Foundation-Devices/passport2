@@ -16,6 +16,11 @@ def test_taproot_script_path_rejection_and_bip86_signing_in_micropython(exec_fil
     exec_file(script)
 
 
+def test_taproot_policy_signs_its_leaves_in_micropython(exec_file):
+    script = Path(__file__).parent / 'unit' / 'wallet_policy_taproot_signing.py'
+    exec_file(script)
+
+
 def test_registered_policy_qr_backup_renders_and_returns(simulator):
     tests = Path(__file__).parent
     descriptor = (tests / 'host/fixtures/liana-multisig-policy.txt').read_text()
