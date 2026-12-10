@@ -4,25 +4,54 @@
 # insert_microsd_page.py
 
 import lvgl as lv
+import pyb
 from pages import StatusPage
 from styles.colors import DEFAULT_LARGE_ICON_COLOR
 import microns
 
+INSERT_TEXT = 'Please insert a\nmicroSD card.'
+UNREADABLE_TEXT = "Passport can't read this microSD card.\n\nUse a card formatted as FAT32, then try again."
+
 
 class InsertMicroSDPage(StatusPage):
-    def __init__(self, text=None, card_header={'title': 'No microSD'},
+    def __init__(self, text=None, card_header=None,
                  statusbar=None, left_micron=microns.Back, right_micron=microns.Retry):
-        if text is None:
-            text = 'Please insert a\nmicroSD card.'
+        # Unless the caller gives its own, the text and header follow the slot.
+        self.slot_text = text is None
+        self.slot_header = card_header is None
+        slot_text, slot_header = self.slot_message()
 
         super().__init__(
-            text=text,
+            text=slot_text if self.slot_text else text,
             icon=lv.LARGE_ICON_MICROSD,
             icon_color=DEFAULT_LARGE_ICON_COLOR,
-            card_header=card_header,
+            card_header=slot_header if self.slot_header else card_header,
             statusbar=statusbar,
             left_micron=left_micron,
             right_micron=right_micron)
+
+    @staticmethod
+    def slot_message():
+        # Flows show this page when the card can't be used. With a card in the slot,
+        # that means Passport couldn't mount it: it isn't FAT, like an exFAT card.
+        if pyb.SDCard().present():
+            return UNREADABLE_TEXT, {'title': 'Unreadable microSD'}
+        return INSERT_TEXT, {'title': 'No microSD'}
+
+    def on_card_change(self, usable):
+        # A card was inserted or removed while the page is open. A card Passport can
+        # mount resumes the flow. Otherwise the page says why it can't go on: the card
+        # inserted can't be read, or the slot is empty again.
+        if not usable:
+            import common
+
+            text, card_header = self.slot_message()
+            if self.slot_text and text != self.text:
+                self.set_text(text)
+            if self.slot_header:
+                # Not kept as prev_card_header: leaving the page restores the header it found.
+                common.ui.set_card_header(**card_header)
+        return usable
 
     async def show(self):
         from utils import show_page_with_sd_card
@@ -32,10 +61,8 @@ class InsertMicroSDPage(StatusPage):
         def on_sd_card_change(sd_card_present):
             # Treat SD card being inserted as success.
             nonlocal result
-            if sd_card_present:
-                result = True
-
-            return sd_card_present
+            result = self.on_card_change(sd_card_present)
+            return result
 
         async def on_result(res):
             nonlocal result
