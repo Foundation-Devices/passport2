@@ -3,7 +3,8 @@
 #
 
 import lvgl as lv
-from styles.colors import FD_BLUE, TEXT_GREY, VERY_LIGHT_GREY, WHITE, RED
+import passport
+from styles.colors import BLACK, FD_BLUE, TEXT_GREY, VERY_LIGHT_GREY, WHITE, RED
 from styles.local_style import LocalStyle
 from styles.style import Stylize
 from .view import View
@@ -34,6 +35,33 @@ PALETTE_WHITE = 0
 PALETTE_BLACK = 1
 PALETTE_DARK_GREY = 2
 PALETTE_FD_BLUE = 3
+
+
+def key_colors(pressed, released, is_color):
+    '''Returns (border_width, border_color, bg_color, text_color) for a key that has
+       been pressed and released the given number of times.'''
+    if is_color:
+        if pressed == 0:
+            border = (1, TEXT_GREY)
+        elif pressed % 2 == 1:
+            border = (3, FD_BLUE)
+        else:
+            border = (3, RED)
+
+        if released == 0:
+            return border + (VERY_LIGHT_GREY, TEXT_GREY)
+        elif released % 2 == 1:
+            return border + (LIGHT_BLUE, WHITE)
+        return border + (LIGHT_PINK, WHITE)
+
+    # The mono palette maps the greys above to black, which hid the counts on black
+    # keys. Here each release inverts the key, the text and border always contrast
+    # with it, and each press toggles the border width.
+    if released % 2 == 1:
+        bg_color, text_color = BLACK, WHITE
+    else:
+        bg_color, text_color = WHITE, BLACK
+    return (3 if pressed % 2 == 1 else 1, text_color, bg_color, text_color)
 
 
 class Keypad(View):
@@ -93,12 +121,14 @@ class Keypad(View):
         key_frame.set_pos(key_x, key_y)
         key_frame.set_no_scroll()
 
+        border_width, border_color, bg_color, text_color = key_colors(0, 0, passport.IS_COLOR)
+
         # Default style
         with Stylize(key_frame) as frame:
             frame.radius(4)
-            frame.border_width(1)
-            frame.border_color(TEXT_GREY)
-            frame.bg_color(VERY_LIGHT_GREY)
+            frame.border_width(border_width)
+            frame.border_color(border_color)
+            frame.bg_color(bg_color)
 
         if key == '#':
             label = '##'
@@ -106,7 +136,7 @@ class Keypad(View):
             label = key
 
         label = "{}: {}".format(label, self.key_state[key]['released'])
-        key_label = Label(text=label, color=TEXT_GREY)
+        key_label = Label(text=label, color=text_color)
         with Stylize(key_label) as label:
             label.align(lv.ALIGN.CENTER)
             label.text_align(lv.TEXT_ALIGN.CENTER)
@@ -123,29 +153,15 @@ class Keypad(View):
     def update_key(self, key):
         key_state = self.key_state[key]
         if key_state is not None:
+            border_width, border_color, bg_color, text_color = key_colors(
+                key_state.get('pressed'), key_state.get('released'), passport.IS_COLOR)
+
             key_frame = key_state.get('frame')
             if key_frame is not None:
-                pressed_count = key_state.get('pressed')
-                released_count = key_state.get('released')
                 with LocalStyle(key_frame) as style:
-                    # Border styling based on pressed count
-                    if pressed_count == 0:
-                        style.border_width(1)
-                        style.border_color(TEXT_GREY)
-                    elif pressed_count % 2 == 1:  # odd
-                        style.border_width(3)
-                        style.border_color(FD_BLUE)
-                    else:  # even and > 0
-                        style.border_width(3)
-                        style.border_color(RED)
-
-                    # Background styling based on released count
-                    if released_count == 0:
-                        style.bg_color(VERY_LIGHT_GREY)
-                    elif released_count % 2 == 1:  # odd
-                        style.bg_color(LIGHT_BLUE)
-                    else:  # even and > 0
-                        style.bg_color(LIGHT_PINK)
+                    style.border_width(border_width)
+                    style.border_color(border_color)
+                    style.bg_color(bg_color)
 
             key_label = key_state.get('label')
             if key_label is not None:
@@ -160,11 +176,7 @@ class Keypad(View):
                 key_label.set_text(label)
 
                 with LocalStyle(key_label) as style:
-                    # Adjust text color based on background
-                    if released_count == 0:
-                        style.text_color(TEXT_GREY)
-                    else:
-                        style.text_color(WHITE)
+                    style.text_color(text_color)
 
     def should_finish(self):
         all_were_pressed = True

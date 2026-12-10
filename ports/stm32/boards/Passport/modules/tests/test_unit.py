@@ -290,3 +290,7 @@ def test_insert_microsd_page(test):
 
 def test_file_picker_card_change(test):
     assert test('file_picker_card_change.py') == b'OK'
+
+
+def test_keypad_key_colors(test):
+    assert test('keypad_key_colors.py') == b'OK'
