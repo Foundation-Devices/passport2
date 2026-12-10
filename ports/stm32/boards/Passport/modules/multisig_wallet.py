@@ -16,7 +16,7 @@ import ustruct
 import ure
 import tcc
 from ubinascii import hexlify as b2a_hex
-from utils import xfp2str, str2xfp, cleanup_deriv_path, keypath_to_str, str_to_keypath
+from utils import xfp2str, str2xfp, cleanup_deriv_path, keypath_to_str, str_to_keypath, swab32
 from public_constants import (AF_P2SH, AF_P2WSH_P2SH, AF_P2WSH, AFC_SCRIPT,
                               MUSIG_DEFAULT, MUSIG_SKIP, MUSIG_REQUIRE, MAX_SIGNERS)
 from constants import MAX_MULTISIG_NAME_LEN
@@ -837,8 +837,9 @@ class MultisigWallet:
                 # allow a shortcut: zero/omit xfp => use observed parent value
                 xfp = node.fingerprint()
             else:
-                # generally cannot check fingerprint values, but if we can, do so.
-                assert node.fingerprint() == xfp, 'xfp depth=1 wrong'
+                # The xpub records its parent's fingerprint, here the master's. fingerprint()
+                # reads it big-endian; Passport keeps fingerprints little-endian.
+                assert swab32(node.fingerprint()) == xfp, 'xfp depth=1 wrong'
 
         assert xfp, 'Only an xpub was imported, a fingerprint (xfp) is needed.'          # happens if bare xpub given
 
