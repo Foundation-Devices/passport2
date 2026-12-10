@@ -286,3 +286,7 @@ def test_seed_stretch_progress(test):
 
 def test_insert_microsd_page(test):
     assert test('insert_microsd_page.py') == b'OK'
+
+
+def test_file_picker_card_change(test):
+    assert test('file_picker_card_change.py') == b'OK'

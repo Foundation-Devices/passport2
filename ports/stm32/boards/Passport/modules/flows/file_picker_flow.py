@@ -45,7 +45,6 @@ class FilePickerFlow(Flow):
         self.suffix = suffix
         self.filter_fn = filter_fn
         self.select_text = select_text
-        self.status_page = None
         self.empty_result = None
         self.finished = False
         self.allow_delete = allow_delete
@@ -53,13 +52,9 @@ class FilePickerFlow(Flow):
         bind(self, show_card_missing)
 
     def on_empty_sd_card_change(self, sd_card_present):
-        if sd_card_present:
-            return True  # This will cause a refresh
-        else:
-            self.reset_paths()
-            self.status_page.set_result(None)
-            self.goto(self.show_card_missing)
-            return False
+        # Read the card again: an inserted card may have files, and a removed one
+        # leads to the insert page.
+        return True
 
     async def on_empty_result(self, res):
         self.empty_result = res
@@ -70,10 +65,8 @@ class FilePickerFlow(Flow):
         return True
 
     def on_file_sd_card_change(self, sd_card_present):
-        if not sd_card_present:
-            self.reset_paths()
-            self.goto(self.show_card_missing)
-            return True
+        # A removed card leads to the insert page when the list is read again.
+        return not sd_card_present
 
     def finalize(self, result):
         common.page_transition_dir = TRANSITION_DIR_POP
@@ -132,6 +125,8 @@ class FilePickerFlow(Flow):
                 files = sorted(files, key=file_key, reverse=reverse)
 
             except CardMissingError:
+                # The card callbacks leave this to the read: going here from both put the
+                # insert page twice on the back stack.
                 self.reset_paths()
                 self.goto(self.show_card_missing)
                 return
@@ -146,7 +141,9 @@ class FilePickerFlow(Flow):
                 icon = 'ICON_FOLDER'
 
             if len(files) == 0:
-                self.status_page = StatusPage(
+                # A card change closes the page without a result.
+                self.empty_result = None
+                status_page = StatusPage(
                     text='No files found',
                     card_header={'title': title, 'icon': icon},
                     icon=lv.LARGE_ICON_ERROR,
@@ -155,7 +152,7 @@ class FilePickerFlow(Flow):
                     right_micron=None,  # No retry micron because the SD card contents can't magically change
                 )
 
-                await show_page_with_sd_card(self.status_page,
+                await show_page_with_sd_card(status_page,
                                              self.on_empty_sd_card_change,
                                              self.on_empty_result,
                                              self.on_exception)
