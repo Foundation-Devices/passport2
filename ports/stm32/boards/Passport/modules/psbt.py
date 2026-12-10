@@ -1208,10 +1208,15 @@ class psbtInputProxy(psbtProxy):
         self._tbl.set_sig(self._idx, _SIG_MANY, list(value.items()))
 
     @property
+    def added_tap_sig(self):
+        # The key path signature we added, not one the PSBT came with
+        kind, items = self._tbl.get_sig(self._idx)
+        return items[0][1] if kind == _SIG_TAP else None
+
+    @property
     def tap_key_sig(self):
         # The signature we added, or else the one the PSBT came with.
-        kind, items = self._tbl.get_sig(self._idx)
-        return items[0][1] if kind == _SIG_TAP else self._tap_key_sig_raw
+        return self.added_tap_sig or self._tap_key_sig_raw
 
     @tap_key_sig.setter
     def tap_key_sig(self, value):
@@ -1424,6 +1429,38 @@ class psbtInputProxy(psbtProxy):
             raise AssertionError('Input #%d changed after it was checked' % my_idx)
         return script_sig, script_code
 
+    def takes_given_sig(self, utxo):
+        # Whether finalize() can put the one signature this input came with into the
+        # final transaction, as it puts ours: one key, the one a P2PKH, P2WPKH or
+        # P2SH-P2WPKH UTXO pays. Sets the script type finalize() reads for it.
+        if self.tap_subpaths or len(self.part_sig) != 1:
+            return False
+        pubkey = next(iter(self.part_sig))
+        # P2WPKH is reported as 'p2pkh', with is_segwit set.
+        addr_type, addr, is_segwit = utxo.get_address()
+        is_p2sh = addr_type == 'p2sh' and not is_segwit
+        if is_p2sh:
+            nested = b'\x00\x14' + hash160(pubkey)
+            if not self.redeem_script or self.get(self.redeem_script) != nested or \
+                    hash160(nested) != addr:
+                return False
+            is_segwit = True
+        elif addr_type != 'p2pkh' or hash160(pubkey) != addr:
+            return False
+        elif not is_segwit and self.witness_utxo:
+            # get_utxo() took it for SegWit, and its amount is checked as SegWit.
+            return False
+        if is_segwit and len(pubkey) != 33:
+            return False
+        self.is_segwit = is_segwit
+        self.is_p2sh = is_p2sh
+        return True
+
+    def given_sig(self):
+        # (pubkey, signature) of the one signature this input came with
+        pubkey, ref = next(iter(self.part_sig.items()))
+        return pubkey, self.get(ref)
+
     def determine_my_signing_key(self, my_idx, utxo, my_xfp, psbt):
         # See what it takes to sign this particular input
         # - type of script
@@ -1438,6 +1475,8 @@ class psbtInputProxy(psbtProxy):
             # - okay if fully signed
             # - okay if payjoin or other multi-signer (not multisig) txn
             self.required_key = None
+            if self.fully_signed and self.takes_given_sig(utxo):
+                psbt.presigned_final.add(my_idx)
             return
 
         addr_type, addr_or_pubkey, addr_is_segwit, redeem_script, script_sig, script_code, flags = \
@@ -1761,6 +1800,8 @@ class psbtObject(psbtProxy):
         self.total_value_in = None
         self.fee_is_verified = True
         self.presigned_inputs = set()
+        # Those of them finalize() can put in the final transaction.
+        self.presigned_final = set()
         self.multisig_import_needs_approval = False
         self.self_send = False
 
@@ -2776,21 +2817,20 @@ class psbtObject(psbtProxy):
         return tagged_hash('TapSighash', bytes([0]) + data)
 
     def is_complete(self):
-        # Are all the inputs (now) signed?
-
-        # some might have been given as signed
-        signed = len(self.presigned_inputs)
-
-        # plus we added some signatures
-        for inp in self.inputs:
+        # Are all the inputs (now) signed? Each counts once: given signed, if finalize()
+        # can put its signature in, or signed by us now. Any other given signature, even
+        # a Taproot one with no derivation, leaves the PSBT for the coordinator.
+        for idx, inp in enumerate(self.inputs):
             if inp.is_multisig:
                 # but we can't combine/finalize multisig stuff, so will never't be 'final'
                 return False
 
-            if inp.added_sig or inp.tap_key_sig:
-                signed += 1
+            if idx in self.presigned_final:
+                continue
+            if idx in self.presigned_inputs or not (inp.added_sig or inp.added_tap_sig):
+                return False
 
-        return signed == self.num_inputs
+        return True
 
     def finalize(self, fd):
         # Stream out the finalized transaction, with signatures applied
@@ -2841,11 +2881,11 @@ class psbtObject(psbtProxy):
 
                 # Actual signature will be in witness data area
 
-            elif inp.added_sig:
+            elif inp.added_sig or in_idx in self.presigned_final:
                 # insert the new signature(s)
                 assert not inp.is_multisig, 'Multisig PSBT combine not supported'
 
-                pubkey, der_sig = inp.added_sig
+                pubkey, der_sig = inp.added_sig or inp.given_sig()
 
                 s = b''
                 s += ser_push_data(der_sig)
@@ -2880,17 +2920,18 @@ class psbtObject(psbtProxy):
                 progress.step()
                 inp = self.inputs[in_idx]
 
-                if inp.is_segwit and (inp.added_sig or inp.tap_key_sig):
+                given = in_idx in self.presigned_final
+                if inp.is_segwit and (inp.added_sig or inp.added_tap_sig or given):
                     # put in new sig: wit is a CTxInWitness
                     assert not wit.scriptWitness.stack, 'replacing non-empty?'
                     assert not inp.is_multisig, 'Multisig PSBT combine not supported'
 
-                    if inp.added_sig:
-                        pubkey, der_sig = inp.added_sig
+                    if inp.added_sig or given:
+                        pubkey, der_sig = inp.added_sig or inp.given_sig()
                         assert pubkey[0] in {0x02, 0x03} and len(pubkey) == 33, "bad v0 pubkey"
                         wit.scriptWitness.stack = [der_sig, pubkey]
                     else:
-                        wit.scriptWitness.stack = [inp.tap_key_sig]
+                        wit.scriptWitness.stack = [inp.added_tap_sig]
 
                 fd.write(wit.serialize())
 
