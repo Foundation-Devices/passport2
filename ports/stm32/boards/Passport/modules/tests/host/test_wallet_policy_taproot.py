@@ -5,6 +5,7 @@
 # checked against embit, an independent descriptor implementation.
 
 import builtins
+import hashlib
 import os
 import sys
 import types
@@ -28,7 +29,7 @@ from embit.script import Script  # noqa: E402
 import host_taproot  # noqa: E402
 from policy_errors import (PolicyMismatchError, PolicyParseError, PolicyResourceError,  # noqa: E402
                            PolicyTypeError)
-from wallet_policy import (MiniscriptPolicy, NUMS_PUBLIC_KEY,  # noqa: E402
+from wallet_policy import (MiniscriptPolicy, NUMS_PUBLIC_KEY, _tap_tree_merkle_root,  # noqa: E402
                            format_policy_descriptor)
 from test_wallet_policy_flows import authorization_pages  # noqa: E402
 
@@ -536,15 +537,21 @@ def test_signing_review_of_an_unusable_leaf_leaves_the_other_paths_open(monkeypa
     assert 'reject' not in pages[0] and 'Rebuild' not in pages[0]
 
 
+def tree_leaves(derived):
+    # (depth, script) of each leaf, in the descriptor's order
+    return [((len(leaf.control_block) - 33) // 32, leaf.script) for leaf in derived.leaves]
+
+
+def serialize_tree(leaves, version=0xc0):
+    # PSBT_OUT_TAP_TREE of (depth, script) pairs in depth first order
+    return b''.join(bytes([depth, version, len(script)]) + script for depth, script in leaves)
+
+
 def output_fields(registered, branch, index):
     # A coordinator's BIP371 fields for one of the policy's own outputs.
     derived, expected, _ = registered._derive_taproot_with_paths(branch, index, Chain())
     tap_subpaths = {xonly: (list(path), sorted(hashes)) for xonly, (path, hashes) in expected.items()}
-    tree = b''
-    for leaf in derived.leaves:
-        depth = (len(leaf.control_block) - 33) // 32
-        tree += bytes([depth, 0xc0, len(leaf.script)]) + leaf.script
-    return derived, tap_subpaths, tree
+    return derived, tap_subpaths, serialize_tree(tree_leaves(derived))
 
 
 @pytest.mark.parametrize('name', sorted(SHAPES))
@@ -577,6 +584,72 @@ def test_taproot_change_must_match_exactly():
     other[bytes(32)] = ([xfp(C), 0x80000030, 1, 9], [])
     with pytest.raises(PolicyMismatchError):
         registered.match_taproot_change(other, derived.script_pubkey, None, None, Chain(), xfp(A))
+
+
+@pytest.mark.parametrize('name', [name for name in sorted(SHAPES) if '{' in SHAPES[name][0]])
+def test_taproot_change_tree_in_liana_order(name):
+    # Liana writes each branch's child with the smaller hash first, so for about
+    # half of the addresses not in the descriptor's order.
+    registered = policy(name)
+    owner_key = registered.keys[SHAPES[name][2]].canonical()
+    swapped = 0
+    for index in range(8):
+        derived, tap_subpaths, tree = output_fields(registered, 1, index)
+        hashes = [leaf.leaf_hash for leaf in derived.leaves]
+        liana = [leaf for _, leaf in sorted(zip(hashes, tree_leaves(derived)))]
+        swapped += hashes != sorted(hashes)
+        matched = registered.match_taproot_change(
+            tap_subpaths, derived.script_pubkey, derived.internal_key, serialize_tree(liana),
+            Chain(), xfp(owner_key))
+        assert (matched.branch, matched.index) == (1, index)
+    assert swapped
+
+
+def test_taproot_change_tree_must_be_the_policys():
+    # {X,{Y,Z}}: any branch's children may be swapped, but the same leaves paired
+    # another way are another tree.
+    registered = MiniscriptPolicy(
+        'Liana', 'TBTC',
+        'tr(@0/<0;1>/*,{multi_a(2,@1/<0;1>/*,@2/<0;1>/*),{and_v(v:pk(@1/<2;3>/*),older(52596)),'
+        'and_v(v:pk(@2/<2;3>/*),older(65535))}})', (NUMS, A, B), (1,))
+    derived, tap_subpaths, _ = output_fields(registered, 1, 9)
+    leaves = tree_leaves(derived)
+    (_, x), (_, y), (_, z) = leaves
+    assert [depth for depth, _ in leaves] == [1, 2, 2]
+
+    def match(tree):
+        return registered.match_taproot_change(
+            tap_subpaths, derived.script_pubkey, None, tree, Chain(), xfp(A))
+
+    for order in ([(1, x), (2, y), (2, z)], [(1, x), (2, z), (2, y)],
+                  [(2, y), (2, z), (1, x)], [(2, z), (2, y), (1, x)]):
+        assert match(serialize_tree(order)).index == 9
+    tree = serialize_tree(leaves)
+    # X's length in three bytes, where one would do
+    long_length = bytes([1, 0xc0, 0xfd, len(x), 0]) + x + serialize_tree(leaves[1:])
+    for wrong in (serialize_tree([(2, x), (2, y), (1, z)]),  # {{X,Y},Z}
+                  serialize_tree([(1, x), (1, y), (1, z)]),
+                  serialize_tree(leaves[:2]),
+                  serialize_tree(leaves + leaves[:1]),
+                  serialize_tree(leaves, version=0xc2),
+                  long_length, tree + b'\x00', tree[:-1], b''):
+        with pytest.raises(PolicyMismatchError, match='tree'):
+            match(wrong)
+
+
+def test_tap_tree_script_lengths():
+    # A script's length is a CompactSize in its shortest form, as Bitcoin Core reads
+    # it: one byte up to 252, then 0xfd and two bytes. Written longer, it is refused.
+    def leaf_hash(length, script):
+        tag = hashlib.sha256(b'TapLeaf').digest()
+        return hashlib.sha256(tag + tag + b'\xc0' + length + script).digest()
+
+    for size, length in ((1, b'\x01'), (252, b'\xfc'), (253, b'\xfd\xfd\x00'), (300, b'\xfd\x2c\x01')):
+        script = b'\x51' * size
+        assert _tap_tree_merkle_root(b'\x00\xc0' + length + script, 1) == leaf_hash(length, script)
+    for length, script in ((b'\xfd\x01\x00', b'\x51'), (b'\xfd\xfc\x00', b'\x51' * 252),
+                           (b'\xfe\xfd\x00\x00\x00', b'\x51' * 253)):
+        assert _tap_tree_merkle_root(b'\x00\xc0' + length + script, 1) is None
 
 
 @pytest.mark.parametrize('name', ['multisig with a recovery key', 'decaying multisig',

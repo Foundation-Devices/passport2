@@ -190,6 +190,48 @@ def _taproot_leaves(tree):
             yield item
 
 
+def _tap_tree_merkle_root(tree, max_leaves):
+    """The merkle root of a PSBT_OUT_TAP_TREE: its leaves in depth first order, each
+    a depth, a leaf version and a script (BIP 371). None unless it is one whole tree
+    of at most max_leaves leaves.
+    """
+    from taproot import tagged_hash
+    tree = bytes(tree)
+    # Subtrees still waiting for their right sibling, as (depth, hash)
+    pending = []
+    pos = leaves = 0
+    while pos < len(tree):
+        leaves += 1
+        if leaves > max_leaves or pos + 3 > len(tree):
+            return None
+        depth, version, size = tree[pos], tree[pos + 1], tree[pos + 2]
+        pos += 3
+        if size == 253 and pos + 2 <= len(tree):
+            size = tree[pos] | tree[pos + 1] << 8
+            pos += 2
+            # Only in its shortest form: the leaf hash takes the length that way
+            if size < 253:
+                return None
+        elif size >= 253:
+            return None
+        script = tree[pos:pos + size]
+        pos += size
+        if len(script) != size or depth > 128:
+            return None
+        node = (depth, tagged_hash('TapLeaf', bytes([version]) + _compact_size(size) + script))
+        while pending and pending[-1][0] == node[0]:
+            if node[0] == 0:
+                return None
+            left, right = sorted((pending.pop()[1], node[1]))
+            node = (node[0] - 1, tagged_hash('TapBranch', left + right))
+        if pending and pending[-1][0] > node[0]:
+            return None
+        pending.append(node)
+    if len(pending) != 1 or pending[0][0] != 0:
+        return None
+    return pending[0][1]
+
+
 class TapLeafInfo:
     __slots__ = ('script', 'leaf_hash', 'control_block')
 
@@ -925,18 +967,15 @@ class MiniscriptPolicy:
         """Match a Taproot output to an address of this policy, as for an input.
 
         Its derivations must be exactly the policy's. The internal key and the
-        PSBT_OUT_TAP_TREE serialization are optional, and must match when given.
+        PSBT_OUT_TAP_TREE are optional. A tree given must be the policy's, with its
+        branches' children in either order, as the merkle root doesn't depend on it:
+        Liana puts the child with the smaller hash first.
         """
         derived, _, _ = self.match_taproot_derivations(
             tap_subpaths, {}, internal_key, None, script_pubkey, chain, my_xfp)
-        if tap_tree is not None:
-            expected = b''
-            for leaf in derived.leaves:
-                depth = (len(leaf.control_block) - 33) // 32
-                expected += bytes([depth, TAPSCRIPT_LEAF_VERSION]) + \
-                    _compact_size(len(leaf.script)) + leaf.script
-            if bytes(tap_tree) != expected:
-                raise PolicyMismatchError('PSBT Taproot tree does not match the registered policy')
+        if tap_tree is not None and \
+                _tap_tree_merkle_root(tap_tree, len(derived.leaves)) != derived.merkle_root:
+            raise PolicyMismatchError('PSBT Taproot tree does not match the registered policy')
         return derived
 
     def make_taproot_spend_plan(self, input_index, tap_subpaths, leaf_scripts, internal_key,
