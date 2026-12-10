@@ -7,6 +7,7 @@
 #include "py/obj.h"
 #include "py/objarray.h"
 #include "py/binary.h"
+#include "py/runtime.h"
 
 #include "../../../../lib/lv_bindings/lvgl/lvgl.h"
 
@@ -75,6 +76,41 @@ STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_psbt_tmp256_obj,
                                mod_passport_mem_psbt_tmp256,
                                sizeof(mod_passport_mem_psbt_tmp256));
 
+/// psbt_outpoints: bytearray
+///     The PSBT input check's table of the outpoints seen: a 2 KB bitmap, then 2 bytes
+///     per input, for up to 1536 inputs, at least PSBT_MAX_INPUTS. Once a large PSBT's
+///     inputs are read, the heap can have plenty free but no block of 256 bytes.
+STATIC MP_SRAM4 uint8_t mod_passport_mem_psbt_outpoints[5 * 1024];
+STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_psbt_outpoints_obj,
+                               mod_passport_mem_psbt_outpoints,
+                               sizeof(mod_passport_mem_psbt_outpoints));
+
+/// def psbt_records() -> bytearray:
+///     """
+///     24 KB for the PSBT's input records, 16 bytes per input, in the part of the camera's
+///     framebuffer the display never uses. The heap would take them in many small
+///     pieces, and once a large PSBT's are in place it can have plenty free but no block
+///     of 256 bytes. They last until the camera next runs: see camera_uses().
+///     """
+STATIC mp_obj_t mod_passport_mem_psbt_records(void) {
+    uint8_t* spare = framebuffer_spare();
+    if (spare == NULL) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("camera in use"));
+    }
+    return mp_obj_new_bytearray_by_ref(FRAMEBUFFER_SPARE_SIZE, spare);
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_passport_mem_psbt_records_obj, mod_passport_mem_psbt_records);
+
+/// def camera_uses() -> int:
+///     """
+///     How many times the camera has been given its framebuffer. A change since
+///     psbt_records() means the camera wrote over them.
+///     """
+STATIC mp_obj_t mod_passport_mem_camera_uses(void) {
+    return mp_obj_new_int_from_uint(framebuffer_camera_uses());
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_passport_mem_camera_uses_obj, mod_passport_mem_camera_uses);
+
 /// fw_header: bytearray
 ///     The header of the firmware update being installed, kept for the whole update.
 ///     Late in a session the heap may have no free block of this size.
@@ -118,6 +154,9 @@ STATIC const mp_rom_map_elem_t mod_passport_mem_globals_table[] = {
         {MP_ROM_QSTR(MP_QSTR_ext_settings_buf), MP_ROM_PTR(&mod_passport_mem_ext_settings_buf_obj)},
         {MP_ROM_QSTR(MP_QSTR_tmp_buf), MP_ROM_PTR(&mod_passport_mem_tmp_buf_obj)},
         {MP_ROM_QSTR(MP_QSTR_psbt_tmp256), MP_ROM_PTR(&mod_passport_mem_psbt_tmp256_obj)},
+        {MP_ROM_QSTR(MP_QSTR_psbt_outpoints), MP_ROM_PTR(&mod_passport_mem_psbt_outpoints_obj)},
+        {MP_ROM_QSTR(MP_QSTR_psbt_records), MP_ROM_PTR(&mod_passport_mem_psbt_records_obj)},
+        {MP_ROM_QSTR(MP_QSTR_camera_uses), MP_ROM_PTR(&mod_passport_mem_camera_uses_obj)},
         {MP_ROM_QSTR(MP_QSTR_fw_header), MP_ROM_PTR(&mod_passport_mem_fw_header_obj)},
         {MP_ROM_QSTR(MP_QSTR_qrcode_buffer), MP_ROM_PTR(&mod_passport_mem_passport_qrcode_buffer_obj)},
         {MP_ROM_QSTR(MP_QSTR_qrcode_modules_buffer), MP_ROM_PTR(&mod_passport_mem_qrcode_modules_buffer_obj)},

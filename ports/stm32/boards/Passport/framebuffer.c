@@ -41,7 +41,9 @@ static void _lcd_set_px(lv_disp_drv_t* disp_drv,
 
 static __attribute__((section(".dma_buffers"))) uint8_t _shared_framebuffer[FRAMEBUFFER_SIZE];
 
-static bool _camera_in_use;
+// While the camera is off, the display uses only the start of the camera's part.
+#define _SPARE_START LCD_BIG_FRAMEBUFFER_SIZE
+_Static_assert(_SPARE_START + FRAMEBUFFER_SPARE_SIZE <= CAMERA_FRAMEBUFFER_SIZE, "no room for the spare memory");
 
 static lv_disp_drv_t      _big_lcd_disp_drv;
 static lv_disp_draw_buf_t _big_lcd_draw_buf;
@@ -57,7 +59,16 @@ static __attribute__((section(".dma_buffers"))) uint8_t _camera_framebuffer[CAME
 static __attribute__((section(".dma_buffers"))) uint8_t _lcd_framebuffer[LCD_FRAMEBUFFER_SIZE];
 static lv_disp_drv_t                                    _lcd_disp_drv;
 static lv_disp_draw_buf_t                               _lcd_draw_buf;
+
+#define _SPARE_START 0
+_Static_assert(FRAMEBUFFER_SPARE_SIZE <= CAMERA_FRAMEBUFFER_SIZE, "no room for the spare memory");
 #endif  // SCREEN_MODE_MONO
+
+static bool _camera_in_use;
+
+// Times the camera has been given its framebuffer. It writes over the spare memory, so
+// what was lent out before a change is lost.
+static uint32_t _camera_uses;
 
 void framebuffer_init() {
     lv_disp_drv_t*      disp_drv = NULL;
@@ -70,9 +81,9 @@ void framebuffer_init() {
 
     mp_hal_pin_config(MICROPY_HW_LCD_TE_PIN, MP_HAL_PIN_MODE_INPUT, MP_HAL_PIN_PULL_NONE, 0);
 
-#ifdef SCREEN_MODE_COLOR
     _camera_in_use = false;
 
+#ifdef SCREEN_MODE_COLOR
     draw_buf = &_big_lcd_draw_buf;
     disp_drv = &_big_lcd_disp_drv;
 
@@ -111,12 +122,14 @@ void framebuffer_init() {
 uint16_t* framebuffer_camera(void) {
 #ifdef SCREEN_MODE_COLOR
     if (_camera_in_use) {
+        _camera_uses++;
         return (uint16_t*)_shared_framebuffer;
     }
 
     return NULL;
 #endif  // SCREEN_MODE_COLOR
 #ifdef SCREEN_MODE_MONO
+    _camera_uses++;
     return (uint16_t*)_camera_framebuffer;
 #endif  // SCREEN_MODE_MONO
 }
@@ -126,10 +139,9 @@ void framebuffer_camera_lock(void) {
     if (!_camera_in_use) {
         // Switch the display driver to use a the small framebuffer.
         lv_disp_drv_update(_lcd_disp, &_small_lcd_disp_drv);
-        _camera_in_use = true;
     }
-
 #endif  // SCREEN_MODE_COLOR
+    _camera_in_use = true;
 }
 
 void framebuffer_camera_unlock(void) {
@@ -137,9 +149,28 @@ void framebuffer_camera_unlock(void) {
     if (_camera_in_use) {
         // Switch the display driver to use all of the framebuffer.
         lv_disp_drv_update(_lcd_disp, &_big_lcd_disp_drv);
-        _camera_in_use = false;
     }
 #endif  // SCREEN_MODE_COLOR
+    _camera_in_use = false;
+}
+
+// FRAMEBUFFER_SPARE_SIZE bytes of the camera's framebuffer that the display never uses,
+// or NULL while the camera is on. They hold their contents until the camera is next
+// given its framebuffer: compare framebuffer_camera_uses() before relying on them.
+uint8_t* framebuffer_spare(void) {
+    if (_camera_in_use) {
+        return NULL;
+    }
+#ifdef SCREEN_MODE_COLOR
+    return &_shared_framebuffer[_SPARE_START];
+#endif  // SCREEN_MODE_COLOR
+#ifdef SCREEN_MODE_MONO
+    return &_camera_framebuffer[_SPARE_START];
+#endif  // SCREEN_MODE_MONO
+}
+
+uint32_t framebuffer_camera_uses(void) {
+    return _camera_uses;
 }
 
 static void _lcd_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_t* color_p) {

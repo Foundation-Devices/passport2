@@ -12,8 +12,10 @@ from uio import BytesIO
 from ustruct import pack
 from ubinascii import b2a_base64, unhexlify
 
+from constants import PSBT_MAX_INPUTS
 from exceptions import FatalPSBTIssue, IncorrectUTXOAmount
 from flows import ClearUTXOCacheFlow, SignPsbtCommonFlow
+from passport import mem
 from history import OutptValueCache as Cache
 from psbt import psbtInputProxy, psbtObject
 from public_constants import PSBT_IN_BIP32_DERIVATION, PSBT_IN_WITNESS_UTXO
@@ -171,6 +173,58 @@ def miss_allocation(entries, key):
         gc.enable()
 
 
+def without_free_block(size, callback):
+    # Returns what callback returns, run while every free block in the heap is smaller
+    # than size, as on the device once a large PSBT's inputs are read. Most of the free
+    # memory is taken in large pieces. The rest is filled with tuples of one GC block
+    # each, which go in address order, and all but one in every few are freed.
+    gc.collect()
+    before = gc.mem_alloc()
+    probe = (before, None)
+    block = gc.mem_alloc() - before
+    del probe
+    # Room for more tuples than the large pieces leave, however the heap was split.
+    slots = [None] * 131072
+    ballast = [None] * 4096
+    taken = 0
+    for piece in (65536, 2048, size):
+        # gc.mem_free() reads the whole allocation table, so only once a size. About
+        # 512 KB is left for the tuples.
+        wanted = (gc.mem_free() - 16384 * block) // (piece + block)
+        try:
+            while wanted > 0 and taken < len(ballast):
+                ballast[taken] = bytearray(piece)
+                taken += 1
+                wanted -= 1
+        except MemoryError:
+            pass
+    filled = 0
+    try:
+        while filled < len(slots):
+            slots[filled] = (filled, None)
+            filled += 1
+    except MemoryError:
+        pass
+    keep = size // block
+    i = 0
+    while i < filled:
+        if i % keep:
+            slots[i] = None
+        i += 1
+    gc.collect()
+    try:
+        try:
+            bytearray(size)
+        except MemoryError:
+            pass
+        else:
+            raise AssertionError('The heap still has a free block of %d bytes' % size)
+        return callback()
+    finally:
+        del slots, ballast
+        gc.collect()
+
+
 def assert_raises(exc_type, callback):
     try:
         callback()
@@ -258,6 +312,28 @@ async def run_tests():
                             [COutPoint(1, 0), COutPoint(1, 1)])
         psbtObject.consider_inputs(distinct)
         assert distinct.total_value_in == 3000
+        assert flash.writes == 0
+
+        # The check takes no block of 256 bytes from the heap, which may have none left
+        # once a large PSBT's inputs are read. Its table holds every input's tag.
+        count = 10
+        outpoints = [COutPoint(idx + 1, 0) for idx in range(count)]
+        unique = TestPSBT([make_input(1000) for _ in range(count)], outpoints)
+        repeated = TestPSBT([make_input(1000) for _ in range(count)],
+                            outpoints[:-1] + [outpoints[count - 2]])
+
+        def consider_both():
+            psbtObject.consider_inputs(unique)
+            try:
+                psbtObject.consider_inputs(repeated)
+            except FatalPSBTIssue as exc:
+                return str(exc)
+
+        assert without_free_block(256, consider_both) == 'Duplicate input #%d' % (count - 1)
+        assert unique.total_value_in == 1000 * count
+        # The table has room for its 2 KB bitmap and a tag for each input of the largest
+        # PSBT that's read.
+        assert len(mem.psbt_outpoints) >= 2048 + 2 * PSBT_MAX_INPUTS
         assert flash.writes == 0
 
         # The real input parser and cache must not trust a PSBT rejected by consider_keys.

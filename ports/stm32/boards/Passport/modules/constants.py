@@ -41,9 +41,15 @@ PSBT_MAX_SIZE = 7936 * 1024  # Total size available for both input and output
 
 # Most inputs a PSBT may have. More can run out of memory partway through, after
 # many minutes, so a PSBT over this is refused as soon as its input count is read.
-# Single-sig and 2-of-3 multisig PSBTs with 1000 inputs signed on a device; 1500
-# single-sig inputs ran out of memory.
-PSBT_MAX_INPUTS = 1000
+# 1500 single-sig inputs signed on a device: about 100 kvB, the largest standard
+# transaction.
+PSBT_MAX_INPUTS = 1500
+
+# Most inputs a PSBT may have when any input spends a script (multisig or a wallet
+# policy): checking each costs more. Known only after the first pass over the inputs.
+# A 2-of-3 multisig PSBT with 1000 inputs signed on a device, and one with 1500 ran out
+# of memory. 1000 such inputs are already past the largest standard transaction.
+PSBT_MAX_SCRIPT_INPUTS = 1000
 
 # User Settings - end of memory
 USER_SETTINGS_SIZE = 128 * 1024
@@ -139,7 +145,7 @@ NUM_BACKUP_PASSWORD_WORDS = 6
 def set_gen1_constants():
     # Only the differences are modified below
     global SPI_FLASH_TOTAL_SIZE, FLASH_CACHE_SIZE, FLASH_CACHE_START, FLASH_CACHE_END, FW_MAX_SIZE, PSBT_MAX_SIZE
-    global PSBT_MAX_INPUTS
+    global PSBT_MAX_INPUTS, PSBT_MAX_SCRIPT_INPUTS
     global FLASH_CACHE_SIZE_OLD, FLASH_CACHE_START_OLD, FLASH_CACHE_END_OLD
     global CARD_CONTENT_HEIGHT_WITHOUT_HEADER, CARD_CONTENT_HEIGHT_WITH_HEADER, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT
     global OUTER_CORNER_RADIUS, CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_EXTRA_HEIGHT
@@ -159,6 +165,7 @@ def set_gen1_constants():
 
     # The PSBT area here takes files up to 896 KB: about 880 multisig inputs.
     PSBT_MAX_INPUTS = 700
+    PSBT_MAX_SCRIPT_INPUTS = 700
 
     # Display constants
     # TODO: Can we reference Display.HEIGHT here instead of 303?
