@@ -19,14 +19,16 @@ from utils import b2a_hex, escape_text, spinner_task, recolor, stylize_address
 
 def render_op_return_message(message):
     # The review fonts only carry printable ASCII, and anything else is drawn as
-    # nothing at zero width. A message the user can't see must never look like no
-    # message, so fall back to its bytes in hex.
+    # nothing at zero width. So the text is shown only if every character can be
+    # drawn, or is a line break, and one at least is visible. Otherwise its bytes
+    # are shown in hex: a hidden character could change what the message says, and
+    # a message the user can't see must never look like no message.
     if not message:
         return '(empty)'
-    # LVGL truncates text at NUL, even when printable characters follow it.
-    if '\x00' in message or not any('!' <= char <= '~' for char in message):
-        return b2a_hex(message.encode()).decode()
-    return escape_text(message)
+    drawable = all(' ' <= char <= '~' or char == '\n' for char in message)
+    if drawable and any('!' <= char <= '~' for char in message):
+        return escape_text(message)
+    return b2a_hex(message.encode()).decode()
 
 
 class SignPsbtCommonFlow(Flow):
