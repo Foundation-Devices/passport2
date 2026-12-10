@@ -65,12 +65,7 @@ class SignPsbtCommonFlow(Flow):
 
     async def show_psbt_error(self, error_msg):
         from pages import ErrorPage
-        from psbt_display import format_psbt_error
-        friendly, technical = format_psbt_error(error_msg)
-        text = friendly
-        if technical:
-            text = [friendly, 'Technical details\n\n{}'.format(technical)]
-        await ErrorPage(text=text).show()
+        await ErrorPage(text=self.psbt_error_text(error_msg)).show()
 
     async def verify_change(self):
         from pages import ErrorPage
@@ -277,6 +272,15 @@ class SignPsbtCommonFlow(Flow):
         total = sum(output.nValue for index, output in self.psbt.output_iter() if self.psbt.outputs[index].is_change)
         amount = ' '.join(self.chain.render_value(total))
         return '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), amount)
+
+    def psbt_error_text(self, error_msg):
+        # Validation and signing errors name an input or output as "Input #3", which
+        # LVGL would read as a colour tag, as in invalid_psbt_text() below.
+        from psbt_display import format_psbt_error
+        friendly, technical = format_psbt_error(error_msg)
+        if not technical:
+            return escape_text(friendly)
+        return [escape_text(friendly), 'Technical details\n\n{}'.format(escape_text(technical))]
 
     def invalid_psbt_text(self, exc):
         # Labels render with LVGL recolor on, so a literal '#' in the text opens

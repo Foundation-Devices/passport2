@@ -105,4 +105,16 @@ assert SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(plain)) == \
 injected = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(amount_heading))
 assert '#' not in injected.replace('##', '')
 
+# Validation and signing errors take show_psbt_error() instead, and are escaped
+# there too: "Input #0:" lost its index on the device.
+mismatch = "Input #0: its scripts don't match its UTXO"
+rendered = SignPsbtCommonFlow.psbt_error_text(MockFlow(), mismatch)
+assert rendered == "Input ##0: its scripts don't match its UTXO"
+# A known error gets a friendly page, and the original message under Technical details.
+policy = 'Input #2 does not match the registered policy'
+friendly, details = SignPsbtCommonFlow.psbt_error_text(MockFlow(), policy)
+assert details == 'Technical details\n\nInput ##2 does not match the registered policy'
+assert '#' not in (friendly + details).replace('##', '')
+assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), plain) == plain
+
 return_value.write(b'OK')
