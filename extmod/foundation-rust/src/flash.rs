@@ -105,11 +105,12 @@ fn open() -> Flash {
     //
     // NOTE:
     //
-    // We use expect here since this shouldn't fail, if it fails it is a
+    // We panic here since this shouldn't fail, if it fails it is a
     // logic error. There's no way to recover from this anyway as the
     // flash is required.
     let spi4 = unsafe {
-        Spi::new(SPI4, init).expect("failed SPI4 (flash) initialization")
+        Spi::new(SPI4, init)
+            .unwrap_or_else(|_| panic!("failed SPI4 (flash) initialization"))
     };
 
     let spi_device = SpiDevice::new(spi4, cs);

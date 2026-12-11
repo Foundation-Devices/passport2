@@ -29,20 +29,15 @@ use heapless::Vec;
 #[derive(Debug)]
 pub struct RedundantRead<S, const N: usize, const QUORUM: usize> {
     storage: S,
-    buffers: Vec<Vec<u8, N>, QUORUM>,
+    buffers: [Vec<u8, N>; QUORUM],
     max_read_attempts: usize,
 }
 
 impl<S, const N: usize, const QUORUM: usize> RedundantRead<S, N, QUORUM> {
     pub fn new(storage: S, max_read_attempts: usize) -> Self {
-        let mut buffers = Vec::new();
-        for _ in 0..QUORUM {
-            buffers.push(Vec::new()).unwrap();
-        }
-
         Self {
             storage,
-            buffers,
+            buffers: core::array::from_fn(|_| Vec::new()),
             max_read_attempts,
         }
     }
