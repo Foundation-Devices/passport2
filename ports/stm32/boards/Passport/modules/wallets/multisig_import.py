@@ -35,26 +35,20 @@ async def read_multisig_config_from_microsd():
     if result is None:
         return None
 
+    _filename, full_path, is_folder = result
+    if is_folder:
+        return None
+
     while True:
-        _filename, full_path, is_folder = result
-        if not is_folder:
-            result = await spinner_task(
-                'Reading File',
-                read_file_task,
-                args=[full_path])
-            (data, error) = result
-            if error is None:
-                # print('data read from file="{}"'.format(data))
-                return data
+        (data, error) = await spinner_task('Reading File', read_file_task, args=[full_path])
+        if error is None:
+            return data
 
-            elif error is Error.MICROSD_CARD_MISSING:
-                result = await InsertMicroSDPage().show()
-                if not result:
-                    return None
-                else:
-                    # Loop around and retry
-                    continue
+        if error is Error.MICROSD_CARD_MISSING:
+            # Read the same file again once the card is back.
+            if await InsertMicroSDPage().show():
+                continue
+            return None
 
-            elif error is Error.FILE_WRITE_ERROR:
-                await ErrorPage(text='Unable to read multisig config file from microSD card.').show()
-                return None
+        await ErrorPage(text='Unable to read multisig config file from microSD card.').show()
+        return None
