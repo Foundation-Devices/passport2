@@ -700,6 +700,13 @@ class psbtOutputProxy(psbtProxy):
                 # custom derivation schemes by presenting it to the user.
                 return
 
+        if active_multisig and expect_pubkey:
+            # A registered multisig's change is one of its own scripts, checked below.
+            # A key of this seed alone leaves the quorum, so the output is shown as a
+            # payment, as under a wallet policy above.
+            self.is_change = False
+            return
+
         if addr_type == 'p2pk':
             # Raw P2PK does not have a supported single-sig derivation policy.
             # Keep it visible instead of classifying it as change.
