@@ -294,3 +294,7 @@ def test_file_picker_card_change(test):
 
 def test_keypad_key_colors(test):
     assert test('keypad_key_colors.py') == b'OK'
+
+
+def test_progress_page_full(test):
+    assert test('progress_page_full.py') == b'OK'

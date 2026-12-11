@@ -3,8 +3,12 @@
 #
 # spinner_page.py
 
+import utime
 from pages import StatusPage
 import microns
+
+# How long a finished task's 100% stays on screen before the next page.
+FULL_HOLD_MS = 500
 
 
 class ProgressPage(StatusPage):
@@ -27,6 +31,23 @@ class ProgressPage(StatusPage):
             statusbar=statusbar,
             left_micron=left_micron,
             right_micron=right_micron)
+        self.hold_until = None
+
+    def set_result(self, result):
+        # Tasks report progress in steps and finish short of 100%, and the next page
+        # replaced this one before a last step could be drawn. On success, show 100%
+        # and keep it on screen for a moment.
+        self.hold_until = None
+        if result and self.show_progress:
+            self.set_progress(100)
+            self.hold_until = utime.ticks_add(utime.ticks_ms(), FULL_HOLD_MS)
+        super().set_result(result)
+
+    def poll_for_done(self):
+        result = yield from super().poll_for_done()
+        while self.hold_until is not None and utime.ticks_diff(self.hold_until, utime.ticks_ms()) > 0:
+            yield None
+        return result
 
     def attach(self, group):
         import common
