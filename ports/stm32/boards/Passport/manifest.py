@@ -119,6 +119,7 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
         'flows/initial_seed_setup_flow.py',
         'flows/install_dev_pubkey_flow.py',
         'flows/list_files_flow.py',
+        'flows/load_transaction_flow.py',
         'flows/login_flow.py',
 
         'flows/magic_scan_flow.py',
