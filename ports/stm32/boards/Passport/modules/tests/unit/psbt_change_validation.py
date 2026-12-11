@@ -16,6 +16,7 @@ import trezorcrypto
 
 
 MY_XFP = 0x12345678
+PURPOSE_44 = 0x80000000 | 44
 PURPOSE_49 = 0x80000000 | 49
 PURPOSE_48 = 0x80000000 | 48
 PURPOSE_84 = 0x80000000 | 84
@@ -32,11 +33,13 @@ REDEEM_SCRIPT = b'\x00\x14' + PUBKEY_HASH
 GOOD_P2SH = b'\xa9\x14' + hash160(REDEEM_SCRIPT) + b'\x87'
 BAD_P2SH = b'\xa9\x14' + (b'\x22' * 20) + b'\x87'
 NATIVE_P2WPKH = b'\x00\x14' + PUBKEY_HASH
+P2PKH = b'\x76\xa9\x14' + PUBKEY_HASH + b'\x88\xac'
 LEGACY_P2SH = b'\xa9\x14' + hash160(MULTISIG_SCRIPT) + b'\x87'
 P2WSH_REDEEM_SCRIPT = b'\x00\x20' + MULTISIG_SCRIPT_HASH
 NESTED_P2WSH = b'\xa9\x14' + hash160(P2WSH_REDEEM_SCRIPT) + b'\x87'
 NATIVE_P2WSH = b'\x00\x20' + MULTISIG_SCRIPT_HASH
 TAPROOT_SCRIPT = output_script(TAP_PUBKEY, None)
+BIP44_SUBPATH = [MY_XFP, PURPOSE_44, COIN_0, ACCOUNT_0, 1, 7]
 BIP49_SUBPATH = [MY_XFP, PURPOSE_49, COIN_0, ACCOUNT_0, 1, 7]
 BIP48_SUBPATH = [MY_XFP, PURPOSE_48, COIN_0, ACCOUNT_0, 0x80000000 | 2, 1, 7]
 BIP84_INPUT_SUBPATH = [MY_XFP, PURPOSE_84, COIN_0, ACCOUNT_0, 0, 3]
@@ -202,6 +205,27 @@ validate_must_fail(MockOutput(LEGACY_P2SH,
                               redeem_script=MULTISIG_SCRIPT),
                    CHANGE_MULTISIG_SETUP_MISMATCH,
                    active_multisig=MismatchedMultisig())
+
+
+# During a registered multisig spend, an output to one of this seed's single-sig
+# keys leaves the quorum: it's shown as a payment, never as change (SFT-8863).
+# The same outputs are change when no multisig is active.
+class RegisteredMultisig:
+    def validate_script(self, script, subpaths, same_suffix=False):
+        raise AssertionError('a single-key output is not a multisig script')
+
+
+for script_pubkey, subpaths, tap_subpaths, redeem_script in (
+        (NATIVE_P2WPKH, {PUBKEY: BIP84_CHANGE_SUBPATH}, None, None),
+        (GOOD_P2SH, {PUBKEY: BIP49_SUBPATH}, None, REDEEM_SCRIPT),
+        (P2PKH, {PUBKEY: BIP44_SUBPATH}, None, None),
+        (TAPROOT_SCRIPT, None, {TAP_PUBKEY: (BIP86_CHANGE_SUBPATH, [])}, None)):
+    for active_multisig, expect_change in ((None, True), (RegisteredMultisig(), False)):
+        output = MockOutput(script_pubkey, subpaths=subpaths, tap_subpaths=tap_subpaths,
+                            redeem_script=redeem_script)
+        output.validate(0, output._txo, MY_XFP, active_multisig)
+        assert output.is_change is expect_change, (script_pubkey, active_multisig)
+        assert (output.change_key is not None) is expect_change
 
 
 valid_mixed_segwit_change = MockOutput(NATIVE_P2WPKH, subpaths={PUBKEY: BIP84_CHANGE_SUBPATH})
