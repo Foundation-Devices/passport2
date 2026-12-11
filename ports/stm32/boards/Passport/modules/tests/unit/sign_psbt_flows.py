@@ -1,0 +1,193 @@
+# SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Drive signing with QR codes and with microSD from start to finish, with the pages,
+# the copy to flash and the review replaced: what each flow copies, how it names the
+# signed PSBT, and what it returns.
+
+import flows
+import microns
+import pages
+import tasks
+import utils
+import uasyncio as asyncio
+from errors import Error
+from flows import flow as flow_module
+from flows import sign_psbt_microsd_flow
+from public_constants import DIR_TRANSACTIONS, TXN_INPUT_OFFSET
+
+SIGNED = b'psbt\xff signed'
+events = []
+
+
+class MockPsbt:
+    def __init__(self, complete):
+        self.complete = complete
+
+    def is_complete(self):
+        return self.complete
+
+    def serialize(self, fd):
+        fd.write(SIGNED)
+
+
+class Scenario:
+    copy_error = None
+    complete = False
+
+
+async def mock_spinner_task(text, task, args=()):
+    events.append(('copy', task, args[1], args[2]))
+    if Scenario.copy_error is not None:
+        return (0, None, Scenario.copy_error)
+
+    def output_encoder(fd):
+        return fd
+    return (len(SIGNED), output_encoder, None)
+
+
+class MockSignPsbtCommonFlow:
+    def __init__(self, psbt_len):
+        events.append(('sign', psbt_len))
+
+    async def run(self):
+        return MockPsbt(Scenario.complete)
+
+
+class MockScanQRFlow:
+    def __init__(self, **kwargs):
+        pass
+
+    async def run(self):
+        return b'70736274ff00'
+
+
+class MockFilePickerFlow:
+    def __init__(self, **kwargs):
+        pass
+
+    async def run(self):
+        return ('tx-part.psbt', '/sd/transactions/tx-part.psbt', False)
+
+
+class MockSaveToMicroSDFlow:
+    def __init__(self, filename, path=None, **kwargs):
+        events.append(('save', filename, path))
+
+    async def run(self):
+        return '/sd/saved'
+
+
+class MockShowQRPage:
+    def __init__(self, qr_type, qr_data, left_micron, right_micron):
+        events.append(('show qr', bytes(qr_data)))
+
+    async def show(self):
+        # Left: save to microSD as well.
+        return False
+
+
+class MockLongTextPage:
+    def __init__(self, text, left_micron=None, card_header=None, **kwargs):
+        events.append(('success', card_header['title'], left_micron))
+
+    async def show(self):
+        return True
+
+
+class MockErrorPage:
+    def __init__(self, text, **kwargs):
+        events.append(('error', text))
+
+    async def show(self):
+        return True
+
+
+def reraise(e):
+    raise e
+
+
+def mock_securely_blank_file(path):
+    events.append(('blank', path))
+
+
+def mock_get_folder_path(folder):
+    return '/sd/' + folder
+
+
+async def run_tests():
+    import files
+
+    replacements = [
+        (utils, 'spinner_task', mock_spinner_task),
+        (utils, 'get_folder_path', mock_get_folder_path),
+        (flows, 'SignPsbtCommonFlow', MockSignPsbtCommonFlow),
+        (flows, 'ScanQRFlow', MockScanQRFlow),
+        (flows, 'FilePickerFlow', MockFilePickerFlow),
+        (flows, 'SaveToMicroSDFlow', MockSaveToMicroSDFlow),
+        (pages, 'ShowQRPage', MockShowQRPage),
+        (pages, 'LongTextPage', MockLongTextPage),
+        (pages, 'ErrorPage', MockErrorPage),
+        (files, 'securely_blank_file', mock_securely_blank_file),
+        (flow_module, 'handle_fatal_error', reraise),
+    ]
+    if hasattr(sign_psbt_microsd_flow, 'LongTextPage'):
+        replacements.append((sign_psbt_microsd_flow, 'LongTextPage', MockLongTextPage))
+    originals = [(module, name, getattr(module, name)) for module, name, _ in replacements]
+
+    try:
+        for module, name, replacement in replacements:
+            setattr(module, name, replacement)
+
+        # QR codes: the scanned data is copied, signed, shown as QR codes, and saved
+        # to microSD as well when the user asks.
+        from ubinascii import hexlify
+        folder = mock_get_folder_path(DIR_TRANSACTIONS)
+        for complete, filename in ((False, 'QR-part.psbt'), (True, 'QR-signed.psbt')):
+            events.clear()
+            Scenario.complete = complete
+            assert await flows.SignPsbtQRFlow().run() is True
+            assert events == [
+                ('copy', tasks.copy_psbt_to_external_flash_task, b'70736274ff00', TXN_INPUT_OFFSET),
+                ('sign', len(SIGNED)),
+                ('show qr', hexlify(SIGNED)),
+                ('save', filename, folder),
+                ('success', 'Signature added', microns.ScanQR),
+            ], events
+
+        # microSD: the file is copied, signed and saved next to the original, which is
+        # then erased. A PSBT still missing signatures keeps a single -part name.
+        events.clear()
+        Scenario.complete = False
+        flow = flows.SignPsbtMicroSDFlow()
+        result = await flow.run()
+        assert isinstance(result, MockPsbt)
+        assert events == [
+            ('copy', tasks.copy_psbt_file_to_external_flash_task, '/sd/transactions/tx-part.psbt',
+             TXN_INPUT_OFFSET),
+            ('sign', len(SIGNED)),
+            ('save', 'tx-part.psbt', '/sd/transactions'),
+            ('blank', '/sd/transactions/tx-part.psbt'),
+            ('success', 'Signature added', None),
+        ], events
+
+        # A PSBT that can't be copied ends either flow with an error naming its source.
+        Scenario.copy_error = Error.PSBT_INVALID
+        for flow_class, medium in ((flows.SignPsbtQRFlow, 'QR'), (flows.SignPsbtMicroSDFlow, 'microSD')):
+            events.clear()
+            assert await flow_class().run() is False
+            assert events[1:] == [('error', 'Invalid PSBT (copying {})'.format(medium))], events
+
+        Scenario.copy_error = Error.PSBT_TOO_LARGE
+        events.clear()
+        assert await flows.SignPsbtQRFlow().run() is False
+        assert events[1:] == [('error', 'PSBT too large')], events
+
+        return_value.write(b'OK')
+    finally:
+        for module, name, original in originals:
+            setattr(module, name, original)
+        Scenario.copy_error = None
+
+
+asyncio.run(run_tests())
