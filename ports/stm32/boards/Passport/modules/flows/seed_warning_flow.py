@@ -53,9 +53,9 @@ Would you like to view them now?'''
 
         if self.key_manager:
             if self.mention_passphrase and is_passphrase_active():
-                text = 'Passport is about to {} and passphrase'.format(self.action_text)
+                text = 'Passport is about to {} and passphrase.'.format(self.action_text)
             else:
-                text = 'Passport is about to {}'.format(self.action_text)
+                text = 'Passport is about to {}.'.format(self.action_text)
         else:
             text = 'Foundation and other legitimate companies will never ask you ' \
                    'to share these words outside of Passport.'
