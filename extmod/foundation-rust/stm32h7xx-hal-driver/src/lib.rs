@@ -214,6 +214,8 @@ pub enum Error {
         status: HAL_StatusTypeDef::Type,
         code: Option<NonZeroU32>,
     },
+    /// A full-duplex transfer, which the driver doesn't make.
+    Unsupported,
 }
 
 impl embedded_hal::spi::Error for Error {
@@ -221,7 +223,7 @@ impl embedded_hal::spi::Error for Error {
         use embedded_hal::spi::ErrorKind;
 
         match self {
-            Self::Hal { .. } => ErrorKind::Other,
+            Self::Hal { .. } | Self::Unsupported => ErrorKind::Other,
         }
     }
 }
@@ -266,14 +268,14 @@ impl SpiBus for Spi {
         _read: &mut [u8],
         _write: &[u8],
     ) -> Result<(), Self::Error> {
-        Ok(())
+        Err(Error::Unsupported)
     }
 
     fn transfer_in_place(
         &mut self,
         _words: &mut [u8],
     ) -> Result<(), Self::Error> {
-        Ok(())
+        Err(Error::Unsupported)
     }
 
     fn flush(&mut self) -> Result<(), Self::Error> {
