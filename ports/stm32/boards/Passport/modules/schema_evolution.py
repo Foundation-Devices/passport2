@@ -120,11 +120,16 @@ async def handle_foundational_evolutions():
             # When updating from v1.x.x firmware to v2.x.x firmware, we migrate the user settings.
             # This will only happen once, since from this point on the from_version major version will be 2 or more.
             if to_version.major_version() == 2 and from_version.major_version() == 1:
-                # First handle the flash cache migration
-                init_flash_cache()
+                try:
+                    # First handle the flash cache migration
+                    init_flash_cache()
 
-                # Now copy user settings from the internal flash to the external flash
-                migrate_settings()
+                    # Now copy user settings from the internal flash to the external flash
+                    migrate_settings()
+                except Exception as e:
+                    # Never let this stop the device from booting. It is tried again on the next boot.
+                    print('Settings migration failed: {}'.format(e))
+                    return
 
                 # Update the from_version in old settings so this doesn't happen again
                 old_settings.set('update', '{}->{}'.format(to_version, to_version))

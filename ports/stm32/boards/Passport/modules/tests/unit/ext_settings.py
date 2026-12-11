@@ -161,4 +161,100 @@ temp.enter_temporary_mode()
 temp.exit_temporary_mode()
 assert temp.get('temporary_seed') is None
 
+
+# What the driver raises when its redundant reads never agree.
+try:
+    from foundation import flash
+    flash.read(1 << 24, bytearray(1))
+except Exception as e:
+    FlashError = type(e)
+assert FlashError.__name__ == 'FlashError'
+
+
+class FailingFlash(MockFlash):
+    # Raises FlashError for the reads fails() picks, and for every write if writes_fail.
+    def __init__(self, size, fails=lambda address, length: False, writes_fail=False):
+        super().__init__(size)
+        self.fails = fails
+        self.writes_fail = writes_fail
+
+    def read(self, address, buf):
+        if self.fails(address, len(buf)):
+            raise FlashError('failed to read from SPI flash')
+        super().read(address, buf)
+
+    def write(self, address, buf):
+        if self.writes_fail:
+            raise FlashError('failed to write from SPI flash')
+        super().write(address, buf)
+
+
+def in_slot(slot, address):
+    return slot <= address < slot + SLOT_SIZE
+
+
+def load_with(fails):
+    common.sf.fails = fails
+    loaded = ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE)
+    loaded.load()
+    return loaded
+
+
+common.sf = FailingFlash(FLASH_SIZE)
+writer = ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE)
+for slot, revision, value in ((SLOTS[0], 1, 'older'), (SLOTS[1], 2, 'newer')):
+    writer.current.update({'_revision': revision, 'value': value})
+    writer.save_impl(slot, writer._serialize_current(), erase_old_pos=False)
+saved = bytes(common.sf.data)
+
+assert load_with(lambda address, length: False).get('value') == 'newer'
+
+# A slot that can't be read is skipped, whether its first bytes or the rest fail.
+assert load_with(lambda address, length: in_slot(SLOTS[1], address)).get('value') == 'older'
+assert load_with(lambda address, length: in_slot(SLOTS[1], address) and length != 4).get('value') == 'older'
+
+# With no slot readable the defaults are loaded, and nothing is written.
+loaded = load_with(lambda address, length: True)
+assert loaded.my_pos == 0
+assert loaded.current == ExtSettings.default_values()
+assert common.sf.data == saved
+
+# A blank flash that can't be written to is still loaded.
+common.sf = FailingFlash(FLASH_SIZE, writes_fail=True)
+loaded = load_with(lambda address, length: False)
+assert loaded.current == ExtSettings.default_values()
+
+# Saving skips a slot that can't be read, whichever order the slots are tried in.
+common.sf = FailingFlash(FLASH_SIZE, fails=lambda address, length: in_slot(SLOTS[0], address))
+for _ in range(16):
+    assert ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE).find_spot() == SLOTS[1]
+
+# With no blank slot, only a slot that was read is erased: sector-sized slots, so the erase shows.
+SECTOR = 4096
+SECTOR_SLOTS = range(SECTOR, 3 * SECTOR, SECTOR)
+unreadable, readable = SECTOR_SLOTS
+
+
+def full_flash(fails):
+    flash = FailingFlash(3 * SECTOR, fails=fails)
+    flash.data[SECTOR:] = b'\0' * (2 * SECTOR)
+    return flash
+
+
+for _ in range(16):
+    common.sf = full_flash(lambda address, length: unreadable <= address < readable)
+    assert ExtSettings(slots=SECTOR_SLOTS, slot_size=SECTOR).find_spot() == readable
+    assert common.sf.data[unreadable:readable] == b'\0' * SECTOR
+    assert common.sf.data[readable:] == b'\xff' * SECTOR
+
+# When no slot can be read, the read failure is raised and nothing is erased.
+common.sf = full_flash(lambda address, length: True)
+try:
+    ExtSettings(slots=SECTOR_SLOTS, slot_size=SECTOR).find_spot()
+except FlashError:
+    pass
+else:
+    raise RuntimeError('find_spot() should raise when no slot can be read')
+assert common.sf.data[SECTOR:] == b'\0' * (2 * SECTOR)
+
 return_value.write(b'OK')
