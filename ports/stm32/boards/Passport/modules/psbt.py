@@ -23,7 +23,7 @@ from public_constants import (
 )
 from multisig_wallet import MultisigWallet, disassemble_multisig_mn
 from wallets.utils import get_addr_type_from_bip_numbers
-from exceptions import (FatalPSBTIssue, FraudulentChangeOutput,
+from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, IncorrectActiveKey,
                         CHANGE_ADDRESS_NOT_OURS, CHANGE_MULTISIG_SETUP_MISMATCH,
                         CHANGE_WRONG_ACCOUNT_TYPE)
 from serializations import ser_compact_size, deser_compact_size, hash160, deser_compact_size_bytes
@@ -2689,11 +2689,14 @@ class psbtObject(psbtProxy):
                     others.add(path[0])
 
         others.discard(self.my_xfp)
-        msg = ', '.join(xfp2str(i) for i in others)
+        found = ', '.join(sorted(xfp2str(i) for i in others))
+        if len(others) > 1:
+            msg = 'None of the keys involved in this transaction belong to this Passport (need {}, found {}).'
+        else:
+            msg = 'The key involved in this transaction does not belong to this wallet (need {}, found {}).'
 
-        raise FatalPSBTIssue('None of the keys involved in this transaction '
-                             'belong to this Passport (need %s, found %s).'
-                             % (msg, xfp2str(self.my_xfp)))
+        raise IncorrectActiveKey(msg.format(xfp2str(self.my_xfp), found) +
+                                 '\n\nCheck the active key or passphrase and try again.')
 
     @classmethod
     def read_psbt(cls, fd):

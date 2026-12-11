@@ -49,7 +49,7 @@ class SignPsbtCommonFlow(Flow):
                                                                args=[self.psbt_len, self.psbt], show_progress=True)
             # print('psbt={} error_msg={} error={}'.format(self.psbt, error_msg, error))
             if error is not None:
-                await self.show_psbt_error(error_msg)
+                await self.show_psbt_error(error_msg, error)
                 self.set_result(None)
                 return
             if not self.psbt.multisig_import_needs_approval:
@@ -65,9 +65,13 @@ class SignPsbtCommonFlow(Flow):
             self.header = 'Policy transaction'
         self.goto(self.verify_change)
 
-    async def show_psbt_error(self, error_msg):
+    async def show_psbt_error(self, error_msg, error):
+        from errors import Error
         from pages import ErrorPage
-        await ErrorPage(text=self.psbt_error_text(error_msg)).show()
+        card_header = None
+        if error == Error.PSBT_INCORRECT_ACTIVE_KEY:
+            card_header = {'title': 'Incorrect Active Key'}
+        await ErrorPage(text=self.psbt_error_text(error_msg), card_header=card_header).show()
 
     async def verify_change(self):
         from pages import ErrorPage
@@ -238,7 +242,7 @@ class SignPsbtCommonFlow(Flow):
                                                     sign_psbt_task, args=[self.psbt], show_progress=True)
             gc.collect()
             if error is not None:
-                await self.show_psbt_error(error_msg)
+                await self.show_psbt_error(error_msg, error)
                 self.set_result(None)
                 return
 
