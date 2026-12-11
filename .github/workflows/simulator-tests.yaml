@@ -8,8 +8,11 @@ jobs:
   simulator-tests-pass:
     name: Simulator tests pass?
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
-      - run: sudo apt-get install -y xvfb
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb
       - run: xvfb-run -a nix develop .#build -c just test
