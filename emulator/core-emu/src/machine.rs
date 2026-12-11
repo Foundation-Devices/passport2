@@ -122,6 +122,8 @@ pub fn forget(state: &Path) -> Result<(), String> {
 pub enum Stop {
     /// The firmware turned the Passport off (the power latch).
     PoweredOff,
+    /// The power went in the middle of a serial flash operation (the control's `flash cut`).
+    PowerCut,
     /// The core stopped: an undefined instruction, a bus error, a lockup.
     Fault {
         pc: u32,
@@ -136,6 +138,7 @@ impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Stop::PoweredOff => write!(f, "the Passport turned itself off"),
+            Stop::PowerCut => write!(f, "the power was cut during a serial flash operation"),
             Stop::Fault { pc, message } => write!(f, "fault at pc {pc:#010x}: {message}"),
             Stop::Breakpoint { pc } => write!(f, "breakpoint at pc {pc:#010x}"),
         }
@@ -419,6 +422,9 @@ impl Machine {
             if self.board().powered_off {
                 return Err(self.stop(Stop::PoweredOff));
             }
+            if self.board().flash.cut_due(self.chip.now()) {
+                return Err(self.stop(Stop::PowerCut));
+            }
             self.give_board_to_chip();
         }
         Ok(())
@@ -453,10 +459,14 @@ impl Machine {
         }
         let board = self.board.clone();
         let board = board.lock().unwrap_or_else(|e| e.into_inner());
-        let spi_flash = board.flash.generation;
-        if spi_flash != self.saved_spi_flash {
-            staged.push(file::stage(&self.state.join("spiflash.bin"), &board.flash.bytes)?);
+        // as a power cut now leaves it: an operation still BUSY part done (saved again once it ends)
+        let persisted = board.flash.persisted(self.chip.now());
+        let partial = matches!(persisted, std::borrow::Cow::Owned(_));
+        if partial || board.flash.generation != self.saved_spi_flash {
+            staged.push(file::stage(&self.state.join("spiflash.bin"), &persisted)?);
         }
+        let spi_flash = if partial { u64::MAX } else { board.flash.generation };
+        drop(persisted);
         let eeprom = crate::board::lock(&board.eeprom);
         let eeprom_generation = eeprom.generation;
         if eeprom_generation != self.saved_eeprom {
@@ -634,6 +644,56 @@ mod tests {
             assert_eq!((in_flash, in_serial_flash), (screen == Screen::Mono, screen == Screen::Color), "{screen:?}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_cut_at_the_start_of_a_program_saves_none_of_it() {
+        let dir = std::env::temp_dir().join(format!("core-emu-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bootloader, firmware) = (dir.join("bootloader.bin"), dir.join("firmware.bin"));
+        // a stack, a reset handler, and the handler: `b .`
+        let mut code = 0x2400_1000u32.to_le_bytes().to_vec();
+        code.extend((FLASH_BASE + 9).to_le_bytes());
+        code.extend([0xFE, 0xE7]);
+        std::fs::write(&bootloader, code).unwrap();
+        let mut header = vec![0u8; image::FW_HEADER_SIZE];
+        header[..4].copy_from_slice(b"PASS");
+        std::fs::write(&firmware, header).unwrap();
+        let mut machine = Machine::new(Options {
+            screen: Screen::Color,
+            state: dir.join("state"),
+            bootloader: Some(bootloader),
+            firmware: Some(firmware),
+            battery: 80,
+            reference: false,
+            sd: None,
+            camera: None,
+            seed: Some(1),
+            user_pubkey: None,
+        })
+        .unwrap();
+        let start = machine.now();
+        {
+            let mut board = machine.board();
+            let flash = &mut board.flash;
+            flash.arm_cut(Some(w25q64::Cut { kind: w25q64::Kind::Program, count: 1, fraction: 0.0 }));
+            flash.set_now(start);
+            let mut program = vec![0x02, 0, 0x10, 0];
+            program.extend([0x00; 16]);
+            for bytes in [vec![0x06], program] {
+                flash.select(false);
+                for b in bytes {
+                    flash.transfer(b);
+                }
+                flash.select(true);
+            }
+        }
+        // the machine sees the cut only at the end of its first slice, a quarter into the program
+        assert_eq!(machine.run_for(PS_PER_MS), Err(Stop::PowerCut));
+        assert!(machine.now() > start);
+        let saved = std::fs::read(dir.join("state").join("spiflash.bin")).unwrap();
+        assert_eq!(saved[0x1000..0x1010], [0xFF; 16]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

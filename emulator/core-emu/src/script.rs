@@ -13,11 +13,17 @@
 //! - `battery PERCENT`: the state of charge.
 //! - `sd FILE|off`: a microSD card (its image) in the slot, or none.
 //! - `camera FILE|off`: the picture the camera sees (PNG), or grey.
+//! - `flash cut COUNT program|erase|any [FRACTION]`: the power goes FRACTION (0.5) of the way
+//!   through the COUNT-th next program or erase of the serial flash, which stays part done;
+//!   `flash cut off` disarms it.
+//! - `flash fault once|always|off`: the next read of the serial flash, or every one, gives its
+//!   first byte wrong (each time another value).
 //! - `screenshot FILE`: the screen to a PNG file.
 //! - `get NAME`: `run-state`, `time`, `pc`, `registers`, `console` (what it printed),
 //!   `stats` (instructions, virtual and host seconds, MIPS and ratio to real time since the start),
 //!   `camera` (`on` or `off`: the firmware woke the sensor to scan, or put it to sleep; then the
-//!   frames the DCMI took since core-emu started).
+//!   frames the DCMI took since core-emu started), `flash` (the serial flash's programs, erases
+//!   and reads since core-emu started).
 //! - `peek ADDRESS`: a word of the memory (not of the peripherals: a read can change them).
 //! - `string ADDRESS`: the C string at an address of the memory.
 
@@ -28,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::board::key_names;
 use crate::control::Frame;
+use crate::devices::w25q64::{Cut, Fault, Kind};
 use crate::machine::{Machine, PS_PER_MS, PS_PER_S};
 
 const PRESS: u64 = 150 * PS_PER_MS;
@@ -157,6 +164,32 @@ impl Session {
                 let path = std::path::PathBuf::from(rest(1));
                 self.machine.board().insert_sd(Some(&path))?;
             }
+            ["flash", "cut", "off"] => self.machine.board().flash.arm_cut(None),
+            ["flash", "cut", count, kind, fraction @ ..] if fraction.len() <= 1 => {
+                let count: u64 = count.parse().ok().filter(|&n| n > 0).ok_or("flash cut: a count from 1")?;
+                let kind = match *kind {
+                    "program" => Kind::Program,
+                    "erase" => Kind::Erase,
+                    "any" => Kind::Any,
+                    _ => return Err("flash cut: program, erase or any".into()),
+                };
+                let fraction = match fraction.first() {
+                    Some(f) => f
+                        .parse()
+                        .ok()
+                        .filter(|f: &f64| (0.0..=1.0).contains(f))
+                        .ok_or("flash cut: a fraction 0 to 1")?,
+                    None => 0.5,
+                };
+                self.machine.board().flash.arm_cut(Some(Cut { kind, count, fraction }));
+            }
+            ["flash", "fault", mode @ ("once" | "always" | "off")] => {
+                self.machine.board().flash.fault = match *mode {
+                    "once" => Fault::Once,
+                    "always" => Fault::Always,
+                    _ => Fault::Off,
+                };
+            }
             ["camera", "off"] => crate::board::lock(&self.machine.board().camera).set_picture(None)?,
             ["camera", ..] if !rest(1).is_empty() => {
                 let path = std::path::PathBuf::from(rest(1));
@@ -188,6 +221,11 @@ impl Session {
                 let camera = self.machine.board().camera.clone();
                 let camera = crate::board::lock(&camera);
                 return Ok(Answer::Value(format!("{} {}", if camera.on { "on" } else { "off" }, camera.frames)));
+            }
+            ["get", "flash"] => {
+                let board = self.machine.board();
+                let f = &board.flash;
+                return Ok(Answer::Value(format!("programs {} erases {} reads {}", f.programs, f.erases, f.reads)));
             }
             ["get", "pc"] => return Ok(Answer::Value(format!("{:#010x}", self.machine.chip.pc()))),
             ["get", "console"] => return Ok(Answer::Value(self.transcript.clone())),

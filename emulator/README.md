@@ -101,10 +101,20 @@ comment), then `--until TEXT` (the console) and `--seconds N`, and writes
 `--screenshot FILE`. With none of these, it runs until the Passport turns itself off. The
 commands (see `core-emu/src/script.rs`): `wait SECONDS`, `key NAME down|up`, `press NAME...`,
 `until TEXT`, `power down|up`, `battery PERCENT`, `sd FILE|off`, `camera FILE|off`,
-`screenshot FILE`, `get run-state|time|pc|registers|console|stats|camera`, `peek ADDRESS`,
+`flash cut COUNT program|erase|any [FRACTION]|off`, `flash fault once|always|off`,
+`screenshot FILE`, `get run-state|time|pc|registers|console|stats|camera|flash`, `peek ADDRESS`,
 `string ADDRESS` (memory only: a read of a peripheral can change it). `get camera` answers
 whether the firmware has the camera on (while a QR scanner is open) and how many frames the
 DCMI took since core-emu started: `on 42`, `off 42`.
+
+The serial flash is saved as a power cut would leave it: a program or an erase still BUSY is
+part done: the cells it changes, in the order it changes them, are new up to the share of
+its time gone by, and old after. For the tests of torn writes, `flash cut 3 erase 0.5` takes
+the power halfway through the third next erase: the chip takes no command after it, and the
+run state is `off: the power was cut during a serial flash operation`. `get flash` counts
+the programs, erases and reads since core-emu started, to aim at one.
+`flash fault once` gives the first byte of the next read wrong, `flash fault always` that of
+every read, another value each time: a flaky bus, for the firmware's redundant reads.
 
 ```sh
 just emu --fresh --seed 1 --bootloader BOOTLOADER --firmware v2.3.11-passport.bin \

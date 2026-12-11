@@ -4,6 +4,13 @@
 //! The W25Q64JV serial NOR flash (U9, 8 MB) on SPI4, its chip select on PE11:
 //! the settings of the firmware. Single-wire commands only; a program or an
 //! erase keeps BUSY set for a typical time of the data sheet.
+//!
+//! A power cut while BUSY leaves the operation part done ([`W25q64::persisted`]):
+//! the cells it changes, in the order it changes them, hold their new value up
+//! to the share of its time gone by, their old value after. For tests, the
+//! control can cut the power in the middle of a chosen operation ([`Cut`]),
+//! after which the chip takes no command, and make reads come back wrong
+//! ([`Fault`]).
 
 /// Picoseconds.
 const PAGE_PROGRAM: u64 = 400_000_000; // 0.4 ms
@@ -12,9 +19,51 @@ const BLOCK_ERASE: u64 = 150_000_000_000; // 150 ms
 const CHIP_ERASE: u64 = 2_000_000_000_000; // 2 s (20 s typical: shortened)
 
 pub const SIZE: usize = 8 << 20;
+const PAGE: usize = 256;
 const JEDEC_ID: [u8; 3] = [0xEF, 0x40, 0x17];
 const STATUS_BUSY: u8 = 0x01;
 const STATUS_WEL: u8 = 0x02;
+
+/// A program or an erase: the cells it changes, from `start` on and wrapping at the end of
+/// its aligned `region`, what they held, when it began.
+struct Operation {
+    start: usize,
+    region: usize,
+    old: Vec<u8>,
+    from: u64,
+}
+
+impl Operation {
+    /// The `i`-th cell it changes.
+    fn cell(&self, i: usize) -> usize {
+        (self.start & !(self.region - 1)) | ((self.start + i) & (self.region - 1))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Program,
+    Erase,
+    Any,
+}
+
+/// A power cut at the `count`-th next operation of `kind`, `fraction` of its busy time in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub kind: Kind,
+    pub count: u64,
+    pub fraction: f64,
+}
+
+/// Reads that come back wrong: the first byte of the next read only, or of every read (a
+/// different value each time), as a flaky bus would give them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fault {
+    #[default]
+    Off,
+    Once,
+    Always,
+}
 
 pub struct W25q64 {
     pub bytes: Vec<u8>,
@@ -30,6 +79,17 @@ pub struct W25q64 {
     now: u64,
     powered_down: bool,
     unique_id: [u8; 8],
+    /// The last program or erase, for a power cut while it is BUSY.
+    operation: Option<Operation>,
+    pub programs: u64,
+    pub erases: u64,
+    pub reads: u64,
+    cut: Option<Cut>,
+    /// When the armed cut takes the power.
+    cut_at: Option<u64>,
+    pub fault: Fault,
+    /// The value the first byte of the current read is XORed with.
+    corrupt: u8,
 }
 
 impl W25q64 {
@@ -47,7 +107,42 @@ impl W25q64 {
             now: 0,
             powered_down: false,
             unique_id,
+            operation: None,
+            programs: 0,
+            erases: 0,
+            reads: 0,
+            cut: None,
+            cut_at: None,
+            fault: Fault::Off,
+            corrupt: 0,
         }
+    }
+
+    /// Arms a power cut (`None`: disarms it).
+    pub fn arm_cut(&mut self, cut: Option<Cut>) {
+        self.cut = cut.filter(|c| c.count > 0);
+        self.cut_at = None;
+    }
+
+    /// The armed cut is due at `now`.
+    pub fn cut_due(&self, now: u64) -> bool {
+        self.cut_at.is_some_and(|at| now >= at)
+    }
+
+    /// The cells as a power cut at `now`, or at the armed cut if it came first, leaves them:
+    /// an operation still BUSY is part done.
+    pub fn persisted(&self, now: u64) -> std::borrow::Cow<'_, [u8]> {
+        let now = self.cut_at.map_or(now, |at| now.min(at));
+        let Some(op) = self.operation.as_ref().filter(|_| now < self.busy_until) else {
+            return std::borrow::Cow::Borrowed(&self.bytes);
+        };
+        let span = (self.busy_until - op.from).max(1);
+        let done = (u128::from(now.saturating_sub(op.from)) * op.old.len() as u128 / u128::from(span)) as usize;
+        let mut bytes = self.bytes.clone();
+        for (i, &old) in op.old.iter().enumerate().skip(done) {
+            bytes[op.cell(i)] = old;
+        }
+        std::borrow::Cow::Owned(bytes)
     }
 
     pub fn set_now(&mut self, now: u64) {
@@ -61,7 +156,7 @@ impl W25q64 {
     /// The chip select, active low.
     pub fn select(&mut self, level: bool) {
         let selected = !level;
-        if selected == self.selected {
+        if selected == self.selected || self.cut_due(self.now) {
             return;
         }
         self.selected = selected;
@@ -91,13 +186,14 @@ impl W25q64 {
             0xB9 => self.powered_down = true,
             0xAB => self.powered_down = false,
             0x02 if self.command.len() > 4 && self.write_enabled() => {
-                let start = self.address_of();
-                let page = start & !0xFF;
-                for (i, &b) in self.command[4..].iter().take(256).enumerate() {
-                    let at = (page | ((start + i as u32) & 0xFF)) as usize;
+                let mut op =
+                    Operation { start: self.address_of() as usize, region: PAGE, old: Vec::new(), from: self.now };
+                for (i, &b) in self.command[4..].iter().take(PAGE).enumerate() {
+                    let at = op.cell(i);
+                    op.old.push(self.bytes[at]);
                     self.bytes[at] &= b;
                 }
-                self.done(PAGE_PROGRAM);
+                self.done(PAGE_PROGRAM, Some((Kind::Program, op)));
             }
             0x20 | 0x52 | 0xD8 if self.command.len() >= 4 && self.write_enabled() => {
                 let (size, time) = match opcode {
@@ -106,12 +202,13 @@ impl W25q64 {
                     _ => (64 << 10, BLOCK_ERASE),
                 };
                 let start = self.address_of() as usize & !(size - 1);
+                let old = self.bytes[start..start + size].to_vec();
                 self.bytes[start..start + size].fill(0xFF);
-                self.done(time);
+                self.done(time, Some((Kind::Erase, Operation { start, region: size, old, from: self.now })));
             }
             0xC7 | 0x60 if self.write_enabled() => {
                 self.bytes.fill(0xFF);
-                self.done(CHIP_ERASE);
+                self.done(CHIP_ERASE, None);
             }
             0x01 if self.command.len() >= 2 && self.write_enabled() => {
                 self.status[0] = (self.status[0] & 0x03) | (self.command[1] & 0xFC);
@@ -124,15 +221,50 @@ impl W25q64 {
         }
     }
 
-    fn done(&mut self, time: u64) {
+    /// A program or an erase began: BUSY for `time`. `what`: its kind and its operation
+    /// (none for a chip erase, which a cut leaves whole).
+    fn done(&mut self, time: u64, what: Option<(Kind, Operation)>) {
         self.status[0] &= !STATUS_WEL;
         self.busy_until = self.now + time;
         self.generation += 1;
+        let Some((kind, op)) = what else {
+            self.erases += 1;
+            self.operation = None;
+            return;
+        };
+        match kind {
+            Kind::Program => self.programs += 1,
+            _ => self.erases += 1,
+        }
+        self.operation = Some(op);
+        if let Some(cut) = &mut self.cut
+            && (cut.kind == Kind::Any || cut.kind == kind)
+        {
+            cut.count -= 1;
+            if cut.count == 0 {
+                self.cut_at = Some(self.now + (time as f64 * cut.fraction.clamp(0.0, 1.0)) as u64);
+                self.cut = None;
+            }
+        }
+    }
+
+    /// The address of a read is in: its first byte comes back wrong if a fault says so.
+    fn start_read(&mut self) {
+        self.address = self.address_of();
+        self.reads += 1;
+        self.corrupt = match self.fault {
+            Fault::Off => 0,
+            Fault::Once => {
+                self.fault = Fault::Off;
+                0x01
+            }
+            Fault::Always => (self.reads as u8).wrapping_mul(0x1D) | 0x01,
+        };
     }
 
     /// A byte on the bus: the byte the device drives back.
     pub fn transfer(&mut self, byte: u8) -> u8 {
-        if !self.selected {
+        if !self.selected || self.cut_due(self.now) {
             return 0xFF;
         }
         self.command.push(byte);
@@ -153,11 +285,11 @@ impl W25q64 {
             // unique ID, after 4 dummy bytes
             0x4B if n >= 6 => self.unique_id.get(n - 6).copied().unwrap_or(0xFF),
             0x03 if n == 4 => {
-                self.address = self.address_of();
+                self.start_read();
                 0xFF
             }
             0x0B if n == 5 => {
-                self.address = self.address_of();
+                self.start_read();
                 0xFF
             }
             0x03 | 0x0B if n > 4 && !self.busy() => {
@@ -165,7 +297,7 @@ impl W25q64 {
                 if n <= skip {
                     return 0xFF;
                 }
-                let b = self.bytes[self.address as usize];
+                let b = self.bytes[self.address as usize] ^ std::mem::take(&mut self.corrupt);
                 self.address = (self.address + 1) & (SIZE as u32 - 1);
                 b
             }
@@ -176,7 +308,9 @@ impl W25q64 {
     /// When BUSY falls after `now`, picoseconds: nothing for the chip to
     /// wait for (the board reports it, the firmware polls the status).
     pub fn next_event(&self, now: u64) -> Option<u64> {
-        (now < self.busy_until).then_some(self.busy_until)
+        let busy = (now < self.busy_until).then_some(self.busy_until);
+        let cut = self.cut_at.filter(|&at| at > now);
+        busy.into_iter().chain(cut).min()
     }
 }
 
@@ -208,5 +342,73 @@ mod tests {
         command(&mut f, &[0x20, 0, 0x10, 0x80]);
         assert_eq!(f.bytes[0x1000], 0xFF);
         assert_eq!(f.generation, 2);
+    }
+
+    #[test]
+    fn a_cut_while_busy_leaves_the_operation_part_done() {
+        let mut f = W25q64::new(Vec::new(), [1; 8]);
+        command(&mut f, &[0x06]);
+        let mut program = vec![0x02, 0, 0x10, 0x00];
+        program.extend([0x00; 256]);
+        command(&mut f, &program);
+        assert_eq!(f.persisted(PAGE_PROGRAM)[0x1000..0x1100], [0x00; 256], "done: all of it");
+        let half = f.persisted(PAGE_PROGRAM / 2);
+        assert_eq!(half[0x1000..0x1080], [0x00; 128]);
+        assert_eq!(half[0x1080..0x1100], [0xFF; 128], "the rest as before");
+        assert_eq!(f.persisted(0)[0x1000], 0xFF, "a cut at its start: none of it");
+
+        f.set_now(PAGE_PROGRAM);
+        command(&mut f, &[0x06]);
+        command(&mut f, &[0x20, 0, 0x10, 0x00]);
+        let quarter = f.persisted(PAGE_PROGRAM + SECTOR_ERASE / 4);
+        assert_eq!(quarter[0x1000..0x1400], [0xFF; 0x400], "erased so far");
+        assert_eq!(quarter[0x1400], 0xFF, "past the page: erased before too");
+        assert_eq!(quarter[0x10FF], 0xFF);
+        assert_eq!(f.persisted(PAGE_PROGRAM + SECTOR_ERASE / 64)[0x1080], 0x00, "not reached yet: still programmed");
+    }
+
+    #[test]
+    fn an_armed_cut_falls_in_the_chosen_operation() {
+        let mut f = W25q64::new(Vec::new(), [1; 8]);
+        f.arm_cut(Some(Cut { kind: Kind::Erase, count: 2, fraction: 0.5 }));
+        for (i, address) in [0x10u8, 0x20, 0x30].into_iter().enumerate() {
+            f.set_now(i as u64 * SECTOR_ERASE * 2);
+            command(&mut f, &[0x06]);
+            command(&mut f, &[0x02, 0, address, 0, 0]);
+            f.set_now(i as u64 * SECTOR_ERASE * 2 + PAGE_PROGRAM);
+            command(&mut f, &[0x06]);
+            command(&mut f, &[0x20, 0, address, 0]);
+        }
+        let second = 2 * SECTOR_ERASE + PAGE_PROGRAM;
+        assert!(!f.cut_due(second + SECTOR_ERASE / 2 - 1));
+        assert!(f.cut_due(second + SECTOR_ERASE / 2));
+        assert_eq!((f.programs, f.erases), (2, 2), "the third came after the cut");
+    }
+
+    #[test]
+    fn a_cut_halfway_through_a_short_program_keeps_the_bytes_sent_first() {
+        for (offset, first, rest) in [(64, 0x1040, 0x1048), (192, 0x10C0, 0x10C8), (248, 0x10F8, 0x1000)] {
+            let mut f = W25q64::new(Vec::new(), [1; 8]);
+            command(&mut f, &[0x06]);
+            let mut program = vec![0x02, 0, 0x10, offset];
+            program.extend([0x00; 16]);
+            command(&mut f, &program);
+            let half = f.persisted(PAGE_PROGRAM / 2);
+            assert_eq!(half[first..first + 8], [0x00; 8], "at {offset}");
+            assert_eq!(half[rest..rest + 8], [0xFF; 8], "at {offset}");
+        }
+    }
+
+    #[test]
+    fn a_fault_spoils_one_read_or_all() {
+        let mut f = W25q64::new(vec![0x5A; 16], [1; 8]);
+        f.fault = Fault::Once;
+        assert_eq!(command(&mut f, &[0x03, 0, 0, 0, 0, 0])[4..], [0x5B, 0x5A], "the first byte, once");
+        assert_eq!(command(&mut f, &[0x03, 0, 0, 0, 0, 0])[4..], [0x5A, 0x5A]);
+        f.fault = Fault::Always;
+        let a = command(&mut f, &[0x0B, 0, 0, 0, 0, 0])[5];
+        let b = command(&mut f, &[0x0B, 0, 0, 0, 0, 0])[5];
+        assert!(a != 0x5A && b != 0x5A && a != b, "every read wrong, and not the same way");
+        assert_eq!(f.reads, 4);
     }
 }
