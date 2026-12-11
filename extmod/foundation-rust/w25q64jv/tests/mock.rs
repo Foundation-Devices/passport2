@@ -3,8 +3,21 @@
 // SPDX-FileCopyrightText: © 2024 Foundation Devices, Inc. <hello@foundation.xyz>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use core::cell::Cell;
 use embedded_hal_mock::eh1::spi;
-use w25q64jv::{command, Status1, W25Q64JV};
+use w25q64jv::{command, Error, Status1, W25Q64JV};
+
+thread_local! {
+    static NOW_MS: Cell<u32> = const { Cell::new(0) };
+    static STEP_MS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Each call moves the time on by `STEP_MS`.
+fn clock() -> u32 {
+    let now = NOW_MS.get();
+    NOW_MS.set(now.wrapping_add(STEP_MS.get()));
+    now
+}
 
 #[test]
 fn test_read_status_1() {
@@ -17,7 +30,7 @@ fn test_read_status_1() {
     ];
 
     let mut spi = spi::Mock::new(&expectations);
-    let mut flash = W25Q64JV::new(&mut spi);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
     assert_eq!(flash.read_status_1().unwrap(), status1);
 
     spi.done();
@@ -66,7 +79,7 @@ fn status_is_read_only_while_a_program_or_erase_may_run() {
     .concat();
 
     let mut spi = spi::Mock::new(&expectations);
-    let mut flash = W25Q64JV::new(&mut spi);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
     let mut buf = [0; 2];
     flash.fast_read(0x100, &mut buf).unwrap();
     flash.fast_read(0x100, &mut buf).unwrap();
@@ -75,6 +88,37 @@ fn status_is_read_only_while_a_program_or_erase_may_run() {
     flash.fast_read(0x100, &mut buf).unwrap();
     assert_eq!(buf, [3, 4]);
     flash.fast_read(0x100, &mut buf).unwrap();
+
+    spi.done();
+}
+
+#[test]
+fn a_stuck_erase_times_out() {
+    // The tick wraps during the erase.
+    NOW_MS.set(u32::MAX - 400);
+    STEP_MS.set(300);
+
+    let expectations = [
+        status(Status1::empty()),
+        transaction(vec![spi::Transaction::write(command::WRITE_ENABLE)]),
+        transaction(vec![spi::Transaction::write_vec(vec![
+            command::SECTOR_ERASE,
+            0,
+            0x10,
+            0,
+        ])]),
+        status(Status1::BUSY | Status1::WEL),
+        status(Status1::BUSY | Status1::WEL),
+        status(Status1::BUSY | Status1::WEL),
+        status(Status1::empty()),
+    ]
+    .concat();
+
+    let mut spi = spi::Mock::new(&expectations);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
+    flash.sector_erase(0x1000).unwrap();
+    assert!(matches!(flash.flush(), Err(Error::Timeout)));
+    assert!(!flash.is_busy().unwrap());
 
     spi.done();
 }
