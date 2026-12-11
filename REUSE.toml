@@ -28,12 +28,6 @@ SPDX-FileCopyrightText = "Copyright (c) 2003 by Joergen Ibsen / Jibz"
 SPDX-License-Identifier = "Zlib"
 
 [[annotations]]
-path = "ports/stm32/boards/Passport/common/micro-ecc/**"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "Copyright (c) 2014, Kenneth MacKay"
-SPDX-License-Identifier = "BSD-2-Clause"
-
-[[annotations]]
 path = "ports/stm32/pybcdc.inf_template"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["", "Copyright (c) 2000 Microsoft Corporation", "Copyright (C) 2007 Microchip Technology Inc.", "Copyright (c) 2016-2021 Damien P. George (http://micropython.org/)"]
@@ -68,3 +62,18 @@ path = ".github/actions/rust-toolchain/action.yml"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2021 David Tolnay <dtolnay@gmail.com>"
 SPDX-License-Identifier = "MIT"
+
+# The last table that matches a file wins, so these come after the MicroPython globs
+# above, which would otherwise claim them.
+[[annotations]]
+path = "ports/stm32/boards/Passport/common/micro-ecc/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Copyright (c) 2014, Kenneth MacKay"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+# Passport's own files.
+[[annotations]]
+path = ["ports/stm32/boards/Passport/include/se-config.h", "ports/stm32/boards/Passport/pins.csv"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2020 Foundation Devices, Inc. <hello@foundationdevices.com>"
+SPDX-License-Identifier = "GPL-3.0-or-later"
