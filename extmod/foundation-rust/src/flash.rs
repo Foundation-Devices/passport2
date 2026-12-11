@@ -1,28 +1,49 @@
 // SPDX-FileCopyrightText: 2024 Foundation Devices, Inc. <hello@foundation.xyz>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use core::{cell::RefCell, slice};
+use core::{
+    cell::{RefCell, RefMut},
+    mem::MaybeUninit,
+    ptr::{addr_of, addr_of_mut},
+    slice,
+};
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use embedded_storage_redundant::RedundantRead;
-use once_cell::unsync::Lazy;
 
-// The on-device flash storage device.
+#[cfg(all(target_os = "none", target_arch = "arm"))]
+type Flash =
+    RedundantRead<w25q64jv::W25Q64JV<stm32h7xx_hal_driver::SpiDevice>, 1024, 3>;
+
+// Technically RedundantRead is not needed in the simulator, but to test this
+// piece of code that is used on device is kept here.
+#[cfg(not(target_arch = "arm"))]
+type Flash = RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 1024, 3>;
+
+// The flash storage device.
 //
 // This assumes the code is single threaded and this is not used during
 // interrupts.
 //
 // If we reach that point in the future, I'd recommend a Mutex.
+//
+// Left uninitialised so that it is in .bss, not copied from the firmware image.
 /// cbindgen:ignore
+static mut FLASH: MaybeUninit<RefCell<Flash>> = MaybeUninit::uninit();
+static mut FLASH_OPEN: bool = false;
+
+fn flash() -> RefMut<'static, Flash> {
+    unsafe {
+        if !FLASH_OPEN {
+            (*addr_of_mut!(FLASH)).write(RefCell::new(open()));
+            FLASH_OPEN = true;
+        }
+
+        (*addr_of!(FLASH)).assume_init_ref().borrow_mut()
+    }
+}
+
 #[cfg(all(target_os = "none", target_arch = "arm"))]
-static mut FLASH: Lazy<
-    RefCell<
-        RedundantRead<
-            w25q64jv::W25Q64JV<stm32h7xx_hal_driver::SpiDevice>,
-            1024,
-            3,
-        >,
-    >,
-> = Lazy::new(|| {
+fn open() -> Flash {
     use cmsis_device_h7_sys::{GPIOE, SPI4};
     use stm32h7xx_hal_driver::{gpio, rcc, sys, Spi, SpiDevice};
     use w25q64jv::W25Q64JV;
@@ -92,18 +113,11 @@ static mut FLASH: Lazy<
     };
 
     let spi_device = SpiDevice::new(spi4, cs);
-    RefCell::new(RedundantRead::new(W25Q64JV::new(spi_device), 9))
-});
+    RedundantRead::new(W25Q64JV::new(spi_device), 9)
+}
 
-// The flash storage for the simulator.
-//
-// Technically RedundantRead is not needed, but to test this piece of code
-// that is used on device is kept here.
-/// cbindgen:ignore
 #[cfg(not(target_arch = "arm"))]
-static mut FLASH: Lazy<
-    RefCell<RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 1024, 3>>,
-> = Lazy::new(|| {
+fn open() -> Flash {
     use embedded_storage_fs::File;
 
     // Unit tests get a flash of their own, which their fixture deletes.
@@ -118,8 +132,8 @@ static mut FLASH: Lazy<
     // The capacity is 8 MiB as in the hardware.
     let file = File::open(path, 8 * 1024 * 1024)
         .expect("Could not open SPI flash file");
-    RefCell::new(RedundantRead::new(file, 3))
-});
+    RedundantRead::new(file, 3)
+}
 
 const CAPACITY: u32 = 8 * 1024 * 1024;
 const PAGE_SIZE: u32 = 256;
@@ -144,7 +158,7 @@ pub unsafe extern "C" fn read(offset: u32, data: *mut u8, len: usize) -> bool {
         return false;
     }
 
-    let mut flash = unsafe { FLASH.borrow_mut() };
+    let mut flash = flash();
     let buf = unsafe { slice::from_raw_parts_mut(data, len) };
 
     flash.read(offset, buf).is_ok()
@@ -167,7 +181,7 @@ pub unsafe extern "C" fn write(
         return false;
     }
 
-    let mut flash = unsafe { FLASH.borrow_mut() };
+    let mut flash = flash();
     let buf = unsafe { slice::from_raw_parts(data, len) };
 
     flash.write(offset, buf).is_ok()
@@ -180,7 +194,7 @@ pub extern "C" fn sector_erase(offset: u32) -> bool {
         return false;
     }
 
-    let mut flash = unsafe { FLASH.borrow_mut() };
+    let mut flash = flash();
 
     #[cfg(target_arch = "arm")]
     {
@@ -210,7 +224,7 @@ pub extern "C" fn block_erase(offset: u32) -> bool {
         return false;
     }
 
-    let mut flash = unsafe { FLASH.borrow_mut() };
+    let mut flash = flash();
 
     #[cfg(target_arch = "arm")]
     {
@@ -241,7 +255,7 @@ pub extern "C" fn is_busy(result: &mut bool) -> bool {
 
     #[cfg(target_arch = "arm")]
     {
-        let mut flash = unsafe { FLASH.borrow_mut() };
+        let mut flash = flash();
 
         match flash.as_mut_inner().read_status_1() {
             Ok(status) => *result = status.contains(w25q64jv::Status1::BUSY),
@@ -257,7 +271,7 @@ pub extern "C" fn is_busy(result: &mut bool) -> bool {
 pub extern "C" fn wait_done() -> bool {
     #[cfg(target_arch = "arm")]
     {
-        let mut flash = unsafe { FLASH.borrow_mut() };
+        let mut flash = flash();
 
         if flash.as_mut_inner().flush().is_err() {
             return false;
