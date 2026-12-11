@@ -537,11 +537,19 @@ void foundation_firmware_verify_update_signatures(const uint8_t *header,
 
 /**
  * Read from the flash storage.
+ *
+ * # Safety
+ *
+ * `data` must point to `len` bytes that can be written.
  */
 bool foundation_flash_read(uint32_t offset, uint8_t *data, size_t len);
 
 /**
  * Write to the flash storage.
+ *
+ * # Safety
+ *
+ * `data` must point to `len` bytes that can be read.
  */
 bool foundation_flash_write(uint32_t offset, const uint8_t *data, size_t len);
 

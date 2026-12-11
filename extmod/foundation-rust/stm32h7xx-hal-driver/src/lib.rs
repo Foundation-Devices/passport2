@@ -45,12 +45,22 @@ pub mod rcc {
         tmpreg & bit
     }
 
+    /// Enable the GPIOE clock.
+    ///
+    /// # Safety
+    ///
+    /// Writes the RCC register directly; nothing else may be changing it.
     pub unsafe fn gpioe_clk_enable() {
         let ahb4enr = ptr::addr_of_mut!((*RCC).AHB4ENR);
         set_bit(ahb4enr, RCC_AHB4ENR_GPIOEEN);
         read_bit(ahb4enr, RCC_AHB4ENR_GPIOEEN);
     }
 
+    /// Enable the SPI4 clock.
+    ///
+    /// # Safety
+    ///
+    /// Writes the RCC register directly; nothing else may be changing it.
     pub unsafe fn spi4_clk_enable() {
         let apb2enr = ptr::addr_of_mut!((*RCC).APB2ENR);
         set_bit(apb2enr, RCC_APB2ENR_SPI4EN);
@@ -73,7 +83,7 @@ pub mod gpio {
     }
 
     impl OutputPin {
-        /// SAFETY:
+        /// # Safety
         ///
         /// - User must make sure to not initialize the same pin twice.
         /// - The peripheral clock must be enabled for this function
@@ -143,6 +153,11 @@ pub struct Spi {
 
 impl Spi {
     /// Creates a new [`Spi`] driver instance.
+    ///
+    /// # Safety
+    ///
+    /// `instance` must be an SPI peripheral, with its clock and pins set
+    /// up, that nothing else drives.
     pub unsafe fn new(
         instance: *mut SPI_TypeDef,
         init: SPI_InitTypeDef,

@@ -122,29 +122,33 @@ static mut FLASH: Lazy<
 });
 
 /// Read from the flash storage.
+///
+/// # Safety
+///
+/// `data` must point to `len` bytes that can be written.
 #[export_name = "foundation_flash_read"]
-pub extern "C" fn read(offset: u32, data: *mut u8, len: usize) -> bool {
+pub unsafe extern "C" fn read(offset: u32, data: *mut u8, len: usize) -> bool {
     let mut flash = unsafe { FLASH.borrow_mut() };
     let buf = unsafe { slice::from_raw_parts_mut(data, len) };
 
-    if let Err(_) = flash.read(offset, buf) {
-        false
-    } else {
-        true
-    }
+    flash.read(offset, buf).is_ok()
 }
 
 /// Write to the flash storage.
+///
+/// # Safety
+///
+/// `data` must point to `len` bytes that can be read.
 #[export_name = "foundation_flash_write"]
-pub extern "C" fn write(offset: u32, data: *const u8, len: usize) -> bool {
+pub unsafe extern "C" fn write(
+    offset: u32,
+    data: *const u8,
+    len: usize,
+) -> bool {
     let mut flash = unsafe { FLASH.borrow_mut() };
     let buf = unsafe { slice::from_raw_parts(data, len) };
 
-    if let Err(_) = flash.write(offset, buf) {
-        false
-    } else {
-        true
-    }
+    flash.write(offset, buf).is_ok()
 }
 
 /// Erase a sector of the flash storage.
@@ -227,7 +231,7 @@ pub extern "C" fn wait_done() -> bool {
     {
         let mut flash = unsafe { FLASH.borrow_mut() };
 
-        if let Err(_) = flash.as_mut_inner().flush() {
+        if flash.as_mut_inner().flush().is_err() {
             return false;
         }
     }

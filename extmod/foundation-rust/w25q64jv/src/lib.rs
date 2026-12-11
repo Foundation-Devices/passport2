@@ -94,7 +94,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
         // These are assertions to avoid logic errors, there should never be a
         // case where code using this driver doesn't perform the page program
         // in chunks or where the page offset is not aligned.
-        assert!(buf.len() >= 1 && buf.len() <= 256);
+        assert!(!buf.is_empty() && buf.len() <= 256);
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
