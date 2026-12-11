@@ -31,6 +31,19 @@ def render_op_return_message(message):
     return b2a_hex(message.encode()).decode()
 
 
+def incorrect_key_advice():
+    from utils import has_permanent_seed, has_temporary_seed, is_passphrase_active
+    if is_passphrase_active():
+        return 'A passphrase is active. Check the passphrase and try again.'
+    if not has_temporary_seed():
+        return 'Check the active key or passphrase and try again.'
+    # Clear Temporary Seed is only offered when there is a main seed to go back to.
+    if has_permanent_seed():
+        return ('A temporary seed is active. If this transaction is for the main seed, '
+                'clear the temporary seed and try again.')
+    return 'A temporary seed is active. Check the temporary seed and try again.'
+
+
 class SignPsbtCommonFlow(Flow):
     def __init__(self, psbt_len):
         import chains
@@ -68,10 +81,12 @@ class SignPsbtCommonFlow(Flow):
     async def show_psbt_error(self, error_msg, error):
         from errors import Error
         from pages import ErrorPage
+        text = self.psbt_error_text(error_msg)
         card_header = None
         if error == Error.PSBT_INCORRECT_ACTIVE_KEY:
+            text = '{}\n\n{}'.format(text, incorrect_key_advice())
             card_header = {'title': 'Incorrect Active Key'}
-        await ErrorPage(text=self.psbt_error_text(error_msg), card_header=card_header).show()
+        await ErrorPage(text=text, card_header=card_header).show()
 
     async def verify_change(self):
         from pages import ErrorPage

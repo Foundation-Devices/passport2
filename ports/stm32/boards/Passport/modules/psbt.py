@@ -2695,8 +2695,7 @@ class psbtObject(psbtProxy):
         else:
             msg = 'The key involved in this transaction does not belong to this wallet (need {}, found {}).'
 
-        raise IncorrectActiveKey(msg.format(xfp2str(self.my_xfp), found) +
-                                 '\n\nCheck the active key or passphrase and try again.')
+        raise IncorrectActiveKey(msg.format(xfp2str(self.my_xfp), found))
 
     @classmethod
     def read_psbt(cls, fd):
