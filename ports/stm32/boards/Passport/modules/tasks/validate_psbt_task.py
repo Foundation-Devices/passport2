@@ -15,7 +15,7 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
     # checks, so the user is asked while the heap is still in one piece. The caller then
     # calls again with the psbt, to finish.
     from errors import Error
-    from exceptions import FraudulentChangeOutput, FatalPSBTIssue
+    from exceptions import FraudulentChangeOutput, FatalPSBTIssue, IncorrectActiveKey
     from psbt import psbtObject
     from public_constants import TXN_INPUT_OFFSET
     from sffile import SFFile
@@ -61,6 +61,9 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
         # print('validate_psbt_task 1')
         error_msg = e.args[0]
         error_code = Error.PSBT_FRAUDULENT_CHANGE_ERROR
+    except IncorrectActiveKey as e:
+        error_msg = e.args[0]
+        error_code = Error.PSBT_INCORRECT_ACTIVE_KEY
     except FatalPSBTIssue as e:
         # print('validate_psbt_task 2')
         error_msg = e.args[0]
