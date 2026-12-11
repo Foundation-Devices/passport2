@@ -4,10 +4,7 @@
 #![no_std]
 
 use cmsis_device_h7_sys::SPI_TypeDef;
-use core::{
-    num::{NonZeroU32, TryFromIntError},
-    ptr,
-};
+use core::{num::NonZeroU32, ptr};
 use embedded_hal::spi::{Operation, SpiBus};
 use stm32h7xx_hal_driver_sys::{
     HAL_GetTick, HAL_LockTypeDef, HAL_SPI_Init, HAL_SPI_Receive,
@@ -22,6 +19,9 @@ pub use stm32h7xx_hal_driver_sys as sys;
 /// Timeout of one SPI transfer, in milliseconds: u16::MAX bytes take 70 ms at
 /// 7.5 MHz.
 const TIMEOUT_MS: u32 = 100;
+
+/// The most words the HAL moves in one call.
+const MAX_TRANSFER: usize = u16::MAX as usize;
 
 /// SAFETY: Performs non-atomic read-modify-write sequence, so the user
 /// must make sure this is not written by different threads or
@@ -195,15 +195,20 @@ impl Spi {
             Ok(spi)
         }
     }
+
+    fn check(&self, status: HAL_StatusTypeDef::Type) -> Result<(), Error> {
+        if status != HAL_OK {
+            let code = NonZeroU32::new(self.handle.ErrorCode);
+            return Err(Error::Hal { status, code });
+        }
+
+        Ok(())
+    }
 }
 
 /// Errors that can happen when using the SPI peripheral.
 #[derive(Debug, Clone, Copy)]
 pub enum Error {
-    /// We don't handle cases where the transfer is bigger than u16::MAX since
-    /// that is the limit of DMA.  If needed just modify the code to perform
-    /// chunks of transfers.  MDMA Could handle this automagically I believe.
-    TransferTooBig(TryFromIntError),
     /// HAL Error.
     Hal {
         status: HAL_StatusTypeDef::Type,
@@ -211,18 +216,11 @@ pub enum Error {
     },
 }
 
-impl From<TryFromIntError> for Error {
-    fn from(e: TryFromIntError) -> Self {
-        Self::TransferTooBig(e)
-    }
-}
-
 impl embedded_hal::spi::Error for Error {
     fn kind(&self) -> embedded_hal::spi::ErrorKind {
         use embedded_hal::spi::ErrorKind;
 
         match self {
-            Self::TransferTooBig(_) => ErrorKind::Other,
             Self::Hal { .. } => ErrorKind::Other,
         }
     }
@@ -234,39 +232,33 @@ impl embedded_hal::spi::ErrorType for Spi {
 
 impl SpiBus for Spi {
     fn read(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
-        let status = unsafe {
-            HAL_SPI_Receive(
-                &mut self.handle as *mut SPI_HandleTypeDef,
-                words.as_mut_ptr(),
-                u16::try_from(words.len())?,
-                TIMEOUT_MS,
-            )
-        };
+        words.chunks_mut(MAX_TRANSFER).try_for_each(|chunk| {
+            let status = unsafe {
+                HAL_SPI_Receive(
+                    &mut self.handle as *mut SPI_HandleTypeDef,
+                    chunk.as_mut_ptr(),
+                    chunk.len() as u16,
+                    TIMEOUT_MS,
+                )
+            };
 
-        if status != HAL_OK {
-            let code = NonZeroU32::new(self.handle.ErrorCode);
-            return Err(Error::Hal { status, code });
-        }
-
-        Ok(())
+            self.check(status)
+        })
     }
 
     fn write(&mut self, words: &[u8]) -> Result<(), Self::Error> {
-        let status = unsafe {
-            HAL_SPI_Transmit(
-                &mut self.handle as *mut SPI_HandleTypeDef,
-                words.as_ptr() as *mut u8,
-                u16::try_from(words.len())?,
-                TIMEOUT_MS,
-            )
-        };
+        words.chunks(MAX_TRANSFER).try_for_each(|chunk| {
+            let status = unsafe {
+                HAL_SPI_Transmit(
+                    &mut self.handle as *mut SPI_HandleTypeDef,
+                    chunk.as_ptr() as *mut u8,
+                    chunk.len() as u16,
+                    TIMEOUT_MS,
+                )
+            };
 
-        if status != HAL_OK {
-            let code = NonZeroU32::new(self.handle.ErrorCode);
-            return Err(Error::Hal { status, code });
-        }
-
-        Ok(())
+            self.check(status)
+        })
     }
 
     fn transfer(

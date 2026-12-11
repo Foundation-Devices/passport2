@@ -145,4 +145,5 @@ jobs:
                      --locked \
                      -p embedded-storage-fs \
                      -p embedded-storage-redundant \
+                     -p stm32h7xx-hal-driver \
                      -p w25q64jv

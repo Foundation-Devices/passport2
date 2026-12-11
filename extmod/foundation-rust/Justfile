@@ -26,7 +26,7 @@ lint:
              --output include/foundation.h \
              --verify
     CC=gcc cargo test --locked --features std
-    cargo test --locked -p embedded-storage-fs -p embedded-storage-redundant -p w25q64jv
+    cargo test --locked -p embedded-storage-fs -p embedded-storage-redundant -p stm32h7xx-hal-driver -p w25q64jv
 
 # Print size information
 sizes:
