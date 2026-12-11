@@ -121,6 +121,18 @@ static mut FLASH: Lazy<
     RefCell::new(RedundantRead::new(file, 3))
 });
 
+const CAPACITY: u32 = 8 * 1024 * 1024;
+const PAGE_SIZE: u32 = 256;
+const SECTOR_SIZE: u32 = 4 * 1024;
+const BLOCK_SIZE: u32 = 64 * 1024;
+
+fn on_chip(offset: u32, len: usize) -> bool {
+    u32::try_from(len)
+        .ok()
+        .and_then(|len| offset.checked_add(len))
+        .is_some_and(|end| end <= CAPACITY)
+}
+
 /// Read from the flash storage.
 ///
 /// # Safety
@@ -128,6 +140,10 @@ static mut FLASH: Lazy<
 /// `data` must point to `len` bytes that can be written.
 #[export_name = "foundation_flash_read"]
 pub unsafe extern "C" fn read(offset: u32, data: *mut u8, len: usize) -> bool {
+    if !on_chip(offset, len) {
+        return false;
+    }
+
     let mut flash = unsafe { FLASH.borrow_mut() };
     let buf = unsafe { slice::from_raw_parts_mut(data, len) };
 
@@ -145,6 +161,12 @@ pub unsafe extern "C" fn write(
     data: *const u8,
     len: usize,
 ) -> bool {
+    // A page program that runs past the end of its page wraps to its start.
+    let page_left = (PAGE_SIZE - offset % PAGE_SIZE) as usize;
+    if len == 0 || len > page_left || !on_chip(offset, len) {
+        return false;
+    }
+
     let mut flash = unsafe { FLASH.borrow_mut() };
     let buf = unsafe { slice::from_raw_parts(data, len) };
 
@@ -154,6 +176,10 @@ pub unsafe extern "C" fn write(
 /// Erase a sector of the flash storage.
 #[export_name = "foundation_flash_sector_erase"]
 pub extern "C" fn sector_erase(offset: u32) -> bool {
+    if offset % SECTOR_SIZE != 0 || offset >= CAPACITY {
+        return false;
+    }
+
     let mut flash = unsafe { FLASH.borrow_mut() };
 
     #[cfg(target_arch = "arm")]
@@ -165,10 +191,9 @@ pub extern "C" fn sector_erase(offset: u32) -> bool {
 
     #[cfg(not(target_arch = "arm"))]
     {
-        // Erase 4 KiB.
         if flash
             .as_mut_inner()
-            .erase(offset, offset + (4 * 1024))
+            .erase(offset, offset + SECTOR_SIZE)
             .is_err()
         {
             return false;
@@ -181,6 +206,10 @@ pub extern "C" fn sector_erase(offset: u32) -> bool {
 /// Erase a block of the flash storage.
 #[export_name = "foundation_flash_block_erase"]
 pub extern "C" fn block_erase(offset: u32) -> bool {
+    if offset % BLOCK_SIZE != 0 || offset >= CAPACITY {
+        return false;
+    }
+
     let mut flash = unsafe { FLASH.borrow_mut() };
 
     #[cfg(target_arch = "arm")]
@@ -192,10 +221,9 @@ pub extern "C" fn block_erase(offset: u32) -> bool {
 
     #[cfg(not(target_arch = "arm"))]
     {
-        // Erase 64 KiB.
         if flash
             .as_mut_inner()
-            .erase(offset, offset + (64 * 1024))
+            .erase(offset, offset + BLOCK_SIZE)
             .is_err()
         {
             return false;
