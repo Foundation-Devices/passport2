@@ -426,34 +426,46 @@ def test_liana_simulator_psbt_fixture_is_strict_base64():
 
 def test_flash_signature_store_waits_for_its_last_write(psbt_module, monkeypatch):
     # The next input is read from the same flash chip, so add() must not return while
-    # the chip is still programming the signature it just wrote.
+    # the chip is still programming the signature it just wrote. The store runs on the
+    # real SFFile, so it can only reach the chip through what SFFile offers.
     class Chip:
-        busy = False
+        def __init__(self):
+            self.data = bytearray(b'\xff' * (1024 * 1024))
+            self.busy = False
+
+        def is_busy(self):
+            busy, self.busy = self.busy, False
+            return busy
 
         def wait_done(self):
             self.busy = False
 
+        def write(self, address, data):
+            assert not self.busy
+            self.data[address:address + len(data)] = data
+            self.busy = True
+
+        def read(self, address, buf):
+            assert not self.busy
+            buf[:] = self.data[address:address + len(buf)]
+
     chip = Chip()
+    monkeypatch.setattr(sys.modules['common'], 'sf', chip, raising=False)
+    monkeypatch.setitem(sys.modules, 'progress', types.SimpleNamespace(refresh=lambda: None))
+    monkeypatch.setitem(sys.modules, 'uasyncio', types.SimpleNamespace(sleep_ms=None))
+    sffile = types.ModuleType('sffile')
+    sffile.__dict__.update(runpy.run_path(str(MODULES / 'sffile.py')))
+    monkeypatch.setitem(sys.modules, 'sffile', sffile)
 
-    class File:
-        def __init__(self, start, max_size=0):
-            self.sf = chip
-            self.data = bytearray()
-
-        def tell(self):
-            return len(self.data)
-
-        def write(self, data):
-            # Like SFFile.write(): returns with the last page program still running.
-            self.data += data
-            chip.busy = True
-
-    monkeypatch.setitem(sys.modules, 'sffile', types.SimpleNamespace(SFFile=File, SizerFile=object))
     store = psbt_module._FlashSigStore(2)
-    assert store.add(1, [(b'\x02' * 33, b'\x30' * 71)]) == 0
+    first = [(b'\x02' * 33, b'\x30' * 71)]
+    second = [(b'\x03' * 33, b'\x30' * 70)]
+    assert store.add(1, first) == 0
     assert not chip.busy
-    assert store.add(1, [(b'\x03' * 33, b'\x30' * 70)]) > 0
-    assert not chip.busy
+    ref = store.add(1, second)
+    assert ref > 0 and not chip.busy
+    assert store.get(0) == (1, first)
+    assert store.get(ref) == (1, second)
 
 
 @pytest.mark.parametrize('fail_in', ['public_key', 'derive'])
