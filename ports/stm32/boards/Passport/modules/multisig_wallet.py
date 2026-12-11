@@ -34,6 +34,69 @@ _MAX_COSIGNER_NODES = const(48)
 # wallets use it, besides one branch per cosigner.
 BIP45_SHARED_COSIGNER = 0x7fffffff
 
+# The descriptors that describe a multisig wallet, and its address format. sh(wsh(
+# goes first, as sh( would match it too. Only sortedmulti: Passport sorts the keys
+# in each script (BIP67).
+_DESCRIPTOR_FORMATS = (
+    ('sh(wsh(sortedmulti(', AF_P2WSH_P2SH),
+    ('wsh(sortedmulti(', AF_P2WSH),
+    ('sh(sortedmulti(', AF_P2SH),
+)
+
+# Below each xpub, the wallet's keys are on the receive and change branches. A wallet
+# record has no way to keep a descriptor to one branch (/0/* or /1/*): it would sign and
+# recognize change on both. So only descriptors with both branches are imported.
+_DESCRIPTOR_KEY_ENDING = '/<0;1>/*'
+
+
+def parse_multisig_descriptor(desc):
+    # A multisig wallet as a descriptor, as coordinators export it:
+    #   sh(wsh(sortedmulti(2,[xfp/48'/0'/0'/1']xpub.../<0;1>/*,...)))#checksum
+    # Returns (addr_fmt, M, [(xfp, deriv, xpub), ...]), the keys as a config file
+    # lists them, for MultisigWallet.check_xpub().
+    # - The checksum is optional, since Casa leaves it out, but must match if given.
+    # - A key without an origin has no fingerprint (0), as in a config file.
+    # - A key without a path, as Casa gives its own ([xfp/]), gets 'm', which
+    #   check_xpub() takes as an unknown path.
+    from descriptor import split_checksum
+    try:
+        body, _ = split_checksum(desc, require=False)
+    except ValueError as exc:
+        raise AssertionError(str(exc))
+
+    for start, addr_fmt in _DESCRIPTOR_FORMATS:
+        if body.startswith(start):
+            break
+    else:
+        raise AssertionError('Only sortedmulti descriptors in sh, wsh or sh(wsh) can be imported.')
+
+    end = ')' * start.count('(')
+    assert body.endswith(end), 'Unbalanced descriptor.'
+    args = body[len(start):-len(end)].split(',')
+    assert args[0].isdigit(), 'Bad threshold in descriptor.'
+
+    return addr_fmt, int(args[0]), [_parse_descriptor_key(arg) for arg in args[1:]]
+
+
+def _parse_descriptor_key(text):
+    assert text.endswith(_DESCRIPTOR_KEY_ENDING), \
+        'Descriptor keys must end in /<0;1>/*, for the receive and change branches.'
+    text = text[:-len(_DESCRIPTOR_KEY_ENDING)]
+
+    if not text.startswith('['):
+        return 0, 'm', text
+
+    close = text.find(']')
+    assert close > 0, 'Key origin is missing its closing bracket.'
+    origin = text[1:close].split('/', 1)
+    try:
+        assert len(origin[0]) == 8
+        xfp = str2xfp(origin[0])
+    except BaseException:
+        raise AssertionError('Bad key fingerprint in descriptor.')
+    deriv = cleanup_deriv_path(origin[1] if len(origin) > 1 else '')
+    return xfp, deriv, text[close + 1:]
+
 
 def disassemble_multisig_mn(redeem_script):
     # pull out just M and N from script. Simple, faster, no memory.
@@ -663,6 +726,11 @@ class MultisigWallet:
         addr_fmt = AF_P2SH
         my_deriv = None
         expect_chain = chains.current_chain().ctype
+        # A descriptor gives the policy, format and keys itself, so it may only come
+        # with a Name line, before or after it.
+        only_name = 'A descriptor can only come with a Name line, import aborted.'
+        has_descriptor = False
+        has_config = False
 
         if isinstance(config, (bytes, bytearray)):
             config = config.decode('utf-8')
@@ -670,6 +738,20 @@ class MultisigWallet:
         lines = config.split('\n')
 
         for ln in lines:
+            # A descriptor lists all the keys, and may come with a Name line. It is read
+            # before comments are removed, since its checksum starts with '#'.
+            desc = ln.strip()
+            if desc.startswith('sh(') or desc.startswith('wsh('):
+                assert not has_descriptor and not has_config, only_name
+                has_descriptor = True
+                addr_fmt, M, keys = parse_multisig_descriptor(desc)
+                N = len(keys)
+                for xfp, key_deriv, xpub in keys:
+                    if cls.check_xpub(xfp, xpub, key_deriv, expect_chain, my_xfp, xpubs):
+                        my_deriv = key_deriv
+                        has_mine += 1
+                continue
+
             # remove comments
             comm = ln.find('#')
             if comm == 0:
@@ -698,6 +780,10 @@ class MultisigWallet:
                 label = label.lower()
 
             value = value.strip()
+
+            if label in ('policy', 'derivation', 'format') or len(label) == 8:
+                assert not has_descriptor, only_name
+                has_config = True
 
             if label == 'name':
                 name = value
@@ -854,23 +940,28 @@ class MultisigWallet:
             # but derivation is implied at depth==1
             guess = keypath_to_str([node.child_num()], skip=0)
 
-            if deriv:
+            if deriv and deriv != 'm':
                 assert guess == deriv, 'Guess %s != Deriv %s' % (guess, deriv)
             else:
-                deriv = guess           # reachable? doubt it
+                deriv = guess
 
         assert deriv, 'empty deriv'         # or force to be 'm'?
         assert deriv[0] == 'm', "deriv must start with 'm'"
 
-        # path length of derivation given needs to match xpub's depth
-        p_len = deriv.count('/')
-        assert p_len == depth, \
-            'Key info of (xfp=%s) invalid, key derivation path length = (%d) while \
-configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
-
         # A missing fingerprint is never ours. validate_psbt_xpubs() passes my_xfp=0
         # to skip this check.
         is_mine = bool(xfp) and xfp == my_xfp
+
+        # path length of derivation given needs to match xpub's depth, unless the path
+        # is unknown: a descriptor can give a cosigner's fingerprint without its path, as
+        # Casa's does for its own key, and it's kept as 'm'. Another cosigner's path down
+        # to its xpub can't be checked anyway, being hardened. Below the xpub, each key a
+        # PSBT lists is still derived from the xpub. Passport's own key needs its path,
+        # to be checked against the seed.
+        p_len = deriv.count('/')
+        assert p_len == depth or (p_len == 0 and not is_mine), \
+            'Key info of (xfp=%s) invalid, key derivation path length = (%d) while \
+configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
         if is_mine:
             # its supposed to be my key, so I should be able to generate pubkey
             # - might indicate collision on xfp value between co-signers,
@@ -1003,8 +1094,9 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
             for (x_xfp, x_deriv, x_xpub) in self.xpubs:
                 if x_xfp != xfp:
                     continue
-                # found matching XFP
-                assert deriv == x_deriv, "deriv must match x_deriv"
+                # found matching XFP. A cosigner imported without its path ('m', see
+                # check_xpub()) may give any path here.
+                assert deriv == x_deriv or x_deriv == 'm', "deriv must match x_deriv"
 
                 assert xpub_reserialized == x_xpub, 'xpub wrong (xfp=%s)' % xfp2str(xfp)
                 break
@@ -1110,12 +1202,15 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
             if idx:
                 msg.write('\n----------\n\n')
 
+            node = self.chain.deserialize_node(xpub, AF_P2SH)
+            if deriv == 'm' and node.depth():
+                # A cosigner imported without its path (see check_xpub()).
+                deriv = 'Unknown path'
             msg.write('%s:\n  %s\n\n%s\n' % (xfp2str(xfp), deriv, xpub))
 
             if self.addr_fmt != AF_P2SH:
                 # SLIP-132 format [yz]pubs here when not p2sh mode.
                 # - has same info as proper bitcoin serialization, but looks much different
-                node = self.chain.deserialize_node(xpub, AF_P2SH)
                 xp = self.chain.serialize_public(node, self.addr_fmt)
 
                 msg.write('\nSLIP-132 equiv:\n%s\n' % xp)
@@ -1185,7 +1280,10 @@ def _backup_record_checks_pass(record, root_xfp, derive_node):
         if key in keys:
             return False
         keys.add(key)
-        if not isinstance(deriv, str) or deriv[0:1] != 'm' or deriv.count('/') != node.depth():
+        if not isinstance(deriv, str) or deriv[0:1] != 'm':
+            return False
+        # 'm' above a deeper xpub is another cosigner's unknown path, as on import.
+        if deriv.count('/') != node.depth() and (deriv != 'm' or xfp == root_xfp):
             return False
 
         # Keys under any other fingerprint, including a passphrase wallet's
@@ -1206,9 +1304,9 @@ def validate_backup_multisig_records(records, root_xfp, derive_node):
 
     A record is kept when it deserializes, its M-of-N and key count are in
     range, it uses a script address format, every xpub parses on the record's
-    chain with a derivation path of matching depth, no two cosigners share a
-    key, and any key claiming the backup's root fingerprint derives from that
-    root. Records that fail are dropped instead of failing the restore: a
+    chain with a derivation path of matching depth (or 'm', another cosigner's
+    unknown path), no two cosigners share a key, and any key claiming the
+    backup's root fingerprint derives from that root. Records that fail are dropped instead of failing the restore: a
     multisig config can be imported again, and the seed is still recovered.
     """
     if not isinstance(records, list):
