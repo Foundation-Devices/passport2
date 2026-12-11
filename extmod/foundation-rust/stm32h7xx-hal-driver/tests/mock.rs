@@ -7,7 +7,7 @@
 use cmsis_device_h7_sys::GPIO_TypeDef;
 use core::{cell::RefCell, ptr};
 use embedded_hal::spi::{Operation, SpiDevice as _};
-use stm32h7xx_hal_driver::{gpio::OutputPin, sys, Spi, SpiDevice};
+use stm32h7xx_hal_driver::{gpio::OutputPin, sys, Error, Spi, SpiDevice};
 use sys::{
     GPIO_InitTypeDef, GPIO_PinState, HAL_StatusTypeDef, SPI_HandleTypeDef,
 };
@@ -140,4 +140,24 @@ fn long_writes_are_split_under_one_chip_select() {
         .unwrap();
 
     assert_eq!(calls(), [CsLow, Transmit(65_535), Transmit(1), CsHigh]);
+}
+
+#[test]
+fn transfers_are_refused() {
+    let mut device = device();
+    let mut read = [0; 4];
+    let mut words = [1, 2, 3, 4];
+    assert!(matches!(
+        device
+            .transaction(&mut [Operation::Transfer(&mut read, &[5, 6, 7, 8])]),
+        Err(Error::Unsupported)
+    ));
+    assert!(matches!(
+        device.transaction(&mut [Operation::TransferInPlace(&mut words)]),
+        Err(Error::Unsupported)
+    ));
+
+    assert_eq!(read, [0; 4]);
+    assert_eq!(words, [1, 2, 3, 4]);
+    assert_eq!(calls(), [CsLow, CsHigh, CsLow, CsHigh]);
 }
