@@ -47,11 +47,15 @@ bitflags! {
 #[derive(Debug)]
 pub struct W25Q64JV<D> {
     device: D,
+    /// A program or erase may still be running: set before its command is
+    /// sent, as a transfer that fails part-way may still have started it.
+    busy: bool,
 }
 
 impl<D> W25Q64JV<D> {
     pub fn new(device: D) -> Self {
-        Self { device }
+        // An erase started before a reset can still be running.
+        Self { device, busy: true }
     }
 }
 
@@ -98,6 +102,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
+        self.busy = true;
         self.device.transaction(&mut [
             Operation::Write(&[
                 command::PAGE_PROGRAM,
@@ -131,6 +136,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
+        self.busy = true;
         self.device.write(&[
             command::SECTOR_ERASE,
             offset[0],
@@ -150,6 +156,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
+        self.busy = true;
         self.device.write(&[
             command::BLOCK_ERASE_64KIB,
             offset[0],
@@ -158,6 +165,17 @@ impl<D: SpiDevice> W25Q64JV<D> {
         ])?;
 
         Ok(())
+    }
+
+    /// Whether a program or erase is still running.
+    ///
+    /// The status is read only while one may be.
+    pub fn is_busy(&mut self) -> Result<bool, Error<D::Error>> {
+        if self.busy && !self.read_status_1()?.contains(Status1::BUSY) {
+            self.busy = false;
+        }
+
+        Ok(self.busy)
     }
 
     /// Flush the contents of the SPI flash.
@@ -169,12 +187,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
         // TODO: This should be bounded to avoid a lock up here if the SPI
         // flash malfunctions. Add timeout variable similar to the one in
         // STM32 HAL functions.
-        loop {
-            let status = self.read_status_1()?;
-            if !status.contains(Status1::BUSY) {
-                break;
-            }
-        }
+        while self.is_busy()? {}
 
         Ok(())
     }

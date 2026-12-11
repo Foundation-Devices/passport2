@@ -258,8 +258,8 @@ pub extern "C" fn is_busy(result: &mut bool) -> bool {
     {
         let mut flash = flash();
 
-        match flash.as_mut_inner().read_status_1() {
-            Ok(status) => *result = status.contains(w25q64jv::Status1::BUSY),
+        match flash.as_mut_inner().is_busy() {
+            Ok(busy) => *result = busy,
             Err(_) => return false,
         }
     }
