@@ -45,7 +45,6 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
         'public_constants.py',
         'schema_evolution.py',
         'se_commands.py',
-        'system_test_ux.py',
         'serializations.py',
         'settings.py',
         'sffile.py',
@@ -129,10 +128,6 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
 
         'flows/scan_qr_flow.py',
         'flows/series_of_pages_flow.py',
-
-        'flows/system_test_flow.py',
-        'flows/system_test_camera_flow.py',
-        'flows/system_test_microsd_flow.py',
 
         'flows/main_flow.py',
         'flows/manual_setup_flow.py',
@@ -237,7 +232,6 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
         'pages/yes_no_chooser_page.py',
 
         # Test pages
-        'pages/test_keypad_page.py',
         ))
 
 # Screens

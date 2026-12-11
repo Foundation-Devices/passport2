@@ -46,7 +46,6 @@ from .sig_type_chooser_page import *
 from .spinner_page import *
 from .success_page import *
 from .sw_wallet_chooser_page import *
-from .test_keypad_page import *
 from .text_input_page import *
 from .units_setting_page import *
 from .yes_no_chooser_page import *

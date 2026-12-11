@@ -71,9 +71,6 @@ from .sign_electrum_message_flow import *
 from .sign_psbt_common_flow import *
 from .sign_psbt_microsd_flow import *
 from .sign_psbt_qr_flow import *
-from .system_test_camera_flow import *
-from .system_test_microsd_flow import *
-from .system_test_flow import *
 from .terms_of_use_flow import *
 from .update_firmware_flow import *
 from .spi_flash_qa_flow import *
