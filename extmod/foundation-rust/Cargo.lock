@@ -164,7 +164,6 @@ name = "embedded-storage-redundant"
 version = "0.1.0"
 dependencies = [
  "embedded-storage",
- "heapless",
 ]
 
 [[package]]

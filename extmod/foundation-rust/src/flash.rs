@@ -12,12 +12,12 @@ use embedded_storage_redundant::RedundantRead;
 
 #[cfg(all(target_os = "none", target_arch = "arm"))]
 type Flash =
-    RedundantRead<w25q64jv::W25Q64JV<stm32h7xx_hal_driver::SpiDevice>, 1024, 3>;
+    RedundantRead<w25q64jv::W25Q64JV<stm32h7xx_hal_driver::SpiDevice>, 1024, 2>;
 
 // Technically RedundantRead is not needed in the simulator, but to test this
 // piece of code that is used on device is kept here.
 #[cfg(not(target_arch = "arm"))]
-type Flash = RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 1024, 3>;
+type Flash = RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 1024, 2>;
 
 // The flash storage device.
 //
