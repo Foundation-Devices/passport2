@@ -142,6 +142,27 @@ Then run one of the simulator `just` commands:
     just sim mono
 
 
+#### Images and Icons
+Images live in `ports/stm32/boards/Passport/images/color` and `images/mono` as PNG files named `<NAME>__<FORMAT>.png`, for example `ICON_CASA__CF_INDEXED_2_BIT.png`. The format after the double underscore is the LVGL color format the image is stored in. From `ports/stm32`, run:
+
+    just images
+
+This converts each PNG that is newer than its C file and rewrites `images.h`. It needs LVGL's image converter, [lv_img_conv](https://github.com/lvgl/lv_img_conv), on your `PATH`. The firmware refers to an image by its name, for example `'ICON_CASA'` in an extension's definition.
+
+An icon shown in a menu or a card header, such as an integration's logo on its extension card, follows this specification:
+
+| | Color | Mono |
+| --- | --- | --- |
+| File | `images/color/ICON_<NAME>__CF_INDEXED_2_BIT.png` | `images/mono/ICON_<NAME>__CF_INDEXED_1_BIT.png` |
+| Size | 20 × 20 px | 20 × 20 px |
+| Stored as | 4 levels of opacity | 2 levels: transparent or drawn |
+
+- Draw the icon in a single color on a transparent background. Only its transparency is kept: Passport recolors the icon to match the text beside it, such as the card header's text or a menu item's label, which changes when the item is selected.
+- The color build keeps 4 levels of opacity and mono keeps 2, so check how the icon's edges look at each.
+- On mono, an icon used in the status bar can also have a 22 × 22 px `ICON_<NAME>_BACKGROUND__CF_INDEXED_1_BIT.png`, drawn behind it in the status bar's background color. Without one, the icon sits on a black rounded square.
+- An extension card also has its own color, `bg_color` in the extension's definition, set in `modules/styles/colors.py`. The device's display shows colors differently from a computer screen, so the device can use a different value from the simulator: Casa's purple is `0x865EFC` in the simulator and `0x966EFC` on the device.
+
+
 #### Code Signing
 In order to load the files onto the device, they need to first be signed either by two separate keys (for Foundation's official updates), or by a Developer Pubkey if you are signing your own custom builds.  Since you are probably not a developer at Foundation, we'll just describe the process for the Developer Pubkey below.
 
