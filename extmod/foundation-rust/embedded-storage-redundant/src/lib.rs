@@ -6,8 +6,8 @@
 //! This crate provides a layer to a [`embedded-storage`] NOR flash device to
 //! perform multiple redundant reads to the storage device while comparing
 //! the contents of each read for consistency.  If the contents don't match
-//! then it is retried a certain amount of times before giving up and
-//! returning the first buffer.
+//! then it is retried a certain amount of times before giving up with
+//! [`Error::InconsistentBuffers`].
 //!
 //! The [`RedundantRead`] structure accepts parameter for the buffer size,
 //! number of redundant copies (the quorum).
