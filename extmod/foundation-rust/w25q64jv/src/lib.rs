@@ -14,7 +14,8 @@ use bitflags::bitflags;
 use core::fmt::Debug;
 use embedded_hal::spi::{Operation, SpiDevice};
 use embedded_storage::nor_flash::{
-    ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
+    check_erase, check_read, check_write, ErrorType, NorFlash, NorFlashError,
+    NorFlashErrorKind, ReadNorFlash,
 };
 
 pub mod command {
@@ -226,6 +227,19 @@ pub enum Error<E> {
     SpiDevice(E),
     /// A program or erase ran past its timeout.
     Timeout,
+    /// The offset or length isn't a multiple of the operation's unit.
+    NotAligned,
+    /// The range runs past the end of the flash.
+    OutOfBounds,
+}
+
+impl<E> Error<E> {
+    fn check(result: Result<(), NorFlashErrorKind>) -> Result<(), Self> {
+        result.map_err(|kind| match kind {
+            NorFlashErrorKind::NotAligned => Error::NotAligned,
+            _ => Error::OutOfBounds,
+        })
+    }
 }
 
 impl<E> From<E> for Error<E> {
@@ -238,6 +252,8 @@ impl<E: Debug> NorFlashError for Error<E> {
     fn kind(&self) -> NorFlashErrorKind {
         match self {
             Error::SpiDevice(_) | Error::Timeout => NorFlashErrorKind::Other,
+            Error::NotAligned => NorFlashErrorKind::NotAligned,
+            Error::OutOfBounds => NorFlashErrorKind::OutOfBounds,
         }
     }
 }
@@ -254,6 +270,7 @@ impl<D: SpiDevice> ReadNorFlash for W25Q64JV<D> {
         offset: u32,
         bytes: &mut [u8],
     ) -> Result<(), Self::Error> {
+        Error::check(check_read(self, offset, bytes.len()))?;
         self.fast_read(offset, bytes)
     }
 
@@ -269,20 +286,47 @@ impl<D: SpiDevice> NorFlash for W25Q64JV<D> {
     const WRITE_SIZE: usize = 1;
     const ERASE_SIZE: usize = 4096;
 
-    // TODO: This is not implemented as we don't use this from the main crate
-    // to avoid friction with the previous code as that code assumes that we
-    // erase sectors and pages.
-    fn erase(&mut self, _from: u32, _to: u32) -> Result<(), Self::Error> {
+    /// Erases with 64 KiB blocks where they fit, and sectors elsewhere.
+    fn erase(&mut self, from: u32, to: u32) -> Result<(), Self::Error> {
+        Error::check(check_erase(self, from, to))?;
+
+        let mut offset = from;
+        while offset < to {
+            if offset % BLOCK_SIZE == 0 && to - offset >= BLOCK_SIZE {
+                self.block_erase_64kib(offset)?;
+                offset += BLOCK_SIZE;
+            } else {
+                self.sector_erase(offset)?;
+                offset += Self::ERASE_SIZE as u32;
+            }
+        }
+
         Ok(())
     }
 
-    // NOTE: Check later if the MicroPython code assumes that we write more
-    // than 256 bytes to be written in a single transaction.  The datasheet
-    // in theory allows it.
-    fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.page_program(offset, bytes)
+    /// Programs a page at a time, as a page program wraps at the end of its
+    /// page.
+    fn write(
+        &mut self,
+        mut offset: u32,
+        mut bytes: &[u8],
+    ) -> Result<(), Self::Error> {
+        Error::check(check_write(self, offset, bytes.len()))?;
+
+        while !bytes.is_empty() {
+            let page_left = (PAGE_SIZE - offset % PAGE_SIZE) as usize;
+            let (page, rest) = bytes.split_at(page_left.min(bytes.len()));
+            self.page_program(offset, page)?;
+            offset += page.len() as u32;
+            bytes = rest;
+        }
+
+        Ok(())
     }
 }
+
+const PAGE_SIZE: u32 = 256;
+const BLOCK_SIZE: u32 = 64 * 1024;
 
 fn offset_to_bytes(offset: u32) -> [u8; 3] {
     assert!(offset < 1 << 24);

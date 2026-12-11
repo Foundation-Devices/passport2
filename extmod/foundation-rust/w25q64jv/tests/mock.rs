@@ -5,6 +5,7 @@
 
 use core::cell::Cell;
 use embedded_hal_mock::eh1::spi;
+use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use w25q64jv::{command, Error, Status1, W25Q64JV};
 
 thread_local! {
@@ -119,6 +120,90 @@ fn a_stuck_erase_times_out() {
     flash.sector_erase(0x1000).unwrap();
     assert!(matches!(flash.flush(), Err(Error::Timeout)));
     assert!(!flash.is_busy().unwrap());
+
+    spi.done();
+}
+
+fn write_enable() -> Vec<spi::Transaction<u8>> {
+    transaction(vec![spi::Transaction::write(command::WRITE_ENABLE)])
+}
+
+fn at(command: u8, offset: u32) -> spi::Transaction<u8> {
+    let [_, a, b, c] = offset.to_be_bytes();
+    spi::Transaction::write_vec(vec![command, a, b, c])
+}
+
+#[test]
+fn erase_uses_blocks_where_they_fit_and_sectors_elsewhere() {
+    let expectations = [
+        status(Status1::empty()),
+        write_enable(),
+        transaction(vec![at(command::SECTOR_ERASE, 0xF000)]),
+        status(Status1::empty()),
+        write_enable(),
+        transaction(vec![at(command::BLOCK_ERASE_64KIB, 0x1_0000)]),
+        status(Status1::empty()),
+        write_enable(),
+        transaction(vec![at(command::SECTOR_ERASE, 0x2_0000)]),
+    ]
+    .concat();
+
+    let mut spi = spi::Mock::new(&expectations);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
+    flash.erase(0xF000, 0x2_1000).unwrap();
+
+    spi.done();
+}
+
+#[test]
+fn writes_are_split_at_the_end_of_a_page() {
+    let data: Vec<u8> = (0..32).collect();
+    let expectations = [
+        status(Status1::empty()),
+        write_enable(),
+        transaction(vec![
+            at(command::PAGE_PROGRAM, 0x1F0),
+            spi::Transaction::write_vec(data[..16].to_vec()),
+        ]),
+        status(Status1::empty()),
+        write_enable(),
+        transaction(vec![
+            at(command::PAGE_PROGRAM, 0x200),
+            spi::Transaction::write_vec(data[16..].to_vec()),
+        ]),
+    ]
+    .concat();
+
+    let mut spi = spi::Mock::new(&expectations);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
+    flash.write(0x1F0, &data).unwrap();
+
+    spi.done();
+}
+
+#[test]
+fn unaligned_and_out_of_range_requests_are_refused() {
+    let expectations: [spi::Transaction<u8>; 0] = [];
+    let mut spi = spi::Mock::new(&expectations);
+    let mut flash = W25Q64JV::new(&mut spi, clock);
+
+    assert!(matches!(
+        flash.erase(0x1001, 0x2000),
+        Err(Error::NotAligned)
+    ));
+    assert!(matches!(
+        flash.erase(0x2000, 0x1000),
+        Err(Error::OutOfBounds)
+    ));
+    assert!(matches!(flash.erase(0, 0x80_1000), Err(Error::OutOfBounds)));
+    assert!(matches!(
+        flash.write(0x7F_FFFF, &[0, 0]),
+        Err(Error::OutOfBounds)
+    ));
+    assert!(matches!(
+        flash.read(0x80_0000, &mut [0]),
+        Err(Error::OutOfBounds)
+    ));
 
     spi.done();
 }
