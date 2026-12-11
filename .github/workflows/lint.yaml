@@ -51,10 +51,12 @@ jobs:
       - run: |
           cargo check --manifest-path extmod/foundation-rust/Cargo.toml \
                       --locked
-      # Required by secp256k1-sys.
+      # Required by secp256k1-sys, which compiles C. The recommended packages
+      # include the ARM C++ library, close to 500 MB.
       - uses: ./.github/actions/apt-install
         with:
-          packages: gcc-arm-none-eabi
+          packages: gcc-arm-none-eabi libnewlib-arm-none-eabi
+          install-recommends: false
       - run: |
           cargo check --manifest-path extmod/foundation-rust/Cargo.toml \
                       --locked \
