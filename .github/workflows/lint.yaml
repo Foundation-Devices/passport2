@@ -41,6 +41,7 @@ jobs:
   rust-code-compiles:
     name: Rust code compiles?
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/rust-toolchain
@@ -51,7 +52,9 @@ jobs:
           cargo check --manifest-path extmod/foundation-rust/Cargo.toml \
                       --locked
       # Required by secp256k1-sys.
-      - run: sudo apt-get install -y gcc-arm-none-eabi
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: gcc-arm-none-eabi
       - run: |
           cargo check --manifest-path extmod/foundation-rust/Cargo.toml \
                       --locked \
@@ -74,9 +77,12 @@ jobs:
   is-the-python-code-formatted:
     name: Is the Python code formatted?
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - run: sudo apt-get install -y pycodestyle
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: pycodestyle
       - run: pycodestyle --statistics ports/stm32/boards/Passport
 
   wallet-policy-host-tests:

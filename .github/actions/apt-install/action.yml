@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: apt-get install
+description: Install Ubuntu packages, downloading again where a slow mirror stalls
+
+inputs:
+  packages:
+    description: Space-separated names of the packages to install
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        # The runner's Ubuntu mirror is sometimes slow enough that one package
+        # takes most of an hour. So download first, a few minutes at a time:
+        # apt resumes a partial download, and each try continues where the last
+        # one stopped. Install only once everything is here.
+        read -ra packages <<< "$PACKAGES"
+        for try in 1 2 3; do
+          if sudo timeout 4m apt-get install -y --download-only "${packages[@]}"; then
+            sudo apt-get install -y "${packages[@]}"
+            exit 0
+          fi
+          echo "::warning::Downloading $PACKAGES stalled or failed (try $try of 3)"
+        done
+        exit 1
