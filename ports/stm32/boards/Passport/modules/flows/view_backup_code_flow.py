@@ -24,7 +24,7 @@ class ViewBackupCodeFlow(Flow):
             self.set_result(False)
 
     async def show_backup_code(self):
-        (backup_code, error) = await spinner_task('Retrieving\nBackup Code', get_backup_code_task)
+        (backup_code, error) = await spinner_task('Retrieving\nbackup code', get_backup_code_task)
         if error is None:
             await BackupCodePage(digits=backup_code, editable=False, card_header={'title': 'Backup Code'}).show()
             self.set_result(True)

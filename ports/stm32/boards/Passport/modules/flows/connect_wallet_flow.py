@@ -235,12 +235,12 @@ class ConnectWalletFlow(Flow):
     async def show_connect_message(self):
         if self.export_mode['id'] == EXPORT_MODE_QR:
             msg = self.get_custom_text(
-                'pairing_qr', 'Next, scan the QR code on the following screen into {}.'.format(self.sw_wallet['label']))
+                'pairing_qr', 'Next, scan the QR code on the following screen into {}'.format(self.sw_wallet['label']))
         elif self.export_mode['id'] == EXPORT_MODE_MICROSD:
             ext = self.export_mode.get('ext_multisig', '.json') if self.is_multisig(
             ) else self.export_mode.get('ext', '.json')
             msg = self.get_custom_text(
-                'pairing_microsd', 'Next, Passport will save a {} file to your microSD card to use with {}.'.format(
+                'pairing_microsd', 'Next, Passport will save a {} file to your microSD card to use with {}'.format(
                     ext, self.sw_wallet['label']))
 
         result = await InfoPage(
@@ -262,7 +262,7 @@ class ConnectWalletFlow(Flow):
     async def export_by_qr(self):
         # Run the software wallet's associated export function to get the data
         (data, self.acct_info, _error) = await spinner_task(
-            'Preparing Data',
+            'Preparing data',
             create_wallet_export_task,
             args=[self.sig_type['create_wallet'],
                   self.sw_wallet,
@@ -320,7 +320,7 @@ class ConnectWalletFlow(Flow):
 
         # Run the software wallet's associated export function to get the data
         (data, self.acct_info, _error) = await spinner_task(
-            'Preparing Data',
+            'Preparing data',
             create_wallet_export_task,
             args=[self.sig_type['create_wallet'],
                   self.sw_wallet,
@@ -478,8 +478,8 @@ class ConnectWalletFlow(Flow):
             self.goto_address_verification_method()
 
     async def scan_rx_address_intro(self):
-        msgs = ['Next, let\'s check that the wallet connected correctly.',
-                'On the next page, scan a receive address from {}.'.format(self.sw_wallet['label'])
+        msgs = ['Next, let\'s check that the wallet connected correctly',
+                'On the next page, scan a receive address from {}'.format(self.sw_wallet['label'])
                 ]
 
         result = await InfoPage(
@@ -507,17 +507,17 @@ class ConnectWalletFlow(Flow):
             if result:
                 return
             else:
-                await InfoPage(text='Skipping address verification.').show()
+                await InfoPage(text='Skipping address verification').show()
                 self.set_result(False)
 
     async def show_rx_address_intro(self):
         from pages import InfoPage
         import microns
 
-        msgs = ['Next, let\'s check that the wallet connected correctly.',
-                '{name} should display a list of addresses which belong to this Passport.'.format(
+        msgs = ['Next, let\'s check that the wallet connected correctly',
+                '{name} should display a list of addresses which belong to this Passport'.format(
                     name=self.sw_wallet['label']),
-                'Ensure the first address matches the one shown on the next screen.'
+                'Ensure the first address matches the one shown on the next screen'
                 ]
 
         result = await InfoPage(
