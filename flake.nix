@@ -200,6 +200,31 @@
           default = mkShell devPackages;
           # minimal build shell
           build = mkShell buildPackages;
+          # the emulated Passport of emulator/: core-emu and its window,
+          # core-launcher (a stable compiler of edition 2024)
+          emulator = pkgs.mkShell {
+            packages = with pkgs; [
+              cargo
+              rustc
+              clippy
+              rustfmt
+              just
+              # the text of the window finds the system fonts through fontconfig
+              pkg-config
+              fontconfig
+            ];
+            # The window opens these libraries when it starts (Blit's desktop
+            # backend is Wayland only on Linux).
+            LD_LIBRARY_PATH = lib.optionalString pkgs.stdenv.hostPlatform.isLinux (
+              lib.makeLibraryPath (
+                with pkgs;
+                [
+                  wayland
+                  libxkbcommon
+                ]
+              )
+            );
+          };
         }
       );
     };

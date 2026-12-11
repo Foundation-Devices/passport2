@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Wide lines, as the code was written (stable options only).
+max_width = 120
+use_small_heuristics = "Max"
+use_field_init_shorthand = true
+use_try_shorthand = true
+newline_style = "Unix"
