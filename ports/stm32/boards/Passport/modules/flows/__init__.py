@@ -76,6 +76,7 @@ from .system_test_microsd_flow import *
 from .system_test_flow import *
 from .terms_of_use_flow import *
 from .update_firmware_flow import *
+from .spi_flash_qa_flow import *
 from .verify_address_flow import *
 from .verify_backup_flow import *
 from .view_backup_code_flow import *

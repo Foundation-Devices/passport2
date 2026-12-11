@@ -320,7 +320,7 @@ def bitcoin_menu():
 
 
 def update_menu():
-    from flows import UpdateFirmwareFlow, ViewCurrentFirmwareFlow
+    from flows import DryRunUpdateFlow, FlashClockTestFlow, UpdateFirmwareFlow, ViewCurrentFirmwareFlow
     from utils import is_logged_in
     import passport
 
@@ -331,6 +331,16 @@ def update_menu():
          'flow': UpdateFirmwareFlow,
          'is_visible': is_logged_in,
          'statusbar': {'title': title, 'icon': 'ICON_FIRMWARE'}},
+        {'icon': 'ICON_FIRMWARE',
+         'label': 'Dry-Run Update',
+         'flow': DryRunUpdateFlow,
+         'is_visible': is_logged_in,
+         'statusbar': {'title': 'DRY RUN', 'icon': 'ICON_FIRMWARE'}},
+        {'icon': 'ICON_FIRMWARE',
+         'label': 'Flash Clock Test',
+         'flow': FlashClockTestFlow,
+         'is_visible': is_logged_in,
+         'statusbar': {'title': 'CLOCK TEST', 'icon': 'ICON_FIRMWARE'}},
         {'icon': 'ICON_INFO', 'label': 'Current Version', 'flow': ViewCurrentFirmwareFlow, 'statusbar': {}},
     ]
 

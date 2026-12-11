@@ -79,6 +79,28 @@ STATIC mp_obj_t mod_foundation_flash_wait_done(void)
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_foundation_flash_wait_done_obj, mod_foundation_flash_wait_done);
 
+STATIC mp_obj_t mod_foundation_flash_read_raw(mp_obj_t offset_obj, mp_obj_t data)
+{
+    mp_buffer_info_t data_info;
+    mp_get_buffer_raise(data, &data_info, MP_BUFFER_WRITE);
+    mp_int_t offset = mp_obj_get_int(offset_obj);
+
+    if (!foundation_flash_read_raw(offset, data_info.buf, data_info.len)) {
+        mp_raise_msg(&mp_type_FlashError, MP_ERROR_TEXT("failed to read from SPI flash"));
+    }
+    return mp_const_none;
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_foundation_flash_read_raw_obj, mod_foundation_flash_read_raw);
+
+STATIC mp_obj_t mod_foundation_flash_set_prescaler(mp_obj_t prescaler_obj)
+{
+    if (!foundation_flash_set_prescaler(mp_obj_get_int(prescaler_obj))) {
+        mp_raise_ValueError(MP_ERROR_TEXT("prescaler"));
+    }
+    return mp_const_none;
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_foundation_flash_set_prescaler_obj, mod_foundation_flash_set_prescaler);
+
 STATIC const mp_rom_map_elem_t mod_foundation_flash_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_read), MP_ROM_PTR(&mod_foundation_flash_read_obj)},
     {MP_ROM_QSTR(MP_QSTR_write), MP_ROM_PTR(&mod_foundation_flash_write_obj)},
@@ -86,6 +108,8 @@ STATIC const mp_rom_map_elem_t mod_foundation_flash_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_block_erase), MP_ROM_PTR(&mod_foundation_flash_block_erase_obj)},
     {MP_ROM_QSTR(MP_QSTR_is_busy), MP_ROM_PTR(&mod_foundation_flash_is_busy_obj)},
     {MP_ROM_QSTR(MP_QSTR_wait_done), MP_ROM_PTR(&mod_foundation_flash_wait_done_obj)},
+    {MP_ROM_QSTR(MP_QSTR_read_raw), MP_ROM_PTR(&mod_foundation_flash_read_raw_obj)},
+    {MP_ROM_QSTR(MP_QSTR_set_prescaler), MP_ROM_PTR(&mod_foundation_flash_set_prescaler_obj)},
 };
 STATIC MP_DEFINE_CONST_DICT(mod_foundation_flash_globals, mod_foundation_flash_globals_table);
 

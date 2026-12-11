@@ -575,6 +575,21 @@ bool foundation_flash_is_busy(bool *result);
 bool foundation_flash_wait_done(void);
 
 /**
+ * Read from the flash storage once, without the redundant reads.
+ *
+ * # Safety
+ *
+ * `data` must point to `len` bytes that can be written.
+ */
+bool foundation_flash_read_raw(uint32_t offset, uint8_t *data, size_t len);
+
+/**
+ * Run the flash's SPI clock at the SPI4 kernel clock divided by
+ * `prescaler`: 2, 4, 8 or 16.
+ */
+bool foundation_flash_set_prescaler(uint32_t prescaler);
+
+/**
  * Calculate a "Schnorr" public key from the secret key.
  *
  * See also:

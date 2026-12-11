@@ -280,3 +280,67 @@ pub extern "C" fn wait_done() -> bool {
 
     true
 }
+
+/// Read from the flash storage once, without the redundant reads.
+///
+/// # Safety
+///
+/// `data` must point to `len` bytes that can be written.
+#[export_name = "foundation_flash_read_raw"]
+pub unsafe extern "C" fn read_raw(
+    offset: u32,
+    data: *mut u8,
+    len: usize,
+) -> bool {
+    if !on_chip(offset, len) {
+        return false;
+    }
+
+    let mut flash = flash();
+    let buf = unsafe { slice::from_raw_parts_mut(data, len) };
+
+    flash.as_mut_inner().read(offset, buf).is_ok()
+}
+
+/// Run the flash's SPI clock at the SPI4 kernel clock divided by
+/// `prescaler`: 2, 4, 8 or 16.
+#[export_name = "foundation_flash_set_prescaler"]
+pub extern "C" fn set_prescaler(prescaler: u32) -> bool {
+    #[cfg(target_arch = "arm")]
+    use stm32h7xx_hal_driver::sys::{
+        SPI_BAUDRATEPRESCALER_16, SPI_BAUDRATEPRESCALER_2,
+        SPI_BAUDRATEPRESCALER_4, SPI_BAUDRATEPRESCALER_8,
+    };
+    #[cfg(not(target_arch = "arm"))]
+    const SPI_BAUDRATEPRESCALER_2: u32 = 0;
+    #[cfg(not(target_arch = "arm"))]
+    const SPI_BAUDRATEPRESCALER_4: u32 = 0;
+    #[cfg(not(target_arch = "arm"))]
+    const SPI_BAUDRATEPRESCALER_8: u32 = 0;
+    #[cfg(not(target_arch = "arm"))]
+    const SPI_BAUDRATEPRESCALER_16: u32 = 0;
+
+    let mbr = match prescaler {
+        2 => SPI_BAUDRATEPRESCALER_2,
+        4 => SPI_BAUDRATEPRESCALER_4,
+        8 => SPI_BAUDRATEPRESCALER_8,
+        16 => SPI_BAUDRATEPRESCALER_16,
+        _ => return false,
+    };
+
+    // Opening the flash sets up SPI4, which would undo the change below.
+    let _flash = flash();
+
+    // CFG1 may change while SPE is clear, and the HAL clears it after
+    // every transfer.
+    #[cfg(target_arch = "arm")]
+    unsafe {
+        const MBR_MASK: u32 = 0x7 << 28;
+        let cfg1 = addr_of_mut!((*cmsis_device_h7_sys::SPI4).CFG1);
+        cfg1.write_volatile((cfg1.read_volatile() & !MBR_MASK) | mbr);
+    }
+    #[cfg(not(target_arch = "arm"))]
+    let _ = mbr;
+
+    true
+}
