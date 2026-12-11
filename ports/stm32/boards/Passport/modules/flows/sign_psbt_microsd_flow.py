@@ -3,37 +3,15 @@
 #
 # sign_psbt_microsd_flow.py - Sign a PSBT from a microSD card
 
-from flows import Flow
-from pages import InsertMicroSDPage, QuestionPage, LongTextPage
+from flows.sign_psbt_flow import SignPsbtFlow
 
 
-def is_psbt(filename, path):
-    from files import CardSlot
-
-    # print('filenmame={}'.format(filename))
-    if '-signed' in filename.lower():
-        return False
-
-    try:
-        with CardSlot() as card:
-            with open('{}/{}'.format(path, filename), 'rb') as fd:
-                taste = fd.read(10)
-                # print('taste={}'.format(taste))
-                if taste[0:5] == b'psbt\xff':
-                    return True
-                if taste[0:10] == b'70736274ff':        # hex-encoded
-                    return True
-                if taste[0:6] == b'cHNidP':             # base64-encoded
-                    return True
-                return False
-    except Exception as e:
-        pass
-    return True
-
-
-class SignPsbtMicroSDFlow(Flow):
+class SignPsbtMicroSDFlow(SignPsbtFlow):
     def __init__(self):
-        super().__init__(initial_state=self.choose_file, name='SignPsbtMicroSDFlow')
+        from tasks import copy_psbt_file_to_external_flash_task
+
+        super().__init__(initial_state=self.choose_file, name='SignPsbtMicroSDFlow', medium='microSD',
+                         copy_task=copy_psbt_file_to_external_flash_task)
 
     async def choose_file(self):
         from flows import FilePickerFlow
@@ -46,59 +24,14 @@ class SignPsbtMicroSDFlow(Flow):
         _filename, full_path, is_folder = result
         if not is_folder:
             self.file_path = full_path
-            self.goto(self.copy_file_to_flash)
+            self.psbt_input = full_path
+            self.goto(self.copy_to_flash)
 
-    async def copy_file_to_flash(self):
-        import gc
-        from utils import spinner_task
-        from pages import ErrorPage
-        from public_constants import TXN_INPUT_OFFSET
-        from tasks import copy_psbt_file_to_external_flash_task
-        from errors import Error
-
-        # TODO: I think this is always a bytes object -- can probably remove this check
-        # The data can be a string or may already be a bytes object
-        # if isinstance(self.raw_psbt, bytes):
-        #     data_buf = self.raw_psbt
-        # else:
-        #     data_buf = bytes(self.raw_psbt, 'utf-8')
-
-        gc.collect()  # Try to avoid excessive fragmentation
-
-        # TODO: Pass on_progress function as the first argument if we want progress or remove it
-        (self.psbt_len, self.output_encoder, error) = await spinner_task(
-            'Parsing transaction',
-            copy_psbt_file_to_external_flash_task,
-            args=[None, self.file_path, TXN_INPUT_OFFSET])
-        if error is not None:
-            if error == Error.PSBT_TOO_LARGE:
-                await ErrorPage(text='PSBT too large').show()
-            else:
-                await ErrorPage(text='Invalid PSBT (copying microSD)').show()
-            self.set_result(False)
-            return
-
-        gc.collect()  # Try to avoid excessive fragmentation
-
-        # PSBT was copied to external flash
-        self.goto(self.common_flow)
-
-    async def common_flow(self):
-        from flows import SignPsbtCommonFlow
-
-        # This flow validates and signs if all goes well, and returns the signed psbt
-        result = await SignPsbtCommonFlow(self.psbt_len).run()
-
-        if result is None:
-            self.set_result(False)
-        else:
-            self.psbt = result
-            self.goto(self.write_signed_transaction)
-
-    async def write_signed_transaction(self):
+    async def return_psbt(self):
         from files import securely_blank_file
         from pages import ErrorPage
         from flows import SaveToMicroSDFlow
+        from flows.sign_psbt_flow import signed_psbt_filename
 
         orig_path, basename = self.file_path.rsplit('/', 1)
         base = basename.rsplit('.', 1)[0]
@@ -107,12 +40,7 @@ class SignPsbtMicroSDFlow(Flow):
 
         # Try to put back into same spot, but also do top-of-card
         is_comp = self.psbt.is_complete()
-        if not is_comp:
-            # Keep the filename under control during multiple passes
-            target_fname = base.replace('-part', '') + '-part.psbt'
-        else:
-            # Add -signed to end. We won't offer to sign again.
-            target_fname = base + '-signed.psbt'
+        target_fname = signed_psbt_filename(base, is_comp)
 
         result_1 = await SaveToMicroSDFlow(filename=target_fname,
                                            write_fn=self.write_psbt_fn,
@@ -160,15 +88,9 @@ class SignPsbtMicroSDFlow(Flow):
         self.out2_fn = filename
 
     async def show_success(self):
-        import microns
-        from lvgl import LARGE_ICON_SUCCESS
         from psbt_display import format_signed_psbt_message
-        from styles.colors import DEFAULT_LARGE_ICON_COLOR
         msg = format_signed_psbt_message(self.out_fn, self.out2_fn,
                                          self.txid if self.out2_fn else None)
 
-        await LongTextPage(text=msg, centered=True, left_micron=None,
-                           card_header={'title': 'Signature added'},
-                           right_micron=microns.Checkmark, icon=LARGE_ICON_SUCCESS,
-                           icon_color=DEFAULT_LARGE_ICON_COLOR,).show()
+        await self.show_signed(msg, None)
         self.set_result(self.psbt)

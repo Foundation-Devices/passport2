@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Host tests: copying a PSBT file from microSD always reports a result."""
+"""Host tests: copying a PSBT to flash, from microSD or from QR codes, always reports a result."""
 
 import asyncio
+import io
 import runpy
 import sys
 import types
@@ -31,8 +32,9 @@ class BadDecoder:
         raise ValueError('bad encoding')
 
 
-@pytest.fixture
-def task(monkeypatch):
+# Each test runs for a file on microSD and for data scanned from QR codes.
+@pytest.fixture(params=['microSD', 'QR'])
+def task(request, monkeypatch, tmp_path):
     written = bytearray()
     card = {'missing': False}
 
@@ -68,56 +70,57 @@ def task(monkeypatch):
         'sffile': types.SimpleNamespace(SFFile=SFFile),
         'utils': types.SimpleNamespace(HexStreamer=BadDecoder, Base64Streamer=BadDecoder,
                                        HexWriter='hex', Base64Writer='base64'),
+        'uio': io,
+        'passport': types.SimpleNamespace(mem=types.SimpleNamespace(tmp_buf=bytearray(16))),
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)
 
-    copy = runpy.run_path(str(MODULES / 'tasks/copy_psbt_file_to_external_flash_task.py'))[
-        'copy_psbt_file_to_external_flash_task']
+    module = runpy.run_path(str(MODULES / 'tasks/copy_psbt_to_external_flash_task.py'))
 
-    def run(path):
+    def run(contents):
         results = []
 
         async def on_done(*result):
             results.append(result)
 
-        asyncio.run(copy(on_done, None, str(path), 0))
+        if request.param == 'microSD':
+            path = tmp_path / 'tx.psbt'
+            path.write_bytes(contents)
+            copy = module['copy_psbt_file_to_external_flash_task'](on_done, None, str(path), 0)
+        else:
+            copy = module['copy_psbt_to_external_flash_task'](on_done, None, contents, 0)
+        asyncio.run(copy)
         return results
 
-    return types.SimpleNamespace(run=run, written=written, card=card)
+    return types.SimpleNamespace(run=run, written=written, card=card, source=request.param)
 
 
 @pytest.mark.parametrize('contents', [
-    b'',                                   # empty file
+    b'',                                   # empty
     b'\xef\xbb\xbf' + PSBT,                # leading BOM
     b'  ' + PSBT,                          # leading whitespace
     b'not a psbt at all',
     b'70736274ff' + b'zz' * 20,            # hex prefix, then bad hex
     b'cHNidP' + b'!' * 20,                 # base64 prefix, then bad base64
 ])
-def test_unreadable_file_is_reported_invalid(task, tmp_path, contents):
-    path = tmp_path / 'tx.psbt'
-    path.write_bytes(contents)
-    assert task.run(path) == [(0, None, Error.PSBT_INVALID)]
+def test_unreadable_psbt_is_reported_invalid(task, contents):
+    assert task.run(contents) == [(0, None, Error.PSBT_INVALID)]
 
 
-def test_missing_card_is_reported(task, tmp_path):
-    path = tmp_path / 'tx.psbt'
-    path.write_bytes(PSBT)
+def test_missing_card_is_reported(task):
+    if task.source != 'microSD':
+        pytest.skip('only a file needs the card')
     task.card['missing'] = True
-    assert task.run(path) == [(0, None, Error.MICROSD_CARD_MISSING)]
+    assert task.run(PSBT) == [(0, None, Error.MICROSD_CARD_MISSING)]
 
 
-def test_oversized_file_is_reported(task, tmp_path):
-    path = tmp_path / 'tx.psbt'
-    path.write_bytes(PSBT + bytes(2048))
-    assert task.run(path) == [(0, None, Error.PSBT_TOO_LARGE)]
+def test_oversized_psbt_is_reported(task):
+    assert task.run(PSBT + bytes(2048)) == [(0, None, Error.PSBT_TOO_LARGE)]
 
 
-def test_binary_psbt_is_copied(task, tmp_path):
-    path = tmp_path / 'tx.psbt'
-    path.write_bytes(PSBT)
-    [(length, encoder, error)] = task.run(path)
+def test_binary_psbt_is_copied(task):
+    [(length, encoder, error)] = task.run(PSBT)
     assert (length, error) == (len(PSBT), None)
     assert encoder(b'x') == b'x'
     assert bytes(task.written) == PSBT

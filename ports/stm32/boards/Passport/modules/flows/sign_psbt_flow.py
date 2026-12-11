@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# sign_psbt_flow.py - The steps that signing with QR codes and with microSD share
+
+from flows import Flow
+import gc
+
+
+def signed_psbt_filename(base, is_complete):
+    # A PSBT still missing signatures keeps a single -part name however often it's
+    # signed. A complete one gets -signed and isn't offered for signing again.
+    if is_complete:
+        return base + '-signed.psbt'
+    return base.replace('-part', '') + '-part.psbt'
+
+
+class SignPsbtFlow(Flow):
+    # The PSBT arrives by QR code or microSD and goes back the same way. In between,
+    # it's copied to flash and signed there. Subclasses get it into self.psbt_input,
+    # go to copy_to_flash, and return the signed PSBT in their return_psbt state.
+    def __init__(self, initial_state, name, medium, copy_task):
+        super().__init__(initial_state=initial_state, name=name)
+        self.medium = medium
+        self.copy_task = copy_task
+        # What copy_task reads: the scanned data, or the file's path.
+        self.psbt_input = None
+        self.psbt = None
+
+    async def copy_to_flash(self):
+        from utils import spinner_task
+        from public_constants import TXN_INPUT_OFFSET
+        from errors import Error
+        from pages import ErrorPage
+
+        gc.collect()  # Try to avoid excessive fragmentation
+
+        (self.psbt_len, self.output_encoder, error) = await spinner_task(
+            'Parsing transaction', self.copy_task, args=[None, self.psbt_input, TXN_INPUT_OFFSET])
+        # Scanned data can be large, and the PSBT is in flash now.
+        self.psbt_input = None
+        if error is not None:
+            if error == Error.PSBT_TOO_LARGE:
+                await ErrorPage(text='PSBT too large').show()
+            else:
+                await ErrorPage(text='Invalid PSBT (copying {})'.format(self.medium)).show()
+            self.set_result(False)
+            return
+
+        gc.collect()  # Try to avoid excessive fragmentation
+        self.goto(self.sign)
+
+    async def sign(self):
+        from flows import SignPsbtCommonFlow
+
+        # This flow validates and signs if all goes well, and returns the signed psbt
+        self.psbt = await SignPsbtCommonFlow(self.psbt_len).run()
+
+        gc.collect()
+
+        if self.psbt is None:
+            self.set_result(False)
+        else:
+            self.goto(self.return_psbt)
+
+    async def show_signed(self, msg, left_micron):
+        import microns
+        from lvgl import LARGE_ICON_SUCCESS
+        from styles.colors import DEFAULT_LARGE_ICON_COLOR
+        from pages import LongTextPage
+
+        return await LongTextPage(text=msg,
+                                  centered=True,
+                                  card_header={'title': 'Signature added'},
+                                  left_micron=left_micron,
+                                  right_micron=microns.Checkmark,
+                                  icon=LARGE_ICON_SUCCESS,
+                                  icon_color=DEFAULT_LARGE_ICON_COLOR).show()
