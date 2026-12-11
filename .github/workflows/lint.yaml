@@ -114,13 +114,13 @@ jobs:
     name: Are C to Rust bindings up to date?
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/rust-toolchain
         with:
           toolchain: 1.77.1
           components: rustfmt
       - run: sudo apt-get install -y gcc-arm-none-eabi libclang-dev
-      - run: cargo install bindgen-cli@^0.69.5 --locked
+      - run: cargo install bindgen-cli --version '=0.69.5' --locked
       - run: ./extmod/foundation-rust/bindgen.sh -c
 
   rust-tests-pass:
@@ -137,3 +137,9 @@ jobs:
           cargo test --manifest-path extmod/foundation-rust/Cargo.toml \
                      --locked \
                      --features std
+      - run: |
+          cargo test --manifest-path extmod/foundation-rust/Cargo.toml \
+                     --locked \
+                     -p embedded-storage-fs \
+                     -p embedded-storage-redundant \
+                     -p w25q64jv
