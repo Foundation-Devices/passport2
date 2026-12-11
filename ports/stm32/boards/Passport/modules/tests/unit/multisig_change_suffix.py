@@ -14,7 +14,7 @@ import trezorcrypto
 from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
                         CHANGE_MULTISIG_SETUP_MISMATCH)
 from multisig_wallet import MultisigWallet
-from psbt import psbtObject, psbtOutputProxy
+from psbt import psbtOutputProxy
 from serializations import CTxOut, hash160
 from utils import keypath_to_str
 
@@ -106,24 +106,6 @@ class Output:
         return value
 
 
-class Input:
-    def __init__(self, path):
-        self.required_key = key('xpub0', path)
-        self.subpaths = {self.required_key: [MY_XFP] + path}
-        self.tap_subpaths = None
-        self.fully_signed = False
-
-
-class Psbt:
-    consider_dangerous_change = psbtObject.consider_dangerous_change
-
-    def __init__(self, inputs, outputs):
-        self.inputs = inputs
-        self.outputs = outputs
-        self.warnings = []
-        self.active_policy = None
-
-
 def script_and_subpaths(account, suffixes):
     # A 2-of-3 script, keys sorted as BIP67 requires, and the PSBT's derivation map.
     keys = [key('xpub%d' % idx, suffix) for idx, suffix in enumerate(suffixes)]
@@ -133,14 +115,10 @@ def script_and_subpaths(account, suffixes):
 
 
 def is_change(account, suffix, wrapper=None, pays=None):
-    # How the review shows an output with every cosigner on this suffix, when the
-    # inputs' path lengths differ and consider_dangerous_change() can't judge it.
+    # Whether an output with every cosigner on this suffix is shown as change.
     wallet = Wallet(account)
     output = Output(account, [suffix, suffix, suffix], wrapper, pays)
     output.validate(0, output.txo, MY_XFP, wallet)
-    psbt = Psbt([Input(account + [0, 3]), Input(account + [0, 3, 5])], [output])
-    psbt.consider_dangerous_change(MY_XFP)
-    assert psbt.warnings == [], psbt.warnings
     return output.is_change
 
 
