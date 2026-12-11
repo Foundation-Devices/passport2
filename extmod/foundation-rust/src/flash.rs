@@ -106,10 +106,17 @@ static mut FLASH: Lazy<
 > = Lazy::new(|| {
     use embedded_storage_fs::File;
 
+    // Unit tests get a flash of their own, which their fixture deletes.
+    let path = if std::env::args().any(|arg| arg == "--unit-test") {
+        "test_spi_flash.bin"
+    } else {
+        "spi_flash.bin"
+    };
+
     // NOTE: It is fine to panic here as this code is for the simulator.
     //
     // The capacity is 8 MiB as in the hardware.
-    let file = File::open("spi_flash.bin", 8 * 1024 * 1024)
+    let file = File::open(path, 8 * 1024 * 1024)
         .expect("Could not open SPI flash file");
     RefCell::new(RedundantRead::new(file, 3))
 });

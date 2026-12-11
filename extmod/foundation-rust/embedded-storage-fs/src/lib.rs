@@ -139,7 +139,13 @@ impl<
         check_write(&self, offset, bytes.len()).map_err(Error::InvalidWrite)?;
 
         let offset = usize::try_from(offset).expect("u32 bigger than usize");
-        self.storage[offset..offset + bytes.len()].copy_from_slice(bytes);
+        // Programming NOR flash can only clear bits.
+        for (cell, byte) in self.storage[offset..offset + bytes.len()]
+            .iter_mut()
+            .zip(bytes)
+        {
+            *cell &= byte;
+        }
         fs::write(&self.path, &self.storage)?;
         Ok(())
     }
