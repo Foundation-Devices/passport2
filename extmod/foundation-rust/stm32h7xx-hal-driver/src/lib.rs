@@ -311,23 +311,23 @@ impl embedded_hal::spi::SpiDevice for SpiDevice {
 
         self.cs.set_low().ok();
 
-        for op in operations {
-            match op {
-                Operation::Read(buf) => self.spi.read(buf)?,
-                Operation::Write(buf) => self.spi.write(buf)?,
-                Operation::DelayNs(_) => {}
+        let result = operations
+            .iter_mut()
+            .try_for_each(|op| match op {
+                Operation::Read(buf) => self.spi.read(buf),
+                Operation::Write(buf) => self.spi.write(buf),
+                Operation::DelayNs(_) => Ok(()),
                 Operation::Transfer(read, write) => {
-                    self.spi.transfer(read, write)?
+                    self.spi.transfer(read, write)
                 }
                 Operation::TransferInPlace(buf) => {
-                    self.spi.transfer_in_place(buf)?
+                    self.spi.transfer_in_place(buf)
                 }
-            }
-        }
+            })
+            .and_then(|()| self.spi.flush());
 
-        self.spi.flush()?;
         self.cs.set_high().ok();
 
-        Ok(())
+        result
     }
 }
