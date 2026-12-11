@@ -2348,10 +2348,11 @@ class psbtObject(psbtProxy):
         # - same pattern of hard/not hardened components
         # - MAX_PATH_DEPTH already enforced before this point
         #
-        # Only the first path, the range of path lengths and the largest last index
-        # are used below, so track those instead of keeping every input's path.
-        first_path = None
-        shortest = longest = last_max = 0
+        # Change is compared with our input paths of its own length, so keep the first
+        # path and the largest last index of each length instead of every input's path.
+        inputs_by_len = {}
+        # Change at a length no input has is compared with the first path that has a prefix.
+        first_len = None
         # Either byte order of the fingerprint makes a path ours, as in parse_subpaths(),
         # so a path in the other order gets the same checks.
         mine = (my_xfp, swab32(my_xfp))
@@ -2373,39 +2374,24 @@ class psbtObject(psbtProxy):
             for path in paths:
                 if path[0] in mine:
                     path = path[1:]
-                    if first_path is None:
-                        first_path = path
-                        shortest = longest = len(path)
-                    shortest = min(shortest, len(path))
-                    longest = max(longest, len(path))
-                    if path:
-                        last_max = max(last_max, path[-1] & 0x7fffffff)
+                    last = path[-1] & 0x7fffffff if path else 0
+                    known = inputs_by_len.get(len(path))
+                    if known is None:
+                        inputs_by_len[len(path)] = [path, last]
+                    else:
+                        known[1] = max(known[1], last)
+                    if first_len is None and len(path) > 2:
+                        first_len = len(path)
 
-        if first_path is None:
+        if first_len is None:
             # We aren't adding any signatures? Can happen but we're going to be
-            # showing a warning about that elsewhere.
-            return
-
-        if shortest != longest or shortest <= 2:
-            # We aren't seeing shared input path lengths.
-            # They are probbably doing weird stuff, so leave them alone.
+            # showing a warning about that elsewhere. Or every path is too short
+            # to have a prefix: they are probably doing weird stuff, so leave them alone.
             return
 
         # Assumption: hard/not hardened depths will match for all address in wallet
         def hard_bits(p):
             return [bool(i & 0x80000000) for i in p]
-
-        # Assumption: common wallets modulate the last two components only
-        # of the path. Typically m/.../change/index where change is {0, 1}
-        # and index changes slowly over lifetime of wallet (increasing)
-        # With the use of super-accounts that combine taproot and segwit
-        # accounts of the same account index, the purpose (index 0)
-        # can mismatch and still be part of the same super-account.
-        path_len = shortest
-        full_path_prefix = first_path[0:-2]
-        partial_path_prefix = first_path[1:-2]
-        idx_max = last_max + 200
-        hard_pattern = hard_bits(first_path)
 
         probs = []
         for nout, out in enumerate(self.outputs):
@@ -2429,6 +2415,21 @@ class psbtObject(psbtProxy):
                     continue          # possible in p2sh case
 
                 path = path[1:]
+                first_path, last_max = inputs_by_len.get(len(path), inputs_by_len[first_len])
+                if len(first_path) <= 2:
+                    continue          # too short to have a prefix
+
+                # Assumption: common wallets modulate the last two components only
+                # of the path. Typically m/.../change/index where change is {0, 1}
+                # and index changes slowly over lifetime of wallet (increasing)
+                # With the use of super-accounts that combine taproot and segwit
+                # accounts of the same account index, the purpose (index 0)
+                # can mismatch and still be part of the same super-account.
+                path_len = len(first_path)
+                full_path_prefix = first_path[0:-2]
+                partial_path_prefix = first_path[1:-2]
+                idx_max = last_max + 200
+                hard_pattern = hard_bits(first_path)
 
                 partial_path_mismatch = partial_path_prefix != path[1:-2]
                 purpose_mismatch = full_path_prefix[0] != path[0]

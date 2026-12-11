@@ -307,4 +307,33 @@ for input_xfp in (MY_XFP, swab32(MY_XFP)):
         # The inputs' largest index is 3, so 1000 is beyond the gap.
         assert change_warnings(input_xfp, change_xfp, 1000) == ['Suspicious Change Outputs']
 
+
+# Change is compared with our inputs of its own path length, so inputs at several
+# lengths still get it checked (SFT-8868).
+def mixed_depth_warnings(other_input_path, change):
+    inputs = [MockInput(subpaths={PUBKEY: BIP84_INPUT_SUBPATH}, required_key=PUBKEY),
+              MockInput(subpaths={PUBKEY: other_input_path}, required_key=PUBKEY)]
+    mock_psbt = MockPsbt(inputs, [change])
+    mock_psbt.consider_dangerous_change(MY_XFP)
+    return [title for title, _ in mock_psbt.warnings]
+
+
+def single_sig_change(subpath):
+    change = MockOutput(NATIVE_P2WPKH, subpaths={PUBKEY: subpath})
+    change.validate(0, change._txo, MY_XFP, None)
+    assert change.is_change is True
+    return change
+
+
+# A single-sig and a multisig input, with the multisig's change.
+assert mixed_depth_warnings(BIP48_SUBPATH[:-2] + [0, 3], one_of_one_change) == []
+
+# An input one level below a receive address, which anyone with the account xpub can
+# fund. Change is still held to the other input's gap, and deeper than any input is flagged.
+BELOW_RECEIVE_SUBPATH = BIP84_INPUT_SUBPATH + [1]
+assert mixed_depth_warnings(BELOW_RECEIVE_SUBPATH, single_sig_change(BIP84_CHANGE_SUBPATH)) == []
+for subpath in (BIP84_CHANGE_SUBPATH[:-1] + [1000], BIP84_CHANGE_SUBPATH + [0, 7]):
+    assert mixed_depth_warnings(BELOW_RECEIVE_SUBPATH, single_sig_change(subpath)) == \
+        ['Suspicious Change Outputs'], subpath
+
 return_value.write(b'OK')
