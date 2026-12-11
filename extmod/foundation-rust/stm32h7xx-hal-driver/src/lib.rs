@@ -13,11 +13,15 @@ use stm32h7xx_hal_driver_sys::{
     HAL_GetTick, HAL_LockTypeDef, HAL_SPI_Init, HAL_SPI_Receive,
     HAL_SPI_StateTypeDef, HAL_SPI_Transmit, HAL_StatusTypeDef,
     HAL_StatusTypeDef::HAL_OK, SPI_HandleTypeDef, SPI_InitTypeDef,
-    HAL_MAX_DELAY, HAL_SPI_ERROR_NONE,
+    HAL_SPI_ERROR_NONE,
 };
 
 /// Re-export of the [`stm32h7xx_hal_driver_sys`] crate as sys.
 pub use stm32h7xx_hal_driver_sys as sys;
+
+/// Timeout of one SPI transfer, in milliseconds: u16::MAX bytes take 70 ms at
+/// 7.5 MHz.
+const TIMEOUT_MS: u32 = 100;
 
 /// SAFETY: Performs non-atomic read-modify-write sequence, so the user
 /// must make sure this is not written by different threads or
@@ -235,7 +239,7 @@ impl SpiBus for Spi {
                 &mut self.handle as *mut SPI_HandleTypeDef,
                 words.as_mut_ptr(),
                 u16::try_from(words.len())?,
-                HAL_MAX_DELAY,
+                TIMEOUT_MS,
             )
         };
 
@@ -253,7 +257,7 @@ impl SpiBus for Spi {
                 &mut self.handle as *mut SPI_HandleTypeDef,
                 words.as_ptr() as *mut u8,
                 u16::try_from(words.len())?,
-                HAL_MAX_DELAY,
+                TIMEOUT_MS,
             )
         };
 

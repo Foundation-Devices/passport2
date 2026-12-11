@@ -43,19 +43,40 @@ bitflags! {
     }
 }
 
+/// How long a program or erase may keep the chip busy, in milliseconds:
+/// twice the datasheet's maximum.
+pub mod timeout_ms {
+    pub const PAGE_PROGRAM: u32 = 2 * 3;
+    pub const SECTOR_ERASE: u32 = 2 * 400;
+    pub const BLOCK_ERASE_64KIB: u32 = 2 * 2000;
+}
+
 /// Driver for Winbond W25Q64JV SPI flash.
 #[derive(Debug)]
 pub struct W25Q64JV<D> {
     device: D,
-    /// A program or erase may still be running: set before its command is
-    /// sent, as a transfer that fails part-way may still have started it.
-    busy: bool,
+    now_ms: fn() -> u32,
+    /// The program or erase that may still be running: when it started and
+    /// its timeout, in milliseconds. Set before its command is sent, as a
+    /// transfer that fails part-way may still have started it.
+    busy: Option<(u32, u32)>,
 }
 
 impl<D> W25Q64JV<D> {
-    pub fn new(device: D) -> Self {
+    /// `now_ms` gives the time in milliseconds for the timeouts, and may
+    /// wrap.
+    pub fn new(device: D, now_ms: fn() -> u32) -> Self {
         // An erase started before a reset can still be running.
-        Self { device, busy: true }
+        let busy = Some((now_ms(), timeout_ms::BLOCK_ERASE_64KIB));
+        Self {
+            device,
+            now_ms,
+            busy,
+        }
+    }
+
+    fn start(&mut self, timeout: u32) {
+        self.busy = Some(((self.now_ms)(), timeout));
     }
 }
 
@@ -102,7 +123,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
-        self.busy = true;
+        self.start(timeout_ms::PAGE_PROGRAM);
         self.device.transaction(&mut [
             Operation::Write(&[
                 command::PAGE_PROGRAM,
@@ -136,7 +157,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
-        self.busy = true;
+        self.start(timeout_ms::SECTOR_ERASE);
         self.device.write(&[
             command::SECTOR_ERASE,
             offset[0],
@@ -156,7 +177,7 @@ impl<D: SpiDevice> W25Q64JV<D> {
 
         let offset = offset_to_bytes(offset);
         self.device.write(&[command::WRITE_ENABLE])?;
-        self.busy = true;
+        self.start(timeout_ms::BLOCK_ERASE_64KIB);
         self.device.write(&[
             command::BLOCK_ERASE_64KIB,
             offset[0],
@@ -167,15 +188,23 @@ impl<D: SpiDevice> W25Q64JV<D> {
         Ok(())
     }
 
-    /// Whether a program or erase is still running.
+    /// Whether a program or erase is still running, or an error once it has
+    /// run past its timeout.
     ///
     /// The status is read only while one may be.
     pub fn is_busy(&mut self) -> Result<bool, Error<D::Error>> {
-        if self.busy && !self.read_status_1()?.contains(Status1::BUSY) {
-            self.busy = false;
-        }
+        let Some((start, timeout)) = self.busy else {
+            return Ok(false);
+        };
 
-        Ok(self.busy)
+        if !self.read_status_1()?.contains(Status1::BUSY) {
+            self.busy = None;
+            Ok(false)
+        } else if (self.now_ms)().wrapping_sub(start) > timeout {
+            Err(Error::Timeout)
+        } else {
+            Ok(true)
+        }
     }
 
     /// Flush the contents of the SPI flash.
@@ -184,9 +213,6 @@ impl<D: SpiDevice> W25Q64JV<D> {
     /// or erasing the data, this method waits for the memory to finish the
     /// internal operations.
     pub fn flush(&mut self) -> Result<(), Error<D::Error>> {
-        // TODO: This should be bounded to avoid a lock up here if the SPI
-        // flash malfunctions. Add timeout variable similar to the one in
-        // STM32 HAL functions.
         while self.is_busy()? {}
 
         Ok(())
@@ -198,6 +224,8 @@ impl<D: SpiDevice> W25Q64JV<D> {
 pub enum Error<E> {
     /// The underlying SPI driver returned an error.
     SpiDevice(E),
+    /// A program or erase ran past its timeout.
+    Timeout,
 }
 
 impl<E> From<E> for Error<E> {
@@ -209,7 +237,7 @@ impl<E> From<E> for Error<E> {
 impl<E: Debug> NorFlashError for Error<E> {
     fn kind(&self) -> NorFlashErrorKind {
         match self {
-            Error::SpiDevice(_) => NorFlashErrorKind::Other,
+            Error::SpiDevice(_) | Error::Timeout => NorFlashErrorKind::Other,
         }
     }
 }

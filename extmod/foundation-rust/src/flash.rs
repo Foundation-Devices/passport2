@@ -114,7 +114,10 @@ fn open() -> Flash {
     };
 
     let spi_device = SpiDevice::new(spi4, cs);
-    RedundantRead::new(W25Q64JV::new(spi_device), 9)
+    RedundantRead::new(
+        W25Q64JV::new(spi_device, stm32h7xx_hal_driver::get_tick),
+        9,
+    )
 }
 
 #[cfg(not(target_arch = "arm"))]
