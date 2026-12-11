@@ -4,11 +4,13 @@
 # derived_key.py - Different keys can be derived from the root bitcoin key
 
 import lvgl as lv
-from tasks import bip85_24_word_seed_task, bip85_12_word_seed_task, nostr_key_task
+from tasks import (bip85_24_word_seed_task, bip85_12_word_seed_task, bip85_24_word_seed_xfp_task,
+                   bip85_12_word_seed_xfp_task, nostr_key_task)
 from menus import nostr_menu
 
 # Each key generation task must take index as args, whether or not they use it.
 # Each task must return ({'priv', <private key>, etc.}, None)
+# A seed's xfp_task returns (<master fingerprint of its words>, None)
 # tn stands for Type Number
 key_types = [
     {'tn': 1,
@@ -16,13 +18,15 @@ key_types = [
      'icon': 'ICON_SEED',
      'indexed': True,
      'words': True,
-     'task': bip85_12_word_seed_task},
+     'task': bip85_12_word_seed_task,
+     'xfp_task': bip85_12_word_seed_xfp_task},
     {'tn': 0,
      'title': '24 Word Seed',
      'icon': 'ICON_SEED',
      'indexed': True,
      'words': True,
-     'task': bip85_24_word_seed_task},
+     'task': bip85_24_word_seed_task,
+     'xfp_task': bip85_24_word_seed_xfp_task},
     {'tn': 2,
      'title': 'Nostr Key',
      'icon': 'ICON_NOSTR',

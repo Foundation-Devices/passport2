@@ -17,7 +17,7 @@ class ViewDerivedKeyDetailsFlow(Flow):
         from pages import LongTextPage, ErrorPage
         from derived_key import get_key_type_from_tn
         import microns
-        from utils import escape_text
+        from utils import escape_text, spinner_task, xfp2str
 
         key_type = get_key_type_from_tn(self.key['tn'])
 
@@ -30,6 +30,18 @@ class ViewDerivedKeyDetailsFlow(Flow):
                                           key_type['title'],
                                           recolor(HIGHLIGHT_TEXT_HEX, 'Key Index'),
                                           self.key['index'])
+
+        # A child seed is told apart in a wallet by its fingerprint. It isn't stored with
+        # the key, so it's derived again each time.
+        if 'xfp_task' in key_type:
+            (xfp, error) = await spinner_task(text='Retrieving Key',
+                                              task=key_type['xfp_task'],
+                                              args=[self.key['index']])
+            if error is not None:
+                await ErrorPage('Unable to retrieve the fingerprint: {}'.format(error)).show()
+                self.set_result(False)
+                return
+            msg += "\n\n{}\n{}".format(recolor(HIGHLIGHT_TEXT_HEX, 'Fingerprint'), xfp2str(xfp))
 
         await LongTextPage(card_header={'title': escape_text(self.key['name'])},
                            text=msg,

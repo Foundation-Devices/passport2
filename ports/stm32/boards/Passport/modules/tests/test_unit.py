@@ -302,3 +302,7 @@ def test_keypad_key_colors(test):
 
 def test_progress_page_full(test):
     assert test('progress_page_full.py') == b'OK'
+
+
+def test_derived_key_fingerprint(test):
+    assert test('derived_key_fingerprint.py') == b'OK'
