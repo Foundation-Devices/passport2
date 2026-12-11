@@ -78,6 +78,7 @@ from .terms_of_use_flow import *
 from .update_firmware_flow import *
 from .verify_address_flow import *
 from .verify_backup_flow import *
+from .verify_pin_flow import *
 from .view_backup_code_flow import *
 from .view_current_firmware_flow import *
 from .view_derived_key_details_flow import *

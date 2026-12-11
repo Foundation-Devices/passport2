@@ -54,3 +54,4 @@ from .validate_electrum_message_task import validate_electrum_message_task
 from .validate_psbt_task import validate_psbt_task
 from .verify_firmware_signature_task import verify_firmware_signature_task
 from .verify_backup_task import verify_backup_task
+from .verify_pin_task import verify_pin_task

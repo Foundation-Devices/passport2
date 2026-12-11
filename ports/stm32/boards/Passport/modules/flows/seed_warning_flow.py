@@ -13,7 +13,8 @@ class SeedWarningFlow(Flow):
                  info_type_text=None,
                  initial=False,
                  allow_skip=True,
-                 key_manager=False):
+                 key_manager=False,
+                 verify_pin=True):
         self.mention_passphrase = mention_passphrase
         self.action_text = action_text or "display your seed words"
         self.continue_text = continue_text or "funds"
@@ -21,6 +22,8 @@ class SeedWarningFlow(Flow):
         self.allow_skip = allow_skip
         self.initial = initial
         self.key_manager = key_manager
+        # During setup the PIN was only just chosen
+        self.verify_pin = verify_pin and not initial
         initial_state = self.show_skippable if (initial and allow_skip) else self.show_intro
         super().__init__(initial_state=initial_state, name='SeedWarningFlow')
 
@@ -78,7 +81,7 @@ Would you like to view them now?'''
             return
 
         if self.key_manager:
-            self.set_result(True)
+            self.accept()
             return
 
         self.goto(self.scam_warning)
@@ -132,4 +135,19 @@ Would you like to view them now?'''
             left_micron = None
 
         result = await QuestionPage(text, left_micron=left_micron).show()
-        self.set_result(result)
+        if not result:
+            self.set_result(result)
+            return
+
+        self.accept()
+
+    def accept(self):
+        if self.verify_pin:
+            self.goto(self.enter_pin)
+        else:
+            self.set_result(True)
+
+    async def enter_pin(self):
+        from flows import VerifyPINFlow
+
+        self.set_result(await VerifyPINFlow().run())

@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# verify_pin_flow.py - Ask for the PIN again before a secret is shown
+
+from flows import Flow
+import microns
+
+
+class VerifyPINFlow(Flow):
+    def __init__(self):
+        self.pin = ''
+        self.attempts_left = None
+        super().__init__(initial_state=self.enter_pin, name='VerifyPINFlow')
+
+    async def enter_pin(self):
+        from pages import PINEntryPage
+
+        (pin, is_done) = await PINEntryPage(
+            card_header={'title': 'Enter PIN'},
+            security_words_message='Recognize these Security Words?',
+            left_micron=microns.Back,
+            right_micron=microns.Checkmark).show()
+        if not is_done:
+            self.set_result(False)
+            return
+
+        self.pin = pin
+        self.goto(self.check_pin)
+
+    async def check_pin(self):
+        from tasks import verify_pin_task
+        from utils import spinner_task
+
+        (ok, self.attempts_left, _error) = await spinner_task('Validating PIN', verify_pin_task, args=[self.pin])
+        self.pin = ''
+        if ok:
+            self.set_result(True)
+        elif self.attempts_left == 0:
+            self.goto(self.show_bricked_message)
+        else:
+            self.goto(self.show_error)
+
+    async def show_error(self):
+        from flows.login_flow import wrong_pin_text
+        from pages import ErrorPage
+
+        result = await ErrorPage(text=wrong_pin_text(self.attempts_left),
+                                 left_micron=microns.Back,
+                                 right_micron=microns.Retry).show()
+        if result:
+            self.goto(self.enter_pin)
+        else:
+            self.set_result(False)
+
+    async def show_bricked_message(self):
+        from flows.login_flow import show_bricked
+
+        await show_bricked()

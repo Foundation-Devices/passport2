@@ -170,6 +170,7 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
         'flows/update_firmware_flow.py',
         'flows/verify_address_flow.py',
         'flows/verify_backup_flow.py',
+        'flows/verify_pin_flow.py',
         'flows/view_backup_code_flow.py',
         'flows/view_current_firmware_flow.py',
         'flows/view_derived_key_details_flow.py',
@@ -304,6 +305,7 @@ freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
         'tasks/validate_psbt_task.py',
         'tasks/verify_backup_task.py',
         'tasks/verify_firmware_signature_task.py',
+        'tasks/verify_pin_task.py',
         'tasks/wallet_policy_task.py'))
 
 # UI
