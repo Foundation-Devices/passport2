@@ -101,7 +101,7 @@ impl<S: ReadNorFlash, const N: usize, const QUORUM: usize> ReadNorFlash
         bytes: &mut [u8],
     ) -> Result<(), Self::Error> {
         // Read is larger than what we support, just do it without redundancy.
-        if bytes.len() >= N {
+        if bytes.len() > N {
             return self.storage.read(offset, bytes).map_err(Error::from);
         }
 
@@ -171,5 +171,57 @@ impl<S: NorFlash, const N: usize, const QUORUM: usize> NorFlash
 
     fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), Self::Error> {
         self.storage.write(offset, bytes).map_err(Error::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Counting {
+        reads: usize,
+        flaky: bool,
+    }
+
+    impl ErrorType for Counting {
+        type Error = NorFlashErrorKind;
+    }
+
+    impl ReadNorFlash for Counting {
+        const READ_SIZE: usize = 1;
+
+        fn read(
+            &mut self,
+            _offset: u32,
+            bytes: &mut [u8],
+        ) -> Result<(), Self::Error> {
+            self.reads += 1;
+            bytes.fill(if self.flaky { self.reads as u8 } else { 0xA5 });
+            Ok(())
+        }
+
+        fn capacity(&self) -> usize {
+            8 * 1024 * 1024
+        }
+    }
+
+    fn read(len: usize, flaky: bool) -> (usize, bool) {
+        let storage = Counting { reads: 0, flaky };
+        let mut flash = RedundantRead::<_, 1024, 3>::new(storage, 9);
+        let mut buf = [0; 1025];
+        let ok = flash.read(0, &mut buf[..len]).is_ok();
+        (flash.as_inner().reads, ok)
+    }
+
+    #[test]
+    fn reads_up_to_n_bytes_are_compared() {
+        assert_eq!(read(1, false), (4, true));
+        assert_eq!(read(1024, false), (4, true));
+        assert_eq!(read(1025, false), (1, true));
+    }
+
+    #[test]
+    fn reads_that_never_agree_fail() {
+        assert_eq!(read(32, true), (10, false));
     }
 }

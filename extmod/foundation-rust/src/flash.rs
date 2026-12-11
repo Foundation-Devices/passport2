@@ -18,8 +18,8 @@ static mut FLASH: Lazy<
     RefCell<
         RedundantRead<
             w25q64jv::W25Q64JV<stm32h7xx_hal_driver::SpiDevice>,
-            3,
             1024,
+            3,
         >,
     >,
 > = Lazy::new(|| {
@@ -102,7 +102,7 @@ static mut FLASH: Lazy<
 /// cbindgen:ignore
 #[cfg(not(target_arch = "arm"))]
 static mut FLASH: Lazy<
-    RefCell<RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 3, 1024>>,
+    RefCell<RedundantRead<embedded_storage_fs::File<1, 1, 4096>, 1024, 3>>,
 > = Lazy::new(|| {
     use embedded_storage_fs::File;
 
