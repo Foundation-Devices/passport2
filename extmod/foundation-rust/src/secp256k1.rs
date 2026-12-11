@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use bitcoin_hashes::{sha256, HashEngine};
-use core::ptr;
-use once_cell::sync::Lazy;
+use core::{ops::Deref, ptr};
+use once_cell::sync::{Lazy, OnceCell};
+use rand::RngCore;
 use secp256k1::{
-    ffi::types::AlignedType, AllPreallocated, Keypair, Message, Scalar,
-    Secp256k1, SecretKey,
+    ecdsa, ffi::non_secure_erase_impl, ffi::types::AlignedType, schnorr,
+    AllPreallocated, Keypair, Message, PublicKey, Scalar, Secp256k1, SecretKey,
+    XOnlyPublicKey,
 };
 
 /// cbindgen:ignore
@@ -25,6 +27,48 @@ pub static PRE_ALLOCATED_CTX: Lazy<Secp256k1<AllPreallocated<'static>>> =
         Secp256k1::preallocated_new(buf)
             .expect("the pre-allocated context buf should have enough space")
     });
+
+/// cbindgen:ignore
+static mut SIGNING_CTX_BUF: [AlignedType; 20] = [AlignedType::ZERO; 20];
+
+/// cbindgen:ignore
+static SIGNING_CTX: SigningContext = SigningContext(OnceCell::new());
+
+/// The signing context, randomized with fresh entropy when first used. It's
+/// apart from `PRE_ALLOCATED_CTX` so that firmware update checks never wait on
+/// the noise source.
+struct SigningContext(OnceCell<Secp256k1<AllPreallocated<'static>>>);
+
+impl Deref for SigningContext {
+    type Target = Secp256k1<AllPreallocated<'static>>;
+
+    fn deref(&self) -> &Self::Target {
+        if let Some(ctx) = self.0.get() {
+            return ctx;
+        }
+
+        // Drawn before get_or_init, which holds interrupts off on Passport:
+        // the noise source takes tens of milliseconds.
+        let mut seed = [0; 32];
+        rng().fill_bytes(&mut seed);
+        let ctx = self.0.get_or_init(|| {
+            // SAFETY:
+            //
+            // This pre-allocated buffer safety depends on trusting
+            // libsecp256k1 that it writes the context buffer only here, to
+            // build and randomize it, and then only performs reads to it.
+            let buf = unsafe { &mut *ptr::addr_of_mut!(SIGNING_CTX_BUF) };
+
+            let mut ctx = Secp256k1::preallocated_new(buf).expect(
+                "the pre-allocated context buf should have enough space",
+            );
+            ctx.seeded_randomize(&seed);
+            ctx
+        });
+        non_secure_erase_impl(&mut seed, [0; 32]);
+        ctx
+    }
+}
 
 /// Calculate a "Schnorr" public key from the secret key.
 ///
@@ -59,9 +103,10 @@ pub extern "C" fn secp256k1_sign_ecdsa(
         SecretKey::from_slice(secret_key).expect("invalid secret key");
 
     let msg = Message::from_digest_slice(data).unwrap();
-    let sig = PRE_ALLOCATED_CTX.sign_ecdsa(&msg, &secret_key);
+    let sig = SIGNING_CTX.sign_ecdsa(&msg, &secret_key);
+    let public_key = secret_key.public_key(&SIGNING_CTX);
     secret_key.non_secure_erase();
-    signature.copy_from_slice(&sig.serialize_compact());
+    write_verified_ecdsa(&msg, &sig, &public_key, signature);
 }
 
 /// Computes a Schnorr signature over the message `data`.
@@ -75,14 +120,13 @@ pub extern "C" fn secp256k1_sign_schnorr(
     secret_key: &[u8; 32],
     signature: &mut [u8; 64],
 ) {
-    let mut keypair =
-        Keypair::from_seckey_slice(&PRE_ALLOCATED_CTX, secret_key)
-            .expect("invalid secret key");
+    let mut keypair = Keypair::from_seckey_slice(&SIGNING_CTX, secret_key)
+        .expect("invalid secret key");
 
-    let sig =
-        PRE_ALLOCATED_CTX.sign_schnorr_with_rng(data, &keypair, &mut rng());
+    let sig = SIGNING_CTX.sign_schnorr_with_rng(data, &keypair, &mut rng());
+    let (public_key, _) = keypair.x_only_public_key();
     keypair.non_secure_erase();
-    signature.copy_from_slice(sig.as_ref());
+    write_verified_schnorr(data, &sig, &public_key, signature);
 }
 
 /// Computes a BIP-341 Taproot key path signature over the message `data`.
@@ -105,10 +149,10 @@ pub extern "C" fn secp256k1_sign_schnorr_taproot(
 ) {
     let mut keypair = taproot_tweak(secret_key, merkle_root);
 
-    let sig =
-        PRE_ALLOCATED_CTX.sign_schnorr_with_rng(data, &keypair, &mut rng());
+    let sig = SIGNING_CTX.sign_schnorr_with_rng(data, &keypair, &mut rng());
+    let (public_key, _) = keypair.x_only_public_key();
     keypair.non_secure_erase();
-    signature.copy_from_slice(sig.as_ref());
+    write_verified_schnorr(data, &sig, &public_key, signature);
 }
 
 /// Applies the BIP-341 `TapTweak` to `secret_key`, negating it first when its
@@ -117,9 +161,8 @@ fn taproot_tweak(
     secret_key: &[u8; 32],
     merkle_root: Option<&[u8; 32]>,
 ) -> Keypair {
-    let mut keypair =
-        Keypair::from_seckey_slice(&PRE_ALLOCATED_CTX, secret_key)
-            .expect("invalid secret key");
+    let mut keypair = Keypair::from_seckey_slice(&SIGNING_CTX, secret_key)
+        .expect("invalid secret key");
     let (internal_key, _) = keypair.x_only_public_key();
 
     let tag = sha256::Hash::hash(b"TapTweak");
@@ -135,10 +178,38 @@ fn taproot_tweak(
     let tweak = Scalar::from_be_bytes(tweak).expect("tweak is out of range");
     // Keypair is Copy: the tweak consumes a copy and leaves this one behind.
     let tweaked = keypair
-        .add_xonly_tweak(&PRE_ALLOCATED_CTX, &tweak)
+        .add_xonly_tweak(&SIGNING_CTX, &tweak)
         .expect("tweak produced an invalid key");
     keypair.non_secure_erase();
     tweaked
+}
+
+/// Writes `sig` out only if it verifies: a faulty signature can leak the
+/// secret key.
+fn write_verified_ecdsa(
+    msg: &Message,
+    sig: &ecdsa::Signature,
+    public_key: &PublicKey,
+    signature: &mut [u8; 64],
+) {
+    SIGNING_CTX
+        .verify_ecdsa(msg, sig, public_key)
+        .expect("ECDSA signature does not verify");
+    signature.copy_from_slice(&sig.serialize_compact());
+}
+
+/// Writes `sig` out only if it verifies: a faulty signature can leak the
+/// secret key.
+fn write_verified_schnorr(
+    data: &[u8; 32],
+    sig: &schnorr::Signature,
+    public_key: &XOnlyPublicKey,
+    signature: &mut [u8; 64],
+) {
+    SIGNING_CTX
+        .verify_schnorr(sig, data, public_key)
+        .expect("Schnorr signature does not verify");
+    signature.copy_from_slice(sig.as_ref());
 }
 
 #[cfg(target_arch = "arm")]
@@ -154,7 +225,8 @@ fn rng() -> rand::rngs::ThreadRng {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use secp256k1::{schnorr::Signature, XOnlyPublicKey};
+    use secp256k1::schnorr::Signature;
+    use std::panic::{self, AssertUnwindSafe};
 
     /// BIP-341 wallet test vectors, `keyPathSpending`: internal secret key,
     /// Merkle root, and the expected tweaked secret key.
@@ -196,8 +268,8 @@ mod tests {
         ),
     ];
 
-    fn hex32(text: &str) -> [u8; 32] {
-        let mut bytes = [0; 32];
+    fn hex<const N: usize>(text: &str) -> [u8; N] {
+        let mut bytes = [0; N];
         for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
             let pair = core::str::from_utf8(pair).unwrap();
             *byte = u8::from_str_radix(pair, 16).unwrap();
@@ -205,11 +277,22 @@ mod tests {
         bytes
     }
 
-    /// BIP-340 test vector 0: secret key and its x-only public key.
+    fn hex32(text: &str) -> [u8; 32] {
+        hex(text)
+    }
+
+    /// BIP-340 test vector 0: secret key, its x-only public key, and its
+    /// signature of the zero message.
     const BIP340_SECRET_KEY: &str =
         "0000000000000000000000000000000000000000000000000000000000000003";
     const BIP340_PUBLIC_KEY: &str =
         "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
+    const BIP340_SIGNATURE: &str = "e907831f80848d1069a5371b402410364bdf1c5f8307b0084c55f1ce2dca821525f66a4a85ea8b71e482a74f382d2ce5ebeee8fdb2172f477df4900d310536c0";
+
+    /// RFC 6979 ECDSA vector: secret key 1 signs SHA-256("Satoshi Nakamoto").
+    const RFC6979_SECRET_KEY: &str =
+        "0000000000000000000000000000000000000000000000000000000000000001";
+    const RFC6979_SIGNATURE: &str = "934b1ea10a4b3c1757e2b0c017d0b6143ce3c9a7e6a4a49860d7a6ab210ee3d82442ce9d2b916064108014783e923ec36b49743e2ffa1c4496f01a512aafd9e5";
 
     #[test]
     fn public_key_schnorr_matches_bip340_vector() {
@@ -254,6 +337,50 @@ mod tests {
         PRE_ALLOCATED_CTX
             .verify_ecdsa(&msg, &signature, &public_key)
             .unwrap();
+    }
+
+    #[test]
+    fn ecdsa_signature_is_written_only_if_it_verifies() {
+        let digest = sha256::Hash::hash(b"Satoshi Nakamoto").to_byte_array();
+        let secret_key = hex32(RFC6979_SECRET_KEY);
+        let mut signature = [0; 64];
+        secp256k1_sign_ecdsa(&digest, &secret_key, &mut signature);
+        assert_eq!(signature, hex(RFC6979_SIGNATURE));
+
+        let msg = Message::from_digest(digest);
+        let public_key = SecretKey::from_slice(&secret_key)
+            .unwrap()
+            .public_key(&PRE_ALLOCATED_CTX);
+        signature[63] ^= 1;
+        let faulty = ecdsa::Signature::from_compact(&signature).unwrap();
+        let mut signature = [0; 64];
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            write_verified_ecdsa(&msg, &faulty, &public_key, &mut signature)
+        }));
+        assert!(result.is_err());
+        assert_eq!(signature, [0; 64]);
+    }
+
+    #[test]
+    fn schnorr_signature_is_written_only_if_it_verifies() {
+        let data = [0; 32];
+        let public_key =
+            XOnlyPublicKey::from_slice(&hex32(BIP340_PUBLIC_KEY)).unwrap();
+        let mut sig: [u8; 64] = hex(BIP340_SIGNATURE);
+
+        let mut signature = [0; 64];
+        let valid = Signature::from_slice(&sig).unwrap();
+        write_verified_schnorr(&data, &valid, &public_key, &mut signature);
+        assert_eq!(signature, sig);
+
+        sig[63] ^= 1;
+        let faulty = Signature::from_slice(&sig).unwrap();
+        let mut signature = [0; 64];
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            write_verified_schnorr(&data, &faulty, &public_key, &mut signature)
+        }));
+        assert!(result.is_err());
+        assert_eq!(signature, [0; 64]);
     }
 
     #[test]
