@@ -49,6 +49,7 @@ from .import_multisig_wallet_from_microsd_flow import *
 from .import_multisig_wallet_from_qr_flow import *
 from .install_dev_pubkey_flow import *
 from .list_files_flow import *
+from .load_transaction_flow import *
 from .new_account_flow import *
 from .new_derived_key_flow import *
 from .new_seed_flow import *
