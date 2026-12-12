@@ -11,6 +11,14 @@
 //! control can cut the power in the middle of a chosen operation ([`Cut`]),
 //! after which the chip takes no command, and make reads come back wrong
 //! ([`Fault`]).
+//!
+//! Each byte comes at the SCK of its SPI frame. A command faster than the data
+//! sheet allows (50 MHz for Read Data, 03h; 133 MHz for the others) still works
+//! here; it is counted, and logged once per opcode.
+
+/// The fastest SCK of the data sheet, Hz: Read Data (03h), and every other command.
+const READ_DATA_MAX_HZ: u64 = 50_000_000;
+const MAX_HZ: u64 = 133_000_000;
 
 /// Picoseconds.
 const PAGE_PROGRAM: u64 = 400_000_000; // 0.4 ms
@@ -90,6 +98,16 @@ pub struct W25q64 {
     pub fault: Fault,
     /// The value the first byte of the current read is XORed with.
     corrupt: u8,
+    /// The SCK of the byte on the bus, Hz; 0 when unknown.
+    sck_hz: u64,
+    /// The fastest SCK of a byte the chip took, Hz.
+    pub fastest_hz: u64,
+    /// The commands with a byte faster than the data sheet allows them.
+    pub too_fast: u64,
+    /// This command is one of them.
+    command_too_fast: bool,
+    /// The opcodes logged as too fast.
+    logged_too_fast: [bool; 256],
 }
 
 impl W25q64 {
@@ -115,7 +133,17 @@ impl W25q64 {
             cut_at: None,
             fault: Fault::Off,
             corrupt: 0,
+            sck_hz: 0,
+            fastest_hz: 0,
+            too_fast: 0,
+            command_too_fast: false,
+            logged_too_fast: [false; 256],
         }
+    }
+
+    /// The SCK of the next bytes, Hz (0: unknown).
+    pub fn set_clock(&mut self, sck_hz: u64) {
+        self.sck_hz = sck_hz;
     }
 
     /// Arms a power cut (`None`: disarms it).
@@ -162,6 +190,7 @@ impl W25q64 {
         self.selected = selected;
         if selected {
             self.command.clear();
+            self.command_too_fast = false;
         } else {
             self.end_of_command();
         }
@@ -270,6 +299,7 @@ impl W25q64 {
         self.command.push(byte);
         let n = self.command.len();
         let opcode = self.command[0];
+        self.check_clock(opcode);
         if self.powered_down && opcode != 0xAB {
             return 0xFF;
         }
@@ -302,6 +332,24 @@ impl W25q64 {
                 b
             }
             _ => 0xFF,
+        }
+    }
+
+    /// Counts the command, once, if this byte comes faster than the data sheet allows it.
+    fn check_clock(&mut self, opcode: u8) {
+        self.fastest_hz = self.fastest_hz.max(self.sck_hz);
+        let limit = if opcode == 0x03 { READ_DATA_MAX_HZ } else { MAX_HZ };
+        if self.sck_hz <= limit || self.command_too_fast {
+            return;
+        }
+        self.command_too_fast = true;
+        self.too_fast += 1;
+        if !std::mem::replace(&mut self.logged_too_fast[usize::from(opcode)], true) {
+            eprintln!(
+                "spi flash: command {opcode:02X}h at {:.1} MHz, above the {} MHz of the data sheet",
+                self.sck_hz as f64 / 1e6,
+                limit / 1_000_000
+            );
         }
     }
 
@@ -410,5 +458,20 @@ mod tests {
         let b = command(&mut f, &[0x0B, 0, 0, 0, 0, 0])[5];
         assert!(a != 0x5A && b != 0x5A && a != b, "every read wrong, and not the same way");
         assert_eq!(f.reads, 4);
+    }
+
+    #[test]
+    fn a_command_faster_than_the_data_sheet_allows_is_counted_once() {
+        let mut f = W25q64::new(vec![0x5A; 2], [0; 8]);
+        f.set_clock(60_000_000);
+        assert_eq!(command(&mut f, &[0x0B, 0, 0, 0, 0, 0])[5], 0x5A, "Fast Read: 133 MHz");
+        assert_eq!(f.too_fast, 0);
+        assert_eq!(command(&mut f, &[0x03, 0, 0, 0, 0, 0])[4..], [0x5A, 0x5A], "Read Data still works");
+        assert_eq!(f.too_fast, 1, "Read Data: 50 MHz, once for the command");
+        f.set_clock(7_500_000);
+        command(&mut f, &[0x03, 0, 0, 0, 0]);
+        f.set_clock(150_000_000);
+        command(&mut f, &[0x05, 0]);
+        assert_eq!((f.too_fast, f.fastest_hz), (2, 150_000_000));
     }
 }
