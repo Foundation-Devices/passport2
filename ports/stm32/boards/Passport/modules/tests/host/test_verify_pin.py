@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Host tests: Passport asks for the PIN again before it shows or exports a seed."""
+"""Host tests: Passport asks for the PIN again before it shows or exports a seed, or shows the backup code."""
 
 import asyncio
 import builtins
@@ -99,7 +99,7 @@ def env(monkeypatch):
     class VerifyPINFlow:
         async def run(self):
             env.log.append('PIN')
-            return env.pin_ok
+            return env.pin_ok.pop(0) if isinstance(env.pin_ok, list) else env.pin_ok
 
     env.pin_ok = True
     env.flows = stub_module('flows', Flow=Flow, VerifyPINFlow=VerifyPINFlow, SeedWarningFlow=SeedWarningFlow,
@@ -310,3 +310,88 @@ def test_wrong_pins_bring_the_pin_page_warning(task_env):
 
     task_env.check('123456')
     assert task_env.session.attempts_left == SESSION_ATTEMPTS
+
+
+BACKUP_CODE = [7] * 20
+
+
+@pytest.fixture
+def backup_env(env, monkeypatch):
+    env.settings = {}
+    env.common.settings = types.SimpleNamespace(get=lambda key, default=None: env.settings.get(key, default),
+                                                set=env.settings.__setitem__)
+    env.spinner_results = [(BACKUP_CODE, None)] * 3
+
+    class BackupCommonFlow:
+        def __init__(self, backup_code, **kwargs):
+            pass
+
+        async def run(self):
+            env.log.append('Backup')
+            return True
+
+    env.flows.BackupCommonFlow = BackupCommonFlow
+    sys.modules['tasks'].get_backup_code_task = 'get_backup_code_task'
+    sys.modules['utils'].recolor = lambda color, text: text
+    stubs = {
+        'constants': stub_module('constants', TOTAL_BACKUP_CODE_DIGITS=len(BACKUP_CODE)),
+        'errors': stub_module('errors', Error=None),
+        'pages.question_page': stub_module('pages.question_page',
+                                           QuestionPage=sys.modules['pages'].QuestionPage),
+        'styles': stub_module('styles'),
+        'styles.colors': stub_module('styles.colors', HIGHLIGHT_TEXT_HEX='HIGHLIGHT'),
+    }
+    for name, stub in stubs.items():
+        monkeypatch.setitem(sys.modules, name, stub)
+    return env
+
+
+@pytest.mark.parametrize('pin_ok,pages', [
+    (True, ['QuestionPage', 'PIN', 'BackupCodePage']),
+    # Back to the question, where the user leaves
+    (False, ['QuestionPage', 'PIN', 'QuestionPage']),
+])
+def test_view_backup_code_asks_for_the_pin_before_reading_the_code(backup_env, pin_ok, pages):
+    backup_env.pin_ok = pin_ok
+    backup_env.answers['QuestionPage'] = [True, False]
+    flow = backup_env.load('flows/view_backup_code_flow.py', 'ViewBackupCodeFlow')()
+
+    assert asyncio.run(flow.run()) is pin_ok
+    assert backup_env.log == pages
+    assert len(backup_env.spinner_calls) == (1 if pin_ok else 0)
+
+
+@pytest.mark.parametrize('initial_backup,quiz_passed,next_state', [
+    (False, False, 'enter_pin'),        # Backup Now shows the code
+    (True, False, 'get_backup_code'),   # setup, or a restore that hands out a new code
+    (False, True, 'get_backup_code'),   # a routine backup doesn't show the code
+])
+def test_backup_asks_for_the_pin_only_when_it_shows_the_code(backup_env, initial_backup, quiz_passed, next_state):
+    backup_env.settings['backup_quiz'] = quiz_passed
+    flow = backup_env.load('flows/backup_flow.py', 'BackupFlow')(initial_backup=initial_backup)
+
+    asyncio.run(flow.show_intro())
+    assert flow.state.__name__ == next_state
+
+
+def test_backup_now_asks_once_per_run_and_back_returns_to_the_intro(backup_env):
+    # A wrong PIN, then the right one; Back from the code twice, then leave from the intro.
+    backup_env.pin_ok = [False, True]
+    backup_env.answers['InfoPage'] = [True, True, True, False]
+    backup_env.answers['BackupCodePage'] = [False, False]
+    flow = backup_env.load('flows/backup_flow.py', 'BackupFlow')()
+
+    assert asyncio.run(flow.run()) is False
+    assert backup_env.log == ['InfoPage', 'PIN', 'InfoPage', 'PIN', 'BackupCodePage',
+                              'InfoPage', 'BackupCodePage', 'InfoPage']
+    assert len(backup_env.spinner_calls) == 2
+
+
+def test_backup_now_goes_on_to_the_quiz_and_the_backup(backup_env):
+    backup_env.answers['BackupCodePage'] = [True, BACKUP_CODE]
+    flow = backup_env.load('flows/backup_flow.py', 'BackupFlow')()
+
+    assert asyncio.run(flow.run()) is True
+    assert backup_env.log == ['InfoPage', 'PIN', 'BackupCodePage', 'InfoPage', 'BackupCodePage',
+                              'SuccessPage', 'Backup']
+    assert backup_env.settings == {'backup_quiz': True}
