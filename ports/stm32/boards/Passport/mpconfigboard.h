@@ -17,6 +17,9 @@
 #define MICROPY_PY_PYB_LEGACY (0)
 #define MICROPY_PY_ONEWIRE (0)
 #define MICROPY_PY_THREAD (1)
+// Nothing in Passport imports these modules.
+#define MICROPY_PY_UZLIB (0)
+#define MICROPY_PY_UTIMEQ (0)
 
 #ifndef MICROPY_PY_MACHINE
 #define MICROPY_PY_MACHINE          (1)
