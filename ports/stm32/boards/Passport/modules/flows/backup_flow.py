@@ -70,7 +70,7 @@ class BackupFlow(Flow):
             else:
                 self.goto(self.show_backup_code, save_curr=False)
         else:
-            await ErrorPage(text='Unable to retrieve Backup Code: {}'.format(error)).show()
+            await ErrorPage(text='Unable to retrieve backup code: {}'.format(error)).show()
             self.set_result(False)
 
     async def show_backup_code(self):
@@ -84,7 +84,7 @@ class BackupFlow(Flow):
             result = await InfoPage(
                 icon=lv.LARGE_ICON_BACKUP,
                 card_header={'title': 'Backup Code Quiz'},
-                text='Let\'s check that you recorded the Backup Code correctly.').show()
+                text='Let\'s check that you recorded the backup code correctly').show()
             if not result:
                 self.back()
             else:
@@ -100,12 +100,12 @@ class BackupFlow(Flow):
             if result == self.backup_code:
                 from common import settings
                 settings.set('backup_quiz', True)
-                await SuccessPage(text='You entered the Backup Code correctly!').show()
+                await SuccessPage(text='You entered the backup code correctly!').show()
                 self.goto(self.do_backup)
             else:
                 # Save this so the user doesn't lose their input
                 self.quiz_result = result
-                await ErrorPage(text='The Backup Code you entered is incorrect, please try again.').show()
+                await ErrorPage(text='The backup code you entered is incorrect, please try again').show()
         else:
             # Clear out quiz result
             self.quiz_result = [None] * TOTAL_BACKUP_CODE_DIGITS

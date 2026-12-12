@@ -29,5 +29,5 @@ class ViewBackupCodeFlow(Flow):
             await BackupCodePage(digits=backup_code, editable=False, card_header={'title': 'Backup Code'}).show()
             self.set_result(True)
         else:
-            await ErrorPage(text='Unable to retrieve Backup Code: {}'.format(error)).show()
+            await ErrorPage(text='Unable to retrieve backup code: {}'.format(error)).show()
             self.set_result(False)

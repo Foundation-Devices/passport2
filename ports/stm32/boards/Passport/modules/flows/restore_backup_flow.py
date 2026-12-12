@@ -146,7 +146,7 @@ class RestoreBackupFlow(Flow):
 
             if self.full_backup:
                 if error_2 is not None or self.backup_code != new_backup_code:
-                    await InfoPage("You will receive a new Backup Code to use with your new Passport.").show()
+                    await InfoPage("You will receive a new backup code to use with your new Passport").show()
                     await BackupFlow(initial_backup=True).run()
                 else:  # No error and self.backup_code == new_backup_code
                     settings.set('backup_quiz', True)
@@ -171,7 +171,7 @@ class RestoreBackupFlow(Flow):
                 self.set_result(False)
         elif error is Error.INVALID_BACKUP_CODE:
             result = await ErrorPage(
-                'Invalid Backup Code.',
+                'Invalid backup code',
                 left_micron=microns.Back,
                 right_micron=microns.Retry).show()
             if result:
