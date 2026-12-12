@@ -62,7 +62,7 @@ def psbt_module(monkeypatch):
            ripemd160=lambda data: hashlib.new('ripemd160', data))
     module('utils', xfp2str=lambda value: value.to_bytes(4, 'little').hex(),
            B2A=lambda value: value.hex(), bytes_to_hex_str=lambda value: value.hex(),
-           keypath_to_str=lambda value: tuple(value), swab32=lambda value: value,
+           keypath_to_str=lambda value, *args, **kwargs: tuple(value), swab32=lambda value: value,
            get_accounts_by_xfp=None, get_derived_keys=None)
     module('chains')
     module('common')
@@ -849,3 +849,92 @@ def test_timelock_and_change_checks_step_once_per_input(psbt_module, monkeypatch
     del steps[:]
     psbt_module.psbtObject.consider_dangerous_change(psbt, 0x12345678)
     assert len(steps) == inputs
+
+
+_HARD = 0x80000000
+_ROOT = bip32.HDKey.from_seed(bytes([1]) * 32)
+_XFP = int.from_bytes(_ROOT.my_fingerprint, 'little')
+
+
+def _bip84_key(suffix):
+    # Our key at m/84'/0'/0'/<suffix>, and its PSBT path.
+    path = [84 | _HARD, _HARD, _HARD] + suffix
+    return _ROOT.derive(path).get_public_key(), [_XFP] + path
+
+
+def _p2wpkh_input(psbt_module, suffix, extra_suffix=None, extra_first=False):
+    # The production code picks the key this input pays. The extra entry is ours
+    # too, but the input doesn't pay its key.
+    pubkey, path = _bip84_key(suffix)
+    entries = [(pubkey.sec(), path)]
+    if extra_suffix is not None:
+        extra_pubkey, extra_path = _bip84_key(extra_suffix)
+        entries.insert(0 if extra_first else 1, (extra_pubkey.sec(), extra_path))
+    inp = psbt_module.psbtInputProxy(io.BytesIO(b'\x00'), 0)
+    inp.subpaths = dict(entries)
+    utxo = sys.modules['serializations'].CTxOut(10000, script.p2wpkh(pubkey).data)
+    inp.determine_my_signing_key(0, utxo, _XFP, types.SimpleNamespace())
+    assert inp.required_key == pubkey.sec()
+    return inp
+
+
+def _change_warnings(psbt_module, inp, change_suffix):
+    # Change classified by the production output check, then the change check.
+    pubkey, path = _bip84_key(change_suffix)
+    data = struct.pack('<{}I'.format(len(path)), *path)
+    change = psbt_module.psbtOutputProxy(io.BytesIO(b'\x00'), 0)
+    change.fd = io.BytesIO(data)
+    change.subpaths = {pubkey.sec(): (0, len(data))}
+    change.validate(0, sys.modules['serializations'].CTxOut(10000, script.p2wpkh(pubkey).data), _XFP, None)
+    assert change.is_change
+    psbt = types.SimpleNamespace(inputs=[inp], outputs=[change], warnings=[], active_policy=None)
+    psbt_module.psbtObject.consider_dangerous_change(psbt, _XFP)
+    return psbt.warnings
+
+
+def test_single_sig_change_is_held_to_the_gap_after_its_input(psbt_module):
+    inp = _p2wpkh_input(psbt_module, [0, 3])
+    assert _change_warnings(psbt_module, inp, [1, 203]) == []
+    assert [title for title, _ in _change_warnings(psbt_module, inp, [1, 204])] == ['Suspicious Change Outputs']
+
+
+# A host can add one more derivation entry of ours to a single-sig input. Nothing
+# checks it, so it must not set the path that change is compared with.
+@pytest.mark.parametrize('extra_first', [False, True])
+def test_an_extra_input_entry_does_not_raise_the_change_index_limit(psbt_module, extra_first):
+    inp = _p2wpkh_input(psbt_module, [0, 3], [1, 2147483000], extra_first)
+    assert _change_warnings(psbt_module, inp, [1, 203]) == []
+    assert [title for title, _ in _change_warnings(psbt_module, inp, [1, 204])] == ['Suspicious Change Outputs']
+
+
+@pytest.mark.parametrize('extra_first', [False, True])
+def test_an_extra_input_entry_does_not_admit_deeper_change(psbt_module, extra_first):
+    inp = _p2wpkh_input(psbt_module, [0, 3], [1, 0, 999999], extra_first)
+    warnings = _change_warnings(psbt_module, inp, [1, 0, 999999])
+    assert len(warnings) == 1 and 'wrong path length (6 not 5)' in warnings[0][1], warnings
+
+
+def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
+        monkeypatch, psbt_module, multi_policy_input):
+    # Every derivation entry of a multisig input is a cosigner's key in its script,
+    # so the key we sign with is the one with our fingerprint.
+    _, make_input = multi_policy_input
+    psbt, inp, txo = make_input(registered=False, include_global_xpubs=False)
+    psbt.active_multisig = types.SimpleNamespace(assert_matching=lambda *args: None,
+                                                 validate_script=lambda *args, **kwargs: None)
+    monkeypatch.setitem(psbt_module.psbtObject.handle_xpubs.__globals__, 'disassemble_multisig_mn',
+                        lambda _: (2, 2))
+    inp.determine_my_signing_key(0, txo, psbt.my_xfp, psbt)
+    assert inp.required_key == {key for key, path in inp.subpaths.items() if path[0] == psbt.my_xfp}
+
+    def warnings(index):
+        # Change on every cosigner's change branch; the input is at index 7.
+        change = types.SimpleNamespace(
+            is_change=True, tap_subpaths=None,
+            subpaths={key: path[:-2] + [1, index] for key, path in inp.subpaths.items()})
+        psbt.outputs, psbt.warnings = [change], []
+        psbt_module.psbtObject.consider_dangerous_change(psbt, psbt.my_xfp)
+        return [title for title, _ in psbt.warnings]
+
+    assert warnings(207) == []
+    assert warnings(208) == ['Suspicious Change Outputs']

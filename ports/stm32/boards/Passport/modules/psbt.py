@@ -2362,16 +2362,12 @@ class psbtObject(psbtProxy):
             progress.step()
             if inp.fully_signed:
                 continue
-            if not inp.required_key:
+            keys = inp.required_key
+            if not keys:
                 continue
-            if not inp.subpaths and not inp.tap_subpaths:
-                continue        # not expected if we're signing it
-            paths = []
-            if inp.subpaths:
-                paths.extend(inp.subpaths.values())
-            if inp.tap_subpaths:
-                paths.extend([path for (path, tap_hash) in inp.tap_subpaths.values()])
-            for path in paths:
+            # Only the keys we sign with: nothing checks the input's other derivation entries.
+            for key in (keys if isinstance(keys, set) else (keys,)):
+                path = inp.subpaths[key] if key in inp.subpaths else inp.tap_subpaths[key][0]
                 if path[0] in mine:
                     path = path[1:]
                     last = path[-1] & 0x7fffffff if path else 0
