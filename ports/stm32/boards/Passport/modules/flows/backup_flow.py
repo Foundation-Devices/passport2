@@ -32,7 +32,7 @@ class BackupFlow(Flow):
                     'The backup code is the same as what you were previously shown']
         else:
             msgs = ['Passport is about to create your first encrypted microSD backup containing your seed words',
-                    'The next screen will show you the backup code that is {} to decrypt the backup'.format(
+                    "You'll be shown the backup code that is {} to decrypt your backup".format(
                         recolor(HIGHLIGHT_TEXT_HEX, 'REQUIRED')),
                     'We recommend writing down the backup code on the included security card',
                     'We consider this safe since physical access to the microSD card is required to access the backup']
