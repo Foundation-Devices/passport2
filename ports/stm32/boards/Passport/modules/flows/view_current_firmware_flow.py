@@ -28,7 +28,7 @@ class ViewCurrentFirmwareFlow(Flow):
 
         msg += '''
 
-Boot Counter: {boot_counter}'''.format(boot_counter=boot_counter)
+Boot counter: {boot_counter}'''.format(boot_counter=boot_counter)
 
         await SuccessPage(
             msg,

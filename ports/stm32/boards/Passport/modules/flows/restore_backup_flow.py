@@ -43,8 +43,8 @@ class RestoreBackupFlow(Flow):
         if not pa.is_secret_blank():
             result = await YesNoChooserPage(
                 icon=lv.LARGE_ICON_QUESTION,
-                text='You must erase Passport before you can restore.',
-                yes_text='Erase Now',
+                text='You must erase Passport before you can restore',
+                yes_text='Erase now',
                 no_text='Back',
                 initial_value=False).show()
             if result:
