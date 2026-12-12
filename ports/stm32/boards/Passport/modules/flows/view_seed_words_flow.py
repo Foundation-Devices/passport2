@@ -97,7 +97,8 @@ class ViewSeedWordsFlow(Flow):
                                        mention_passphrase=self.mention_passphrase,
                                        initial=self.initial,
                                        allow_skip=self.allow_skip,
-                                       key_manager=self.key_manager).run()
+                                       key_manager=self.key_manager,
+                                       verify_pin=not self.seen_warning).run()
 
         if not result:
             self.back()
@@ -136,7 +137,8 @@ class ViewSeedWordsFlow(Flow):
                                        mention_passphrase=self.mention_passphrase,
                                        initial=self.initial,
                                        allow_skip=self.allow_skip,
-                                       key_manager=self.key_manager).run()
+                                       key_manager=self.key_manager,
+                                       verify_pin=not self.seen_warning).run()
 
         if not result:
             self.back()

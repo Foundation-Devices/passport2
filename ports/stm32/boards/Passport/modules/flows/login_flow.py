@@ -22,6 +22,35 @@ def is_bricked():
     return common.pa is not None and common.pa.attempts_left == 0 and callgate.get_is_bricked()
 
 
+def wrong_pin_text(attempts_left):
+    if attempts_left == 1:
+        attempt_msg = 'This is your FINAL attempt'
+    else:
+        attempt_msg = 'You have {} attempts left'.format(attempts_left)
+
+    if attempts_left <= _BRICK_WARNING_NUM_ATTEMPTS:
+        brick_warning = ' before Passport is permanently disabled'
+    else:
+        brick_warning = ''
+
+    return 'Wrong PIN!\n\n{}{}.'.format(attempt_msg, brick_warning)
+
+
+async def show_bricked():
+    msg = '''This Passport is now permanently disabled.
+
+Restore a microSD backup or seed phrase onto a new Passport to recover your funds.'''
+
+    result = await ErrorPage(text=msg,
+                             left_micron=microns.Shutdown,
+                             right_micron=microns.Retry).show()
+    if result:
+        import machine
+        machine.reset()
+    else:
+        await ShutdownPage().show()
+
+
 class LoginFlow(Flow):
     def __init__(self):
         self.pin = ''
@@ -68,18 +97,7 @@ class LoginFlow(Flow):
             self.goto(self.show_bricked_message)
             return
 
-        if pa.attempts_left == 1:
-            attempt_msg = 'This is your FINAL attempt'
-        else:
-            attempt_msg = 'You have {} attempts left'.format(pa.attempts_left)
-
-        if pa.attempts_left <= _BRICK_WARNING_NUM_ATTEMPTS:
-            brick_warning = ' before Passport is permanently disabled'
-        else:
-            brick_warning = ''
-
-        msg = 'Wrong PIN!\n\n{}{}.'.format(attempt_msg, brick_warning)
-        result = await ErrorPage(text=msg,
+        result = await ErrorPage(text=wrong_pin_text(pa.attempts_left),
                                  left_micron=microns.Shutdown,
                                  right_micron=microns.Retry).show()
         if result:
@@ -89,17 +107,4 @@ class LoginFlow(Flow):
             await ShutdownPage().show()
 
     async def show_bricked_message(self):
-        from common import pa
-
-        msg = '''This Passport is now permanently disabled.
-
-Restore a microSD backup or seed phrase onto a new Passport to recover your funds.'''
-
-        result = await ErrorPage(text=msg,
-                                 left_micron=microns.Shutdown,
-                                 right_micron=microns.Retry).show()
-        if result:
-            import machine
-            machine.reset()
-        else:
-            await ShutdownPage().show()
+        await show_bricked()

@@ -196,7 +196,8 @@ class NostrDelegationFlow(Flow):
 
         result = await SeedWarningFlow(action_text="sign a Nostr delegation"
                                        .format(self.key_type['title']),
-                                       continue_text="post on your behalf").run()
+                                       continue_text="post on your behalf",
+                                       verify_pin=False).run()
         if not result:
             self.set_result(False)
             return

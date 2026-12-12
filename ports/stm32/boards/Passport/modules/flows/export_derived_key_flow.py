@@ -14,6 +14,7 @@ class ExportDerivedKeyFlow(Flow):
         self.data = None
         self.path = None
         self.filename = None
+        self.seen_warning = False
         super().__init__(initial_state=self.generate_key, name="NewDerivedKeyFlow")
 
     async def generate_key(self):
@@ -80,12 +81,14 @@ class ExportDerivedKeyFlow(Flow):
 
         result = await SeedWarningFlow(action_text="display your child {} as a QR code"
                                        .format(self.key_type['title']),
-                                       key_manager=True).run()
+                                       key_manager=True,
+                                       verify_pin=not self.seen_warning).run()
 
         if not result:
             self.back()
             return
 
+        self.seen_warning = True
         result = await ShowQRPage(qr_data=self.data, right_micron=microns.Checkmark).show()
 
         if not result:
@@ -122,7 +125,8 @@ class ExportDerivedKeyFlow(Flow):
 
         result = await SeedWarningFlow(action_text="copy your child {} to the microSD card"
                                        .format(self.key_type['title']),
-                                       key_manager=True).run()
+                                       key_manager=True,
+                                       verify_pin=not self.seen_warning).run()
 
         if not result:
             self.back()
