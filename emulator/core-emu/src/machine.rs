@@ -547,7 +547,11 @@ impl SpiDevice for Wire {
     fn transfer(&mut self, word: u32, bits: u8) -> u32 {
         let mut board = self.board();
         let now = board.now();
-        board.spi_transfer(self.1, word, bits, now)
+        board.spi_transfer(self.1, word, bits, now, 0)
+    }
+
+    fn transfer_at(&mut self, word: u32, bits: u8, at: u64, sck_hz: u64) -> u32 {
+        self.board().spi_transfer(self.1, word, bits, at, sck_hz)
     }
 
     fn nss(&mut self, active: bool) {
@@ -646,12 +650,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_cut_at_the_start_of_a_program_saves_none_of_it() {
-        let dir = std::env::temp_dir().join(format!("core-emu-cut-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A color Passport in `dir`, its bootloader a loop that does nothing (`b .`).
+    fn spinning(dir: &Path) -> Machine {
+        std::fs::create_dir_all(dir).unwrap();
         let (bootloader, firmware) = (dir.join("bootloader.bin"), dir.join("firmware.bin"));
-        // a stack, a reset handler, and the handler: `b .`
+        // a stack, a reset handler, and the handler
         let mut code = 0x2400_1000u32.to_le_bytes().to_vec();
         code.extend((FLASH_BASE + 9).to_le_bytes());
         code.extend([0xFE, 0xE7]);
@@ -659,7 +662,7 @@ mod tests {
         let mut header = vec![0u8; image::FW_HEADER_SIZE];
         header[..4].copy_from_slice(b"PASS");
         std::fs::write(&firmware, header).unwrap();
-        let mut machine = Machine::new(Options {
+        Machine::new(Options {
             screen: Screen::Color,
             state: dir.join("state"),
             bootloader: Some(bootloader),
@@ -671,7 +674,13 @@ mod tests {
             seed: Some(1),
             user_pubkey: None,
         })
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cut_at_the_start_of_a_program_saves_none_of_it() {
+        let dir = std::env::temp_dir().join(format!("core-emu-cut-{}", std::process::id()));
+        let mut machine = spinning(&dir);
         let start = machine.now();
         {
             let mut board = machine.board();
@@ -693,6 +702,41 @@ mod tests {
         assert!(machine.now() > start);
         let saved = std::fs::read(dir.join("state").join("spiflash.bin")).unwrap();
         assert_eq!(saved[0x1000..0x1010], [0xFF; 16]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_serial_flash_takes_its_bytes_at_the_clock_spi4_sets() {
+        const GPIOE: u32 = 0x5802_1000;
+        const SPI4: u32 = 0x4001_3400;
+        const EOT: u32 = 1 << 3;
+        let dir = std::env::temp_dir().join(format!("core-emu-spi-clock-{}", std::process::id()));
+        let mut machine = spinning(&dir);
+        // out of reset SPI4's kernel clock is APB2's, the 64 MHz HSI: Read JEDEC ID and three
+        // bytes in, 32 bits, at /16 and at /2
+        for (mbr, sck_hz, us) in [(3, 4_000_000, 8), (0, 32_000_000, 1)] {
+            let chip = &mut machine.chip;
+            chip.write_u32(GPIOE + 0x18, 1 << (11 + 16));
+            chip.write_u32(GPIOE, 1 << 22);
+            chip.write_u32(SPI4 + 0x08, (mbr << 28) | 7);
+            chip.write_u32(SPI4 + 0x0C, 1 << 22);
+            chip.write_u32(SPI4 + 0x04, 4);
+            chip.write_u32(SPI4, 1);
+            chip.write_u32(SPI4, 1 | (1 << 9));
+            chip.write_u32(SPI4 + 0x20, 0x9F);
+            let us_ps = PS_PER_MS / 1_000;
+            machine.run_for(us * us_ps * 9 / 10).unwrap();
+            assert_eq!(machine.chip.read_u32(SPI4 + 0x14).unwrap() & EOT, 0, "/{}: still going", 2 << mbr);
+            machine.run_for(us * us_ps * 2 / 10).unwrap();
+            assert_eq!(machine.chip.read_u32(SPI4 + 0x14).unwrap() & EOT, EOT, "/{}: done", 2 << mbr);
+            assert_eq!(machine.chip.read_u32(SPI4 + 0x30), Some(0x1740_EFFF));
+            assert_eq!(machine.board().flash.fastest_hz, sck_hz);
+            let chip = &mut machine.chip;
+            chip.write_u32(GPIOE + 0x18, 1 << 11);
+            chip.write_u32(SPI4 + 0x18, EOT | (1 << 4));
+            chip.write_u32(SPI4, 0);
+        }
+        assert_eq!(machine.board().flash.too_fast, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

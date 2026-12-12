@@ -23,7 +23,8 @@
 //!   `stats` (instructions, virtual and host seconds, MIPS and ratio to real time since the start),
 //!   `camera` (`on` or `off`: the firmware woke the sensor to scan, or put it to sleep; then the
 //!   frames the DCMI took since core-emu started), `flash` (the serial flash's programs, erases
-//!   and reads since core-emu started).
+//!   and reads since core-emu started, its fastest SCK in MHz, and the commands faster than
+//!   its data sheet allows).
 //! - `peek ADDRESS`: a word of the memory (not of the peripherals: a read can change them).
 //! - `string ADDRESS`: the C string at an address of the memory.
 
@@ -225,7 +226,14 @@ impl Session {
             ["get", "flash"] => {
                 let board = self.machine.board();
                 let f = &board.flash;
-                return Ok(Answer::Value(format!("programs {} erases {} reads {}", f.programs, f.erases, f.reads)));
+                return Ok(Answer::Value(format!(
+                    "programs {} erases {} reads {} fastest-mhz {} too-fast {}",
+                    f.programs,
+                    f.erases,
+                    f.reads,
+                    f.fastest_hz as f64 / 1e6,
+                    f.too_fast
+                )));
             }
             ["get", "pc"] => return Ok(Answer::Value(format!("{:#010x}", self.machine.chip.pc()))),
             ["get", "console"] => return Ok(Answer::Value(self.transcript.clone())),
