@@ -492,6 +492,44 @@ def test_signing_node_is_wiped_when_deriving_it_fails(psbt_module, monkeypatch, 
     assert len(wiped) == 1 and wiped[0].leaf
 
 
+# A Taproot single-sig input can also list a key under PSBT_IN_BIP32_DERIVATION: its
+# own key in the 33-byte form, or another key of ours. Passport signs with the x-only
+# key of PSBT_IN_TAP_BIP32_DERIVATION.
+@pytest.mark.parametrize('extra', ['same_key', 'other_key'])
+def test_taproot_key_is_found_beside_a_bip32_derivation_entry(psbt_module, monkeypatch, extra):
+    monkeypatch.setitem(sys.modules, 'stash', types.SimpleNamespace(blank_object=lambda node: None))
+    root = bip32.HDKey.from_seed(bytes([1]) * 32)
+    xfp = int.from_bytes(root.my_fingerprint, 'little')
+
+    def key(index):
+        derivation = bip32.parse_path('m/86h/0h/0h/0/{}'.format(index))
+        return root.derive(derivation).get_public_key().sec(), [xfp] + derivation
+
+    pubkey, path = key(3)
+    xonly = pubkey[1:]
+    extra_pubkey, extra_path = (pubkey, path) if extra == 'same_key' else key(4)
+    # Not the tweak, which this doesn't check: the script pays the key as it is.
+    monkeypatch.setitem(psbt_module.psbtInputProxy.determine_my_signing_key.__globals__,
+                        'output_script', lambda key, tree: b'\x51\x20' + key)
+    inp = psbt_module.psbtInputProxy(io.BytesIO(b'\x00'), 0)
+    inp.subpaths = {extra_pubkey: extra_path}
+    inp.tap_subpaths = {xonly: (path, [])}
+    utxo = sys.modules['serializations'].CTxOut(10000, b'\x51\x20' + xonly)
+    inp.determine_my_signing_key(0, utxo, xfp, types.SimpleNamespace())
+    assert inp.required_key == xonly
+
+    derived = []
+
+    class Values:
+        def derive_path(self, keypath, register=True):
+            derived.append(list(keypath))
+            return types.SimpleNamespace(public_key=lambda: pubkey)
+
+    node, which_key = inp.get_signing_node(Values(), xfp, 0)
+    assert which_key == xonly
+    assert derived == [path]
+
+
 def test_parent_node_cache_is_bounded(psbt_module):
     # A PSBT spread over many accounts derives the rest uncached, and registers no
     # more parents with the session than the cache holds.

@@ -1773,13 +1773,14 @@ class psbtInputProxy(psbtProxy):
 
             which_key = self.required_key
 
-            if self.subpaths and \
+            # A Taproot input can also have BIP32 derivations: look in the map that holds the key.
+            if which_key in self.subpaths and \
                     (self.subpaths[which_key][0] == my_xfp or
                      self.subpaths[which_key][0] == swab32(my_xfp)):
                 path = self.subpaths[which_key]
                 node = derive_from_parent(sv, path, parents)
                 pubkey = node.public_key()
-            elif self.tap_subpaths and \
+            elif which_key in self.tap_subpaths and \
                     (self.tap_subpaths[which_key][0][0] == my_xfp or
                      self.tap_subpaths[which_key][0][0] == swab32(my_xfp)):
                 path = self.tap_subpaths[which_key][0]
