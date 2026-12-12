@@ -228,7 +228,7 @@ def test_integrity_failure_returns_to_code_entry_without_leaking_detail(monkeypa
     run(flow.do_verify())
 
     assert ErrorPage.shown == [{
-        'text': 'Unable to decrypt backup. The Backup Code or password may be incorrect, '
+        'text': 'Unable to decrypt backup. The backup code or password may be incorrect, '
                 'or the backup may be damaged.',
         'left_micron': sys.modules['microns'].Back,
         'right_micron': sys.modules['microns'].Retry,

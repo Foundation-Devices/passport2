@@ -97,7 +97,7 @@ class VerifyBackupFlow(Flow):
                 self.set_result(False)
         elif error is Error.INVALID_BACKUP_CODE:
             result = await ErrorPage(
-                text='Unable to decrypt backup. The Backup Code or password may be incorrect, '
+                text='Unable to decrypt backup. The backup code or password may be incorrect, '
                      'or the backup may be damaged.',
                 left_micron=microns.Back,
                 right_micron=microns.Retry).show()
