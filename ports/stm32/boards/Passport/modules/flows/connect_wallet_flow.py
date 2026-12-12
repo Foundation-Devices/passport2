@@ -25,7 +25,7 @@ from wallets.utils import (
     get_deriv_path_from_addr_type_and_acct,
     get_addr_type_from_deriv,
     derive_address)
-from public_constants import MUSIG_SKIP, MARGIN_FOR_ADDRESSES
+from public_constants import MARGIN_FOR_ADDRESSES
 from wallets.constants import EXPORT_MODE_MICROSD, EXPORT_MODE_QR
 from wallets.sw_wallets import supported_software_wallets
 from utils import spinner_task, stylize_address
@@ -294,22 +294,11 @@ class ConnectWalletFlow(Flow):
             # Only perform multisig import if wallet does not prevent it
             if not self.is_skip_multisig_import_enabled():
                 self.goto_multisig_import_mode()
+                return
 
             # Only perform address validation if wallet does not prevent it
             if self.is_skip_address_verification_enabled():
-                if self.is_force_multisig_policy_enabled():
-                    info_text = "For compatibility with {}, Passport will set your " \
-                                "Multisig Policy to Skip Verification.".format(self.sw_wallet['label'])
-                    result = await InfoPage(text=info_text).show()
-                    if not result:
-                        if not self.back():
-                            self.set_result(False)
-                            return
-                    else:
-                        common.settings.set('multisig_policy', MUSIG_SKIP)
-                        self.goto(self.complete)
-                else:
-                    self.goto(self.complete)
+                self.goto(self.complete)
         else:
             self.goto_address_verification_method(save_curr=False)
 
@@ -366,19 +355,7 @@ class ConnectWalletFlow(Flow):
 
             # Only perform address validation if wallet does not prevent it
             if self.is_skip_address_verification_enabled():
-                if self.is_force_multisig_policy_enabled():
-                    info_text = "For compatibility with {}, Passport will set your " \
-                                "Multisig Policy to Skip Verification.".format(self.sw_wallet['label'])
-                    result = await InfoPage(text=info_text).show()
-                    if not result:
-                        if not self.back():
-                            self.set_result(False)
-                            return
-                    else:
-                        common.settings.set('multisig_policy', MUSIG_SKIP)
-                        self.goto(self.complete)
-                else:
-                    self.goto(self.complete)
+                self.goto(self.complete)
         else:
             self.goto_address_verification_method(save_curr=False)
 
@@ -438,7 +415,8 @@ class ConnectWalletFlow(Flow):
         from multisig_wallet import MultisigWallet
 
         try:
-            ms = await MultisigWallet.from_file(self.multisig_import_data)
+            # Named after the software wallet, unless the config has a Name line.
+            ms = await MultisigWallet.from_file(self.multisig_import_data, name=self.sw_wallet['label'])
         except BaseException as e:
             if e.args is None or len(e.args) == 0:
                 self.error = "Multisig Import Error"
@@ -461,19 +439,7 @@ class ConnectWalletFlow(Flow):
 
         # Only perform address validation if wallet does not prevent it
         if self.is_skip_address_verification_enabled():
-            if self.is_force_multisig_policy_enabled():
-                info_text = "For compatibility with {}, Passport will set your " \
-                            "Multisig Policy to Skip Verification.".format(self.sw_wallet['label'])
-                result = await InfoPage(text=info_text).show()
-                if not result:
-                    if not self.back():
-                        self.set_result(False)
-                        return
-                else:
-                    common.settings.set('multisig_policy', MUSIG_SKIP)
-                    self.goto(self.complete)
-            else:
-                self.goto(self.complete)
+            self.goto(self.complete)
         else:
             self.goto_address_verification_method()
 
@@ -591,12 +557,6 @@ class ConnectWalletFlow(Flow):
     def is_skip_multisig_import_enabled(self):
         if 'skip_multisig_import' in self.sw_wallet:
             return self.sw_wallet['skip_multisig_import']
-        else:
-            return False
-
-    def is_force_multisig_policy_enabled(self):
-        if 'force_multisig_policy' in self.sw_wallet:
-            return self.sw_wallet['force_multisig_policy']
         else:
             return False
 
