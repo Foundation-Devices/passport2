@@ -1435,7 +1435,7 @@ typedef double mp_float_t;
 #define MICROPY_PY_UBINASCII (0)
 #endif
 
-// Depends on MICROPY_PY_UZLIB
+// Uses uzlib's crc32, compiled with the uzlib module or, without it, with ubinascii
 #ifndef MICROPY_PY_UBINASCII_CRC32
 #define MICROPY_PY_UBINASCII_CRC32 (0)
 #endif

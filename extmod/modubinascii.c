@@ -219,6 +219,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_binascii_b2a_base64_obj, mod_binascii_b2a_b
 
 #if MICROPY_PY_UBINASCII_CRC32
 #include "uzlib/tinf.h"
+#if !MICROPY_PY_UZLIB
+// The uzlib module compiles uzlib's crc32 into itself; without the module, compile it here.
+#include "uzlib/crc32.c"
+#endif
 
 STATIC mp_obj_t mod_binascii_crc32(size_t n_args, const mp_obj_t *args) {
     mp_buffer_info_t bufinfo;
