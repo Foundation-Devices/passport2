@@ -142,7 +142,12 @@ class ExtSettings:
             # print('pos={}'.format(pos))
             gc.collect()
 
-            sf.read(pos, buf)
+            try:
+                sf.read(pos, buf)
+            except Exception:
+                # A slot the flash can't read is skipped, like one that doesn't decrypt.
+                continue
+
             if buf[0] == buf[1] == buf[2] == buf[3] == 0xff:
                 # print('probably an empty page')
                 # erased (probably)
@@ -164,19 +169,18 @@ class ExtSettings:
             chk = trezorcrypto.sha256()
             expect = None
 
-            with SFFile(pos, length=self.slot_size, pre_erased=True) as fd:
-                for i in range(self.slot_size / 32):
-                    enc = fd.read(32)
-                    b = aes.decrypt(enc)
-
-                    # print('i={}: {}'.format(i, bytes_to_hex_str(b)))
-                    if i != (self.slot_size / 32 - 1):
-                        mem.ext_settings_buf[i * 32:(i * 32) + 32] = b
-                        chk.update(b)
-                    else:
-                        expect = b
-
             try:
+                with SFFile(pos, length=self.slot_size, pre_erased=True) as fd:
+                    for i in range(self.slot_size / 32):
+                        enc = fd.read(32)
+                        b = aes.decrypt(enc)
+
+                        # print('i={}: {}'.format(i, bytes_to_hex_str(b)))
+                        if i != (self.slot_size / 32 - 1):
+                            mem.ext_settings_buf[i * 32:(i * 32) + 32] = b
+                            chk.update(b)
+                        else:
+                            expect = b
 
                 # verify checksum in last 32 bytes
                 actual = chk.digest()
@@ -234,10 +238,14 @@ class ExtSettings:
             trezorcrypto.random.shuffle(blks)
 
             h = trezorcrypto.random.bytes(256)
-            for pos in blks[0:3]:
-                for i in range(0, self.slot_size, 256):
-                    sf.wait_done()
-                    sf.write(pos + i, h)
+            try:
+                for pos in blks[0:3]:
+                    for i in range(0, self.slot_size, 256):
+                        sf.wait_done()
+                        sf.write(pos + i, h)
+            except Exception:
+                # The garbage is only for deniability; the settings are loaded without it.
+                pass
 
     def get(self, kn, default=None):
         if self.in_overrides(kn):
@@ -408,13 +416,25 @@ class ExtSettings:
         trezorcrypto.random.shuffle(options)
 
         buf = bytearray(16)
+        readable = []
+        error = None
         for pos in options:
-            sf.read(pos, buf)
+            try:
+                sf.read(pos, buf)
+            except Exception as e:
+                error = e
+                continue
+
             if set(buf) == {0xff}:
                 # blank
-                return sf, pos
+                return pos
+            readable.append(pos)
 
-        victim = options[0]
+        # Only a slot that could be read is blown away.
+        if not readable and error:
+            raise error
+
+        victim = readable[0]
 
         # Nowhere to write! (probably a bug because we have lots of slots)
         # ... so pick a random slot and kill what it had
@@ -422,7 +442,7 @@ class ExtSettings:
 
         self.erase_cache_entry(victim)
 
-        return sf, victim
+        return victim
 
     def erase_cache_entry(self, start_pos):
         from common import sf
@@ -458,10 +478,10 @@ class ExtSettings:
         self.current['_revision'] = self.current.get('_revision', 1) + 1
         data = self._serialize_current()
 
-        _, pos = self.find_spot(self.my_pos)
+        pos = self.find_spot(self.my_pos)
         self.save_impl(pos, data=data, erase_old_pos=erase_old_pos)
 
-        # print('save(): sf={}, pos={}'.format(sf, pos))
+        # print('save(): pos={}'.format(pos))
 
     def _serialize_current(self):
         # Into the buffer load() reads through. Saves and loads never overlap.
