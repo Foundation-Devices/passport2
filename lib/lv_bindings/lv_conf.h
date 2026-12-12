@@ -442,7 +442,7 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
 #  define LV_LABEL_LONG_TXT_HINT    1   /*Store some extra info in labels to speed up drawing of very long texts*/
 #endif
 
-#define LV_USE_LINE         1
+#define LV_USE_LINE         0
 
 #define LV_USE_ROLLER       0   /*Requires: lv_label*/
 #if LV_USE_ROLLER
@@ -494,6 +494,8 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
 #define LV_USE_LED          0
 
 #define LV_USE_LIST         0
+
+#define LV_USE_MENU         0
 
 #define LV_USE_METER        0
 
