@@ -8,6 +8,9 @@ inputs:
   packages:
     description: Space-separated names of the packages to install
     required: true
+  install-recommends:
+    description: Whether to install the packages' recommended packages too
+    default: 'true'
 
 runs:
   using: composite
@@ -15,15 +18,20 @@ runs:
     - shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
+        INSTALL_RECOMMENDS: ${{ inputs.install-recommends }}
       run: |
         # The runner's Ubuntu mirror is sometimes slow enough that one package
         # takes most of an hour. So download first, a few minutes at a time:
         # apt resumes a partial download, and each try continues where the last
         # one stopped. Install only once everything is here.
         read -ra packages <<< "$PACKAGES"
+        options=(-y)
+        if [ "$INSTALL_RECOMMENDS" = false ]; then
+          options+=(--no-install-recommends)
+        fi
         for try in 1 2 3; do
-          if sudo timeout 4m apt-get install -y --download-only "${packages[@]}"; then
-            sudo apt-get install -y "${packages[@]}"
+          if sudo timeout 4m apt-get install "${options[@]}" --download-only "${packages[@]}"; then
+            sudo apt-get install "${options[@]}" "${packages[@]}"
             exit 0
           fi
           echo "::warning::Downloading $PACKAGES stalled or failed (try $try of 3)"
