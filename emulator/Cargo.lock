@@ -2811,7 +2811,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 [[package]]
 name = "stm32h7-rax"
 version = "0.1.0"
-source = "git+https://github.com/GPTechinno/stm32h7-rax?rev=02090dd096ebd0ec7bf935a899e217b443cafb35#02090dd096ebd0ec7bf935a899e217b443cafb35"
+source = "git+https://github.com/GPTechinno/stm32h7-rax?rev=88a56ba783dfeedaeff45d0146f984dcd6da6681#88a56ba783dfeedaeff45d0146f984dcd6da6681"
 dependencies = [
  "goblin",
  "rax",

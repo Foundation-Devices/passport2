@@ -116,6 +116,14 @@ the programs, erases and reads since core-emu started, to aim at one.
 `flash fault once` gives the first byte of the next read wrong, `flash fault always` that of
 every read, another value each time: a flaky bus, for the firmware's redundant reads.
 
+An SPI frame takes its bits at the clock the firmware sets: the SPI's kernel clock (120 MHz
+on SPI4 from APB2) through its prescaler, so a faster flash clock makes reads faster, as on
+the board. `get flash` also gives the fastest SCK the serial flash saw and how many commands
+were faster than its data sheet allows (50 MHz for Read Data, 03h; 133 MHz for the others),
+which core-emu logs once per opcode: `programs 2 erases 1 reads 9 fastest-mhz 7.5 too-fast 0`.
+Such a command still works here. core-emu doesn't model the board's signal integrity, which
+can fail below those limits.
+
 ```sh
 just emu --fresh --seed 1 --bootloader BOOTLOADER --firmware v2.3.11-passport.bin \
     -c "wait 20" -c "press ok" --seconds 5 --screenshot work/out.png

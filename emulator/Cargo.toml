@@ -15,7 +15,7 @@ publish = false
 [workspace.dependencies]
 # The STM32H7 around rax's Cortex-M7. Not on crates.io: a revision of its main
 # branch (`just bump` moves it to the head).
-stm32h7-rax = { git = "https://github.com/GPTechinno/stm32h7-rax", rev = "02090dd096ebd0ec7bf935a899e217b443cafb35" }
+stm32h7-rax = { git = "https://github.com/GPTechinno/stm32h7-rax", rev = "88a56ba783dfeedaeff45d0146f984dcd6da6681" }
 
 [profile.release]
 debug = 1

@@ -223,8 +223,9 @@ impl Board {
         }
     }
 
-    /// A word on SPI bus `bus`: the word the device drives back.
-    pub fn spi_transfer(&mut self, bus: u8, word: u32, bits: u8, now: u64) -> u32 {
+    /// A word on SPI bus `bus`, starting at `now` at `sck_hz` (0: unknown): the word the
+    /// device drives back.
+    pub fn spi_transfer(&mut self, bus: u8, word: u32, bits: u8, now: u64, sck_hz: u64) -> u32 {
         self.now = now;
         let _ = bits;
         match bus {
@@ -237,6 +238,7 @@ impl Board {
             }
             SPI_FLASH => {
                 self.flash.set_now(now);
+                self.flash.set_clock(sck_hz);
                 u32::from(self.flash.transfer(word as u8))
             }
             _ => 0xFF,
