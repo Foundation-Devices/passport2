@@ -14,13 +14,9 @@ from .bull import BullBitcoinWallet
 from .casa import CasaWallet
 from .coconut import CoconutWallet
 from .coinbits import CoinbitsWallet
-# from .caravan import CaravanWallet
-# from .dux_reserve import DuxReserveWallet
 from .electrum import ElectrumWallet
 from .envoy import EnvoyWallet
 from .fullynoded import FullyNodedWallet
-# from .gordian import GordianWallet
-# from .lily import LilyWallet
 from .nunchuk import NunchukWallet
 from .simple_bitcoin_wallet import SimpleBitcoinWallet
 from .sparrow import SparrowWallet
@@ -88,16 +84,12 @@ supported_software_wallets = [
     BlueWallet,
     BtcPayWallet,
     BullBitcoinWallet,
-    # CaravanWallet,
     CasaWallet,
     CoconutWallet,
     CoinbitsWallet,
-    # DuxReserveWallet,
     ElectrumWallet,
     FullyNodedWallet,
     LianaWallet,
-    # GordianWallet,
-    # LilyWallet,
     NunchukWallet,
     SimpleBitcoinWallet,
     SparrowWallet,
