@@ -32,6 +32,10 @@ class FraudulentChangeOutput(FatalPSBTIssue):
         super().__init__(msg)
 
 
+class IncorrectActiveKey(FatalPSBTIssue):
+    pass
+
+
 class IncorrectUTXOAmount(FatalPSBTIssue):
     def __init__(self, in_idx, msg):
         super().__init__('Input #%d: %s' % (in_idx, msg))
