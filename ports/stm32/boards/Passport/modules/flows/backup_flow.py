@@ -22,6 +22,8 @@ class BackupFlow(Flow):
         self.statusbar = {'title': 'BACKUP', 'icon': 'ICON_BACKUP'}
         self.initial_backup = initial_backup
         self.first_left_micron = left_micron
+        # The code is shown only until the quiz is passed. During setup the PIN was only just chosen.
+        self.verify_pin = not (initial_backup or self.backup_quiz_passed)
 
     async def show_intro(self):
         from pages import InfoPage
@@ -46,7 +48,7 @@ class BackupFlow(Flow):
             right_micron=microns.Forward).show()
 
         if result:
-            self.goto(self.get_backup_code)
+            self.goto(self.enter_pin if self.verify_pin else self.get_backup_code)
             return
 
         if self.initial_backup:
@@ -57,6 +59,15 @@ class BackupFlow(Flow):
             return  # Repeat show_into if user retries
 
         self.set_result(False)
+
+    async def enter_pin(self):
+        from flows import VerifyPINFlow
+
+        if await VerifyPINFlow().run():
+            self.verify_pin = False
+            self.goto(self.get_backup_code, save_curr=False)
+        else:
+            self.back()
 
     async def get_backup_code(self):
         from utils import spinner_task

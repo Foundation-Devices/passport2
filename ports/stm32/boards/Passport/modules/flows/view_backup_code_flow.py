@@ -15,13 +15,21 @@ class ViewBackupCodeFlow(Flow):
 
     async def confirm_show(self):
         result = await QuestionPage(
-            'The next screen will show your backup code.\n\n' +
+            'Enter your PIN to view your backup code.\n\n' +
             'Display this sensitive information?').show()
 
         if result:
-            self.goto(self.show_backup_code)
+            self.goto(self.enter_pin)
         else:
             self.set_result(False)
+
+    async def enter_pin(self):
+        from flows import VerifyPINFlow
+
+        if await VerifyPINFlow().run():
+            self.goto(self.show_backup_code, save_curr=False)
+        else:
+            self.back()
 
     async def show_backup_code(self):
         (backup_code, error) = await spinner_task('Retrieving\nbackup code', get_backup_code_task)
