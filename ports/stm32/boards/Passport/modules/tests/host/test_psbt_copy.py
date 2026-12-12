@@ -4,6 +4,8 @@
 """Host tests: copying a PSBT to flash, from microSD or from QR codes, always reports a result."""
 
 import asyncio
+import base64
+import binascii
 import io
 import runpy
 import sys
@@ -30,6 +32,29 @@ class Error:
 class BadDecoder:
     def more(self, data):
         raise ValueError('bad encoding')
+
+
+class Streamer:
+    # Like utils.DecodeStreamer: skips whitespace and decodes whole groups.
+    def __init__(self):
+        self.runt = b''
+
+    def more(self, data):
+        self.runt += bytes(ch for ch in bytes(data) if not chr(ch).isspace())
+        here = len(self.runt) - len(self.runt) % self.mod
+        if here:
+            yield self.a2b(self.runt[:here])
+            self.runt = self.runt[here:]
+
+
+class HexStreamer(Streamer):
+    mod = 2
+    a2b = staticmethod(binascii.a2b_hex)
+
+
+class Base64Streamer(Streamer):
+    mod = 4
+    a2b = staticmethod(binascii.a2b_base64)
 
 
 # Each test runs for a file on microSD and for data scanned from QR codes.
@@ -123,4 +148,18 @@ def test_binary_psbt_is_copied(task):
     [(length, encoder, error)] = task.run(PSBT)
     assert (length, error) == (len(PSBT), None)
     assert encoder(b'x') == b'x'
+    assert bytes(task.written) == PSBT
+
+
+@pytest.mark.parametrize('contents', [
+    binascii.b2a_hex(PSBT) + b'\r\n',
+    base64.b64encode(PSBT) + b'\n',
+])
+def test_encoded_psbt_reports_its_exact_length(task, contents):
+    # The size estimate for hex and base64 is too large. Loading a PSBT reads back
+    # exactly the reported length, so it must be the decoded PSBT's.
+    sys.modules['utils'].HexStreamer = HexStreamer
+    sys.modules['utils'].Base64Streamer = Base64Streamer
+    [(length, _, error)] = task.run(contents)
+    assert (length, error) == (len(PSBT), None)
     assert bytes(task.written) == PSBT

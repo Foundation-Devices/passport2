@@ -7,6 +7,29 @@ from flows import Flow
 import gc
 
 
+async def copy_psbt_to_flash(medium, copy_task, psbt_input):
+    # Copy a PSBT to flash, from the scanned data or the file's path, to sign it or to
+    # load it. Returns its length and the encoder that writes it back as it came, or
+    # None once the user has seen why it couldn't be copied.
+    from utils import spinner_task
+    from public_constants import TXN_INPUT_OFFSET
+    from errors import Error
+    from pages import ErrorPage
+
+    gc.collect()  # Try to avoid excessive fragmentation
+
+    (psbt_len, output_encoder, error) = await spinner_task(
+        'Parsing transaction', copy_task, args=[None, psbt_input, TXN_INPUT_OFFSET])
+    if error is None:
+        return (psbt_len, output_encoder)
+
+    if error == Error.PSBT_TOO_LARGE:
+        await ErrorPage(text='PSBT too large').show()
+    else:
+        await ErrorPage(text='Invalid PSBT (copying {})'.format(medium)).show()
+    return None
+
+
 def signed_psbt_filename(base, is_complete):
     # A PSBT still missing signatures keeps a single -part name however often it's
     # signed. A complete one gets -signed and isn't offered for signing again.
@@ -28,25 +51,14 @@ class SignPsbtFlow(Flow):
         self.psbt = None
 
     async def copy_to_flash(self):
-        from utils import spinner_task
-        from public_constants import TXN_INPUT_OFFSET
-        from errors import Error
-        from pages import ErrorPage
-
-        gc.collect()  # Try to avoid excessive fragmentation
-
-        (self.psbt_len, self.output_encoder, error) = await spinner_task(
-            'Parsing transaction', self.copy_task, args=[None, self.psbt_input, TXN_INPUT_OFFSET])
+        copied = await copy_psbt_to_flash(self.medium, self.copy_task, self.psbt_input)
         # Scanned data can be large, and the PSBT is in flash now.
         self.psbt_input = None
-        if error is not None:
-            if error == Error.PSBT_TOO_LARGE:
-                await ErrorPage(text='PSBT too large').show()
-            else:
-                await ErrorPage(text='Invalid PSBT (copying {})'.format(self.medium)).show()
+        if copied is None:
             self.set_result(False)
             return
 
+        (self.psbt_len, self.output_encoder) = copied
         gc.collect()  # Try to avoid excessive fragmentation
         self.goto(self.sign)
 

@@ -107,8 +107,9 @@ async def copy_psbt(fd, psbt_len, offset, buf):
                     out.write(here)
                     total += len(here)
 
-    # Might have been whitespace inflating initial estimate of PSBT size
     if total > psbt_len:
         return (0, output_encoder, Error.PSBT_INVALID)
 
-    return (psbt_len, output_encoder, None)
+    # The estimate is too large for hex and base64 (whitespace, padding). Report the
+    # length written, so the PSBT can be read back exactly.
+    return (total, output_encoder, None)
