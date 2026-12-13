@@ -4,7 +4,7 @@
 # casa.py - Casa support
 #
 
-from .multisig_import import read_multisig_config_from_microsd
+from .multisig_import import read_multisig_config_from_qr, read_multisig_config_from_microsd
 import chains
 import stash
 from utils import xfp2str
@@ -70,7 +70,7 @@ CasaWallet = {
     'label': 'Casa',
     'sig_types': [
         {'id': 'multisig', 'label': 'Multisig', 'addr_type': None, 'create_wallet': create_casa_export,
-         'import_microsd': read_multisig_config_from_microsd}
+         'import_qr': read_multisig_config_from_qr, 'import_microsd': read_multisig_config_from_microsd}
     ],
     'export_modes': [
         {'id': 'qr', 'label': 'QR Code', 'qr_type': QRType.UR2},
@@ -78,6 +78,10 @@ CasaWallet = {
          'filename_pattern_multisig': '{xfp}-casa-multisig.txt', 'ext_multisig': '.txt'}
     ],
     'skip_address_validation': True,
-    'skip_multisig_import': True,
-    'force_multisig_policy': True
+    'custom_text': {
+        'multisig_import_qr':
+            "After adding this Passport in Casa, import your vault's wallet descriptor from Casa via QR code.",
+        'multisig_import_microsd':
+            "After adding this Passport in Casa, import your vault's wallet descriptor from Casa via microSD card.",
+    },
 }
