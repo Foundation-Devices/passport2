@@ -12,6 +12,7 @@ class InitialSeedSetupFlow(Flow):
         super().__init__(initial_state=self.show_intro, name='InitialSeedSetupFlow')
         self.statusbar = {'title': 'CREATE SEED', 'icon': 'ICON_SEED'}
         self.allow_backtrack = allow_backtrack
+        self.restored_backup = False
 
     async def show_intro(self):
         from pages import InfoPage
@@ -56,8 +57,10 @@ class InitialSeedSetupFlow(Flow):
             self.back()
             return
 
-        result = await flow().run()
+        seed_flow = flow()
+        result = await seed_flow.run()
         if not result:
             return
         else:
+            self.restored_backup = isinstance(seed_flow, RestoreBackupFlow)
             self.set_result(True)
