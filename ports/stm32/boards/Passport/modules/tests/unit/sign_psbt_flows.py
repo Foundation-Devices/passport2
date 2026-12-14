@@ -3,7 +3,7 @@
 #
 # Drive signing with QR codes and with microSD from start to finish, with the pages,
 # the copy to flash and the review replaced: what each flow copies, how it names the
-# signed PSBT, and what it returns.
+# signed PSBT, how it shows it as QR codes, and what it returns.
 
 import flows
 import microns
@@ -11,9 +11,11 @@ import pages
 import tasks
 import utils
 import uasyncio as asyncio
+from data_codecs.qr_type import QRType
 from errors import Error
 from flows import flow as flow_module
 from flows import sign_psbt_microsd_flow
+from passport import mem
 from public_constants import DIR_TRANSACTIONS, TXN_INPUT_OFFSET
 
 SIGNED = b'psbt\xff signed'
@@ -29,11 +31,16 @@ class MockPsbt:
 
     def serialize(self, fd):
         fd.write(SIGNED)
+        if Scenario.oversized:
+            fd.write(bytes(len(mem.psbt_output)))
 
 
 class Scenario:
     copy_error = None
     complete = False
+    oversized = False
+    # What the success page returns, in turn; then the checkmark.
+    success = []
 
 
 async def mock_spinner_task(text, task, args=()):
@@ -79,11 +86,14 @@ class MockSaveToMicroSDFlow:
 
 
 class MockShowQRPage:
-    def __init__(self, qr_type, qr_data, left_micron, right_micron):
-        events.append(('show qr', bytes(qr_data)))
+    def __init__(self, qr_type, qr_data, **kwargs):
+        if qr_type == QRType.UR2:
+            events.append(('show psbt ur', bytes(qr_data.unwrap_psbt())))
+        else:
+            events.append(('show qr', bytes(qr_data)))
 
     async def show(self):
-        # Left: save to microSD as well.
+        # Left: save to microSD as well, or back to the success page.
         return False
 
 
@@ -92,7 +102,7 @@ class MockLongTextPage:
         events.append(('success', card_header['title'], left_micron))
 
     async def show(self):
-        return True
+        return Scenario.success.pop(0) if Scenario.success else True
 
 
 class MockErrorPage:
@@ -168,8 +178,30 @@ async def run_tests():
             ('sign', len(SIGNED)),
             ('save', 'tx-part.psbt', '/sd/transactions'),
             ('blank', '/sd/transactions/tx-part.psbt'),
-            ('success', 'Signature added', None),
+            ('success', 'Signature added', microns.ScanQR),
         ], events
+
+        # From the success page, the signed PSBT is shown as a psbt UR. Going back from
+        # it returns to the success page.
+        success = ('success', 'Signature added', microns.ScanQR)
+        events.clear()
+        Scenario.success = [False]
+        assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
+        assert events[-3:] == [success, ('show psbt ur', SIGNED), success], events
+
+        # Larger than the buffer QR codes are shown from: microSD signing goes back to
+        # the success page, and QR signing ends.
+        Scenario.oversized = True
+        events.clear()
+        Scenario.success = [False]
+        assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
+        too_large = ('error', 'PSBT is too large to show as QR codes.')
+        assert events[-3:] == [success, too_large, success], events
+
+        events.clear()
+        assert await flows.SignPsbtQRFlow().run() is False
+        assert events[2:] == [too_large], events
+        Scenario.oversized = False
 
         # A PSBT that can't be copied ends either flow with an error naming its source.
         Scenario.copy_error = Error.PSBT_INVALID
@@ -188,6 +220,8 @@ async def run_tests():
         for module, name, original in originals:
             setattr(module, name, original)
         Scenario.copy_error = None
+        Scenario.oversized = False
+        Scenario.success = []
 
 
 asyncio.run(run_tests())
