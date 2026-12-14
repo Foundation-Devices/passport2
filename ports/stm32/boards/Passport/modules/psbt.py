@@ -2390,7 +2390,6 @@ class psbtObject(psbtProxy):
         def hard_bits(p):
             return [bool(i & 0x80000000) for i in p]
 
-        probs = []
         for nout, out in enumerate(self.outputs):
             if not out.is_change:
                 continue
@@ -2436,29 +2435,26 @@ class psbtObject(psbtProxy):
                     or (purpose_mismatch and not mismatch_allowed)
 
                 if len(path) != path_len:
-                    iss = "has wrong path length (%d not %d)" % (len(path), path_len)
+                    reason = "The path has %d levels; this wallet's change has %d." % (len(path), path_len)
                 elif hard_bits(path) != hard_pattern:
-                    iss = "has different hardening pattern"
+                    reason = "The path's hardening differs from this wallet's %s/*%s/*%s." % (
+                        keypath_to_str(full_path_prefix, skip=0),
+                        "'" if hard_pattern[-2] else "", "'" if hard_pattern[-1] else "")
                 elif path_mismatch:
-                    iss = "goes to different path prefix"
+                    reason = "The path is outside this wallet's account %s." % (
+                        keypath_to_str(full_path_prefix, skip=0))
                 elif (path[-2] & 0x7fffffff) not in {0, 1}:
-                    iss = "second last component not 0 or 1"
+                    reason = "Branch %d is neither receive (0) nor change (1)." % (path[-2] & 0x7fffffff)
                 elif (path[-1] & 0x7fffffff) > idx_max:
-                    iss = "last component beyond reasonable gap"
+                    reason = "Address index %d is beyond the expected range of 0-%d." % (
+                        path[-1] & 0x7fffffff, idx_max)
                 else:
                     # looks ok
                     continue
 
-                probs.append("Output #%d: %s: %s not %s/{0~1}%s/{0~%d}%s expected"
-                             % (nout, iss, keypath_to_str(path, skip=0),
-                                keypath_to_str(full_path_prefix, skip=0),
-                                "'" if hard_pattern[-2] else "",
-                                idx_max, "'" if hard_pattern[-1] else "",
-                                ))
+                # The review names the output's change card with the reason and path.
+                self.warnings.append(('Suspicious Change Outputs', (nout, reason, keypath_to_str(path, skip=0))))
                 break
-
-        for p in probs:
-            self.warnings.append(('Suspicious Change Outputs', p))
 
     def consider_inputs(self):
         # Look an the UTXO's that we are spending. Do we have them? Do the

@@ -76,7 +76,7 @@ def show_error(monkeypatch):
     module('flows', Flow=object)
     module('microns')
     module('styles')
-    module('styles.colors', HIGHLIGHT_TEXT_HEX=None, BLACK_HEX=None)
+    module('styles.colors', HIGHLIGHT_TEXT_HEX=None, BLACK_HEX=None, COPPER_HEX=None)
     module('tasks', validate_psbt_task=None)
     module('errors', Error=types.SimpleNamespace(PSBT_INCORRECT_ACTIVE_KEY=INCORRECT_KEY))
     module('pages', ErrorPage=ErrorPage)
