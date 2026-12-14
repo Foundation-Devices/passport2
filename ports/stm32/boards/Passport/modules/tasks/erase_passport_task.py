@@ -27,6 +27,7 @@ async def erase_passport_task(on_done, full_reset):
         settings.remove('words')
         settings.remove('multisig')
         settings.remove('multisig_policy')
+        settings.remove('wallet_policies')
         settings.remove('accounts')
         settings.remove('backup_quiz')
         settings.remove('enable_passphrase')
