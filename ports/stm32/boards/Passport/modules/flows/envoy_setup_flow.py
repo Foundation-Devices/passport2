@@ -102,12 +102,15 @@ class EnvoySetupFlow(Flow):
             return
         await self.ensure_logged_in()
 
-        result = await InitialSeedSetupFlow().run()
+        seed_setup = InitialSeedSetupFlow()
+        result = await seed_setup.run()
         if result is None:
             self.back()
         if not result:
             # No going back() from here
             pass
+        elif seed_setup.restored_backup:
+            self.goto(self.show_success)
         else:
             self.goto(self.connect_with_envoy_intro)
 
