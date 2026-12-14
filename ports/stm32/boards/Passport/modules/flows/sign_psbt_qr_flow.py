@@ -77,22 +77,8 @@ How would you like to proceed?"
         self.goto(self.copy_to_flash)
 
     async def return_psbt(self):
-        from foundation import FixedBytesIO
-        from pages import ErrorPage
-        from passport import mem
-
-        # Copy signed txn into a bytearray and show the data as a UR
-        try:
-            with FixedBytesIO(mem.psbt_output) as bfd:
-                with self.output_encoder(bfd) as fd:
-                    # Always serialize back to PSBT for QR codes
-                    self.psbt.serialize(fd)
-                    bfd.seek(0)
-                    self.signed_bytes = bfd.getvalue()
-                    # print('len(signed_bytes)={}'.format(len(signed_bytes)))
-                    # print('signed_bytes={}'.format(signed_bytes))
-        except MemoryError as e:
-            await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()
+        self.signed_bytes = await self.serialize_for_qr(self.output_encoder)
+        if self.signed_bytes is None:
             self.set_result(False)
             return
 
@@ -186,10 +172,9 @@ How would you like to proceed?"
         self.goto(self.show_success)
 
     async def show_success(self):
-        import microns
         from psbt_display import format_signed_psbt_message
 
-        result = await self.show_signed(format_signed_psbt_message(self.filename), microns.ScanQR)
+        result = await self.show_signed(format_signed_psbt_message(self.filename))
         if not result:
             self.goto(self.show_signed_transaction)
             return

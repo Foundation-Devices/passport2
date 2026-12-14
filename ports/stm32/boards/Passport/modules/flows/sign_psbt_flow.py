@@ -75,7 +75,27 @@ class SignPsbtFlow(Flow):
         else:
             self.goto(self.return_psbt)
 
-    async def show_signed(self, msg, left_micron):
+    async def serialize_for_qr(self, output_encoder):
+        # Serializes the signed PSBT into the buffer QR codes are shown from. Returns it,
+        # or None once the user has seen why it couldn't be.
+        from foundation import FixedBytesIO
+        from pages import ErrorPage
+        from passport import mem
+
+        try:
+            with FixedBytesIO(mem.psbt_output) as bfd:
+                with output_encoder(bfd) as fd:
+                    self.psbt.serialize(fd)
+                    bfd.seek(0)
+                    return bfd.getvalue()
+        except MemoryError as e:
+            await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()
+        except OSError:
+            # FixedBytesIO is full.
+            await ErrorPage(text='PSBT is too large to show as QR codes.').show()
+        return None
+
+    async def show_signed(self, msg):
         import microns
         from lvgl import LARGE_ICON_SUCCESS
         from styles.colors import DEFAULT_LARGE_ICON_COLOR
@@ -84,7 +104,7 @@ class SignPsbtFlow(Flow):
         return await LongTextPage(text=msg,
                                   centered=True,
                                   card_header={'title': 'Signature added'},
-                                  left_micron=left_micron,
+                                  left_micron=microns.ScanQR,
                                   right_micron=microns.Checkmark,
                                   icon=LARGE_ICON_SUCCESS,
                                   icon_color=DEFAULT_LARGE_ICON_COLOR).show()

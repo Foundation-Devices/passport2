@@ -92,5 +92,30 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
         msg = format_signed_psbt_message(self.out_fn, self.out2_fn,
                                          self.txid if self.out2_fn else None)
 
-        await self.show_signed(msg, None)
+        if not await self.show_signed(msg):
+            self.goto(self.show_qr)
+            return
+
         self.set_result(self.psbt)
+
+    async def show_qr(self):
+        from data_codecs.qr_type import QRType
+        from foundation import ur
+        from pages import ErrorPage, ShowQRPage
+        import microns
+
+        # A psbt UR holds the PSBT in binary, whatever the file's encoding.
+        signed_bytes = await self.serialize_for_qr(lambda fd: fd)
+        shown = False
+        if signed_bytes is not None:
+            try:
+                shown = await ShowQRPage(qr_type=QRType.UR2,
+                                         qr_data=ur.new_psbt(signed_bytes),
+                                         right_micron=microns.Checkmark).show()
+            except MemoryError as e:
+                await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()
+
+        if shown:
+            self.set_result(self.psbt)
+        else:
+            self.back()
