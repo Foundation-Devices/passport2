@@ -572,9 +572,9 @@ def test_parent_node_cache_is_bounded(psbt_module):
     assert len(registered) == 8
 
 
-def _keypath_to_str(bin_path):
+def _keypath_to_str(bin_path, skip=1):
     # utils.keypath_to_str(), which the fixture stubs out.
-    rv = 'm/' + '/'.join(str(i & 0x7fffffff) + ("'" if i & 0x80000000 else '') for i in bin_path[1:])
+    rv = 'm/' + '/'.join(str(i & 0x7fffffff) + ("'" if i & 0x80000000 else '') for i in bin_path[skip:])
     return 'm' if rv == 'm/' else rv
 
 
@@ -906,10 +906,17 @@ _ROOT = bip32.HDKey.from_seed(bytes([1]) * 32)
 _XFP = int.from_bytes(_ROOT.my_fingerprint, 'little')
 
 
+_BIP84 = [84 | _HARD, _HARD, _HARD]
+
+
+def _our_key(path):
+    # Our key at m/<path>, and its PSBT path.
+    return _ROOT.derive(path).get_public_key(), [_XFP] + path
+
+
 def _bip84_key(suffix):
     # Our key at m/84'/0'/0'/<suffix>, and its PSBT path.
-    path = [84 | _HARD, _HARD, _HARD] + suffix
-    return _ROOT.derive(path).get_public_key(), [_XFP] + path
+    return _our_key(_BIP84 + suffix)
 
 
 def _p2wpkh_input(psbt_module, suffix, extra_suffix=None, extra_first=False):
@@ -928,18 +935,32 @@ def _p2wpkh_input(psbt_module, suffix, extra_suffix=None, extra_first=False):
     return inp
 
 
-def _change_warnings(psbt_module, inp, change_suffix):
-    # Change classified by the production output check, then the change check.
-    pubkey, path = _bip84_key(change_suffix)
-    data = struct.pack('<{}I'.format(len(path)), *path)
-    change = psbt_module.psbtOutputProxy(io.BytesIO(b'\x00'), 0)
-    change.fd = io.BytesIO(data)
-    change.subpaths = {pubkey.sec(): (0, len(data))}
-    change.validate(0, sys.modules['serializations'].CTxOut(10000, script.p2wpkh(pubkey).data), _XFP, None)
-    assert change.is_change
-    psbt = types.SimpleNamespace(inputs=[inp], outputs=[change], warnings=[], active_policy=None)
+def _change_psbt(psbt_module, inp, *change_paths):
+    # A payment to another wallet, then change at each path, classified by the
+    # production output check and then the change check.
+    ser = sys.modules['serializations']
+    payee = bip32.HDKey.from_seed(bytes([2]) * 32).derive('m/84h/0h/0h/0/0').get_public_key()
+    txos = [ser.CTxOut(5000, script.p2wpkh(payee).data)]
+    outputs = [psbt_module.psbtOutputProxy(io.BytesIO(b'\x00'), 0)]
+    for change_path in change_paths:
+        pubkey, path = _our_key(change_path)
+        data = struct.pack('<{}I'.format(len(path)), *path)
+        change = psbt_module.psbtOutputProxy(io.BytesIO(b'\x00'), 0)
+        change.fd = io.BytesIO(data)
+        change.subpaths = {pubkey.sec(): (0, len(data))}
+        txos.append(ser.CTxOut(10000 * len(txos), script.p2wpkh(pubkey).data))
+        change.validate(len(outputs), txos[-1], _XFP, None)
+        assert change.is_change
+        outputs.append(change)
+    psbt = types.SimpleNamespace(
+        inputs=[inp], outputs=outputs, warnings=[], active_policy=None, self_send=False,
+        fee_is_verified=True, calculate_fee=lambda: 300, output_iter=lambda: enumerate(txos))
     psbt_module.psbtObject.consider_dangerous_change(psbt, _XFP)
-    return psbt.warnings
+    return psbt
+
+
+def _change_warnings(psbt_module, inp, change_suffix):
+    return _change_psbt(psbt_module, inp, _BIP84 + change_suffix).warnings
 
 
 def test_single_sig_change_is_held_to_the_gap_after_its_input(psbt_module):
@@ -960,8 +981,7 @@ def test_an_extra_input_entry_does_not_raise_the_change_index_limit(psbt_module,
 @pytest.mark.parametrize('extra_first', [False, True])
 def test_an_extra_input_entry_does_not_admit_deeper_change(psbt_module, extra_first):
     inp = _p2wpkh_input(psbt_module, [0, 3], [1, 0, 999999], extra_first)
-    warnings = _change_warnings(psbt_module, inp, [1, 0, 999999])
-    assert len(warnings) == 1 and 'wrong path length (6 not 5)' in warnings[0][1], warnings
+    assert [title for title, _ in _change_warnings(psbt_module, inp, [1, 0, 999999])] == ['Suspicious Change Outputs']
 
 
 def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
@@ -988,3 +1008,88 @@ def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
 
     assert warnings(207) == []
     assert warnings(208) == ['Suspicious Change Outputs']
+
+
+@pytest.fixture
+def path_text(monkeypatch, psbt_module):
+    """Warnings give paths as the device shows them."""
+    monkeypatch.setitem(psbt_module.psbtObject.consider_dangerous_change.__globals__, 'keypath_to_str',
+                        _keypath_to_str)
+
+
+# Change that fails each check in turn, in the order they are made.
+@pytest.mark.usefixtures('path_text')
+@pytest.mark.parametrize('path,reason', [
+    (_BIP84 + [1, 0, 999999], "The path has 6 levels; this wallet's change has 5."),
+    (_BIP84 + [1 | _HARD, 7], "The path's hardening differs from this wallet's m/84'/0'/0'/*/*."),
+    ([84 | _HARD, _HARD, 1 | _HARD, 1, 7], "The path is outside this wallet's account m/84'/0'/0'."),
+    (_BIP84 + [5, 7], 'Branch 5 is neither receive (0) nor change (1).'),
+    (_BIP84 + [1, 204], 'Address index 204 is beyond the expected range of 0-203.')])
+def test_a_suspicious_change_warning_gives_the_output_reason_and_path(psbt_module, path, reason):
+    psbt = _change_psbt(psbt_module, _p2wpkh_input(psbt_module, [0, 3]), path)
+    assert psbt.warnings == [('Suspicious Change Outputs', (1, reason, _keypath_to_str(path, skip=0)))]
+
+
+@pytest.fixture
+def review_pages(monkeypatch, psbt_module):
+    """The signing flow's review pages for a PSBT. Colours and address grouping are left out."""
+    def module(name, **attrs):
+        value = types.ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+
+    module('flows', Flow=object)
+    module('microns')
+    module('styles')
+    module('styles.colors', HIGHLIGHT_TEXT_HEX='highlight', BLACK_HEX='black', COPPER_HEX='copper')
+    module('tasks', validate_psbt_task=None)
+    for name, value in (('b2a_hex', None), ('escape_text', lambda text: text), ('spinner_task', None),
+                        ('recolor', lambda color, text: text), ('stylize_address', lambda address: address)):
+        monkeypatch.setattr(sys.modules['utils'], name, value, raising=False)
+    flow_class = runpy.run_path(str(MODULES / 'flows/sign_psbt_common_flow.py'))['SignPsbtCommonFlow']
+    flow = flow_class.__new__(flow_class)
+    flow.chain = types.SimpleNamespace(render_value=lambda value: (str(value), 'sats'),
+                                       render_address=lambda script_pubkey: script_pubkey.hex())
+
+    def pages(psbt):
+        flow.psbt = psbt
+        return list(flow.review_pages())
+
+    return pages
+
+
+# Change on the input's change branch within the gap, then past it.
+@pytest.mark.usefixtures('path_text')
+@pytest.mark.parametrize('change_suffix,suspicious', [([1, 7], False), ([1, 204], True)])
+def test_review_shows_change_verified_unless_its_path_is_suspicious(
+        psbt_module, review_pages, change_suffix, suspicious):
+    pubkey, _ = _bip84_key(change_suffix)
+    pages = review_pages(_change_psbt(psbt_module, _p2wpkh_input(psbt_module, [0, 3]), _BIP84 + change_suffix))
+    statuses = [part for page in pages if isinstance(page, list) for part in page if isinstance(part, tuple)]
+    assert pages[1][0] == 'Change Amount\n10000 sats'
+    assert pages[1][2] == 'Change Address\n' + script.p2wpkh(pubkey).data.hex()
+    if suspicious:
+        assert statuses == [('ICON_WARNING', 'copper', 'Suspicious'), ('ICON_WARNING', 'copper', 'Warning')]
+        assert pages[-1][2] == ("Potential Ransom Attack\nChange Amount\n\n"
+                                "Address index 204 is beyond the expected range of 0-203.\n\n"
+                                "Beware of the path\nm/84'/0'/0'/1/204")
+    else:
+        assert statuses == [('ICON_CHECKMARK', 'highlight', 'Verified')]
+
+
+# Three change outputs: the first and last suspicious, each for its own reason.
+@pytest.mark.usefixtures('path_text')
+def test_each_change_warning_names_its_change_card(psbt_module, review_pages):
+    paths = [_BIP84 + [1, 204], _BIP84 + [1, 7], _BIP84 + [5, 7]]
+    pages = review_pages(_change_psbt(psbt_module, _p2wpkh_input(psbt_module, [0, 3]), *paths))
+    assert [page[:2] for page in pages[1:4]] == [
+        ['Change Amount 1/3\n10000 sats', ('ICON_WARNING', 'copper', 'Suspicious')],
+        ['Change Amount 2/3\n20000 sats', ('ICON_CHECKMARK', 'highlight', 'Verified')],
+        ['Change Amount 3/3\n30000 sats', ('ICON_WARNING', 'copper', 'Suspicious')]]
+    assert pages[5:] == [
+        ['Warning 1/2', ('ICON_WARNING', 'copper', 'Warning'),
+         "Potential Ransom Attack\nChange Amount 1/3\n\n"
+         "Address index 204 is beyond the expected range of 0-203.\n\nBeware of the path\nm/84'/0'/0'/1/204"],
+        ['Warning 2/2', ('ICON_WARNING', 'copper', 'Warning'),
+         "Potential Ransom Attack\nChange Amount 3/3\n\n"
+         "Branch 5 is neither receive (0) nor change (1).\n\nBeware of the path\nm/84'/0'/0'/5/7"]]

@@ -73,8 +73,13 @@ class LongTextPage(Page):
             if not passport.IS_COLOR:
                 scrollbar.bg_color(SCROLLBAR_BG_COLOR)
 
-        if self.text is not None:
-            self.text = Label(text=self.text)
+        # The text, or a list of texts and status lines: (icon, color hex, label).
+        parts = [self.text] if isinstance(self.text, str) else self.text or ()
+        for part in parts:
+            if not isinstance(part, str):
+                self.container.add_child(self.status_line(*part))
+                continue
+            self.text = Label(text=part)
 
             self.text.set_width(lv.pct(100))
             with Stylize(self.text) as default:
@@ -99,6 +104,18 @@ class LongTextPage(Page):
             self.container.add_child(self.footer_body)
 
         self.add_child(self.container)
+
+    def status_line(self, icon, color_hex, text):
+        color = lv.color_hex(color_hex)
+        line = View(flex_flow=lv.FLEX_FLOW.ROW)
+        line.set_size(lv.pct(100), lv.SIZE.CONTENT)
+        with Stylize(line) as default:
+            default.flex_align(main=lv.FLEX_ALIGN.CENTER if self.centered else lv.FLEX_ALIGN.START,
+                               cross=lv.FLEX_ALIGN.CENTER)
+            default.pad_col(4)
+        line.add_child(Icon(icon, color=color))
+        line.add_child(Label(text=text, color=color))
+        return line
 
     def attach(self, group):
         super().attach(group)

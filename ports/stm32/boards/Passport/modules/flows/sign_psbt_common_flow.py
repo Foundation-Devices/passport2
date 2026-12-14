@@ -11,7 +11,7 @@
 
 from flows import Flow
 import microns
-from styles.colors import HIGHLIGHT_TEXT_HEX, BLACK_HEX
+from styles.colors import HIGHLIGHT_TEXT_HEX, BLACK_HEX, COPPER_HEX
 from tasks import validate_psbt_task
 import gc
 from utils import b2a_hex, escape_text, spinner_task, recolor, stylize_address
@@ -148,26 +148,19 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(None)
 
     def review_pages(self):
-        output_count = sum(not output.is_change or self.psbt.self_send for output in self.psbt.outputs)
-        output_number = 0
-        for index, output in self.psbt.output_iter():
+        # A suspicious change warning carries (output index, reason, path).
+        suspicious = [warning[1][0] for warning in self.psbt.warnings if warning[0] == 'Suspicious Change Outputs']
+        for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
-            output_number += 1
-            title = 'Self-Send' if self.psbt.self_send else 'Output'
-            title = recolor(HIGHLIGHT_TEXT_HEX, '{} {}/{}'.format(title, output_number, output_count))
-            yield '{}\n{}'.format(title, self.render_output(output))
+            yield '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), self.render_output(output))
 
         if not self.psbt.self_send:
-            yield self.render_change_text()
-            change_count = sum(1 for output in self.psbt.outputs if output.is_change)
-            change_number = 0
-            for index, output in self.psbt.output_iter():
-                if not self.psbt.outputs[index].is_change:
-                    continue
-                change_number += 1
-                title = recolor(HIGHLIGHT_TEXT_HEX, 'Change {}/{}'.format(change_number, change_count))
-                yield '{}\n{}'.format(title, self.render_output(output))
+            if not any(output.is_change for output in self.psbt.outputs):
+                yield 'No change'
+            for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
+                if self.psbt.outputs[index].is_change:
+                    yield self.render_change(title, output, index in suspicious)
 
         fee_labels = ('Big Fee', 'Huge Fee', 'Unverified Fee')
         fee_text = self.render_fee()
@@ -178,10 +171,34 @@ class SignPsbtCommonFlow(Flow):
         else:
             yield fee_text
 
+        titles = {index: title for index, title in enumerate(self.output_titles()) if index in suspicious}
         warnings = [warning for warning in self.psbt.warnings if warning[0] not in fee_labels]
         for index, warning in enumerate(warnings):
             title = recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/{}'.format(index + 1, len(warnings)))
-            yield '{}\n\n{}'.format(title, self.render_warning(warning))
+            if warning[0] == 'Suspicious Change Outputs':
+                output, reason, path = warning[1]
+                text = '{}\n{}\n\n{}\n\nBeware of the path\n{}'.format(
+                    recolor(COPPER_HEX, 'Potential Ransom Attack'), recolor(HIGHLIGHT_TEXT_HEX, titles[output]),
+                    reason, path)
+                yield [title, ('ICON_WARNING', COPPER_HEX, 'Warning'), text]
+            else:
+                yield '{}\n\n{}'.format(title, self.render_warning(warning))
+
+    def output_titles(self):
+        # Each output's page heading, in order. A warning about an output names its page.
+        outputs = self.psbt.outputs
+        change_count = sum(1 for output in outputs if output.is_change)
+        output_number = change_number = 0
+        for output in outputs:
+            if self.psbt.self_send:
+                output_number += 1
+                yield 'Self-Send {}/{}'.format(output_number, len(outputs))
+            elif output.is_change:
+                change_number += 1
+                yield 'Change Amount {}/{}'.format(change_number, change_count) if change_count > 1 else 'Change Amount'
+            else:
+                output_number += 1
+                yield 'Output {}/{}'.format(output_number, len(outputs) - change_count)
 
     async def show_policy_authorization(self):
         policy = self.psbt.active_policy
@@ -292,12 +309,16 @@ class SignPsbtCommonFlow(Flow):
             recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
             dest)
 
-    def render_change_text(self):
-        if not any(output.is_change for output in self.psbt.outputs):
-            return 'No change'
-        total = sum(output.nValue for index, output in self.psbt.output_iter() if self.psbt.outputs[index].is_change)
-        amount = ' '.join(self.chain.render_value(total))
-        return '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), amount)
+    def render_change(self, title, o, suspicious):
+        # verify_change() has derived every change output before the review.
+        if suspicious:
+            status = ('ICON_WARNING', COPPER_HEX, 'Suspicious')
+        else:
+            status = ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified')
+        return ['{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), ' '.join(self.chain.render_value(o.nValue))),
+                status,
+                '{}\n{}'.format(recolor(status[1], 'Change Address'),
+                                stylize_address(self.chain.render_address(o.scriptPubKey)))]
 
     def psbt_error_text(self, error_msg):
         # Validation and signing errors name an input or output as "Input #3", which

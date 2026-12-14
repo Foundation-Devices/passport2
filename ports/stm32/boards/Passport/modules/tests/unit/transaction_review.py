@@ -11,7 +11,7 @@ from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from pages.long_text_page import LongTextPage
 from psbt import psbtOutputProxy
 from serializations import CTxOut
-from styles.colors import BLACK_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
+from styles.colors import BLACK_HEX, COPPER_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
 from uio import BytesIO
 from utils import escape_text, recolor, stylize_address
 
@@ -104,24 +104,45 @@ def render(transaction):
     return list(ReviewFlow(transaction).review_pages())
 
 
-warnings = [('Big Fee', 'Large fee'), ('Suspicious Change Outputs', 'Output #1: unusual path'),
-            ('1-of-2 Multisig', 'Any other cosigner can spend'), ('Other #warning', '#ff0000 message#')]
+def strings(page):
+    # The texts of a page, and the labels of its status lines.
+    return [page] if isinstance(page, str) else [part if isinstance(part, str) else part[2] for part in page]
+
+
+reason = 'Address index 1000 is beyond the expected range of 0-203.'
+suspicious = ('Suspicious Change Outputs', (1, reason, "m/84'/0'/0'/1/1000"))
+warnings = [('Big Fee', 'Large fee'), suspicious,
+            ('1-of-2 Multisig', 'Any other cosigner can spend'), ('Partially Signed Already', 'Input #1: signed'),
+            ('Other #warning', '#ff0000 message#')]
 transaction = Transaction(warnings=warnings)
 texts = render(transaction)
 destinations = [stylize_address('destination-{}'.format(index)) for index in range(4)]
 assert len(texts) == 9
 assert texts[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/2')) and destinations[0] in texts[0]
 assert texts[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 2/2')) and destinations[2] in texts[1]
-assert recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount') in texts[2] and '6 sats' in texts[2]
-assert texts[3].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Change 1/2')) and destinations[1] in texts[3]
-assert texts[4].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Change 2/2')) and destinations[3] in texts[4]
-assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[5] and '42 sats' in texts[5]
-assert recolor(BLACK_HEX, 'Big Fee') in texts[5]
-assert recolor(BLACK_HEX, 'Suspicious Change Outputs') in texts[6] and 'Output ##1' in texts[6]
-assert recolor(BLACK_HEX, '1-of-2 Multisig') in texts[7]
+assert texts[2] == ['{}\n2 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 1/2')),
+                    ('ICON_WARNING', COPPER_HEX, 'Suspicious'),
+                    '{}\n{}'.format(recolor(COPPER_HEX, 'Change Address'), destinations[1])]
+assert texts[3] == ['{}\n4 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 2/2')),
+                    ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'),
+                    '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Address'), destinations[3])]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[4] and '42 sats' in texts[4]
+assert recolor(BLACK_HEX, 'Big Fee') in texts[4]
+assert texts[5] == [recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/4'), ('ICON_WARNING', COPPER_HEX, 'Warning'),
+                    "{}\n{}\n\n{}\n\nBeware of the path\nm/84'/0'/0'/1/1000".format(
+                        recolor(COPPER_HEX, 'Potential Ransom Attack'),
+                        recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 1/2'), reason)]
+assert recolor(BLACK_HEX, '1-of-2 Multisig') in texts[6]
+assert recolor(BLACK_HEX, 'Partially Signed Already') in texts[7] and 'Input ##1' in texts[7]
 assert recolor(BLACK_HEX, escape_text('Other #warning')) in texts[8] and escape_text('#ff0000 message#') in texts[8]
-for index in range(3):
-    assert texts[6 + index].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/3'.format(index + 1)))
+for index in range(1, 4):
+    assert texts[5 + index].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/4'.format(index + 1)))
+
+# A lone change output and its warning name it without a number.
+single = render(Transaction(changes=(None, True), warnings=[suspicious]))
+assert single[1][:2] == ['{}\n2 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount')),
+                         ('ICON_WARNING', COPPER_HEX, 'Suspicious')]
+assert '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), reason) in single[-1][2]
 
 
 def drawn(line):
@@ -160,20 +181,20 @@ def wraps_inside_a_command(text):
     return False
 
 
-# "Suspicious Change Outputs" is too wide for one line on the device and wraps after
-# "Change". A command spanning that wrap lost its end on the next line, where its
-# closing '#' opened a new command that hid the line break and "Output #1:".
-page = texts[6]
-wrap = page.index(' ', page.index('Change'))
-assert drawn(page[wrap + 1:]).startswith('Outputs\nOutput #1: unusual path')
-assert not any(wraps_inside_a_command(text) for text in texts)
+# A warning label too wide for one line on the device wraps at a space. A command
+# spanning that wrap lost its end on the next line, where its closing '#' opened a
+# new command that hid the line break and "Input #1:".
+page = texts[7]
+wrap = page.index(' ', page.index('Signed'))
+assert drawn(page[wrap + 1:]).startswith('Already\nInput #1: signed')
+assert not any(wraps_inside_a_command(text) for page in texts for text in strings(page))
 
 # Inside a colour command any '#' ends the command, so an escaped hash in a recolored
 # label, or in a policy name on the registration prompt, must be drawn outside one.
 assert 'Other #warning\n#ff0000 message#' in drawn(texts[8])
 for name in ('Vault #2', '#1 savings', 'a##b', '#'):
     assert drawn(recolor(HIGHLIGHT_TEXT_HEX, escape_text(name))) == name
-assert all(sum(destination in text for destination in destinations) <= 1 for text in texts)
+assert all(sum(destination in '\n'.join(strings(page)) for destination in destinations) <= 1 for page in texts)
 for label in ('Big Fee', 'Huge Fee', 'Unverified Fee'):
     fee_transaction = Transaction(changes=(False,), warnings=[(label, 'Fee warning')])
     fee_transaction.fee_is_verified = label != 'Unverified Fee'
@@ -182,11 +203,12 @@ for label in ('Big Fee', 'Huge Fee', 'Unverified Fee'):
     assert ('42 sats' in fee_page) == fee_transaction.fee_is_verified
     assert ('Unverified' in fee_page) != fee_transaction.fee_is_verified
 
-self_send = render(Transaction(changes=(True, True), self_send=True))
-assert len(self_send) == 3
+self_send = render(Transaction(changes=(True, True), self_send=True, warnings=[suspicious]))
+assert len(self_send) == 4
 assert self_send[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 1/2'))
 assert self_send[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'))
 assert destinations[0] in self_send[0] and destinations[1] in self_send[1]
+assert '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'), reason) in self_send[3][2]
 assert len(render(Transaction(changes=(False,)))) == 3
 assert render(Transaction(changes=(False,)))[1] == 'No change'
 
@@ -272,11 +294,16 @@ def test_scroll_gate():
         for text, footer, overflow in (
                 ('Short text', None, False),
                 ('Long warning\n' * 50, None, True),
-                ('Short text', ('Trailing whitespace notice ' * 30, 'Signature explanation'), True)):
+                ('Short text', ('Trailing whitespace notice ' * 30, 'Signature explanation'), True),
+                (['Short text', ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'), 'Short text'], None, False)):
             page = LongTextPage(text=text, footer=footer, require_scroll_to_end=True)
             page.mount(parent)
             page.attach(group)
             container = page.container.lvgl_root
+            if not isinstance(text, str):
+                status = page.container.children[1].children[1].lvgl_root
+                assert status.get_text() == 'Verified'
+                assert status.get_style_text_color(0).full == HIGHLIGHT_TEXT.full
             if footer is not None:
                 assert page.footer.lvgl_root.get_style_text_color(0).full == HIGHLIGHT_TEXT.full
                 assert not page.footer.lvgl_root.get_recolor()
