@@ -40,6 +40,8 @@ def create_generic_json_wallet(sw_wallet=None,
 
     with stash.SensitiveValues() as sv:
         # Each of these paths will have /{change}/{idx} in usage (not hardened)
+        # The BIP48 keys stay in this single-sig file: Sparrow also imports it as a
+        # multisig keystore, taking the section named for the multisig script type.
         for name, deriv, fmt, atype, is_multisig in [
             ('bip44', "m/44'/{coin_type}'/{acct}'", AF_CLASSIC, 'p2pkh', False),
             ('bip49', "m/49'/{coin_type}'/{acct}'", AF_P2WPKH_P2SH, 'p2sh-p2wpkh', False),   # was "p2wpkh-p2sh"
