@@ -32,6 +32,10 @@ def test_flash_cache_key(test):
     assert test('flash_cache_key.py') == b'OK'
 
 
+def test_spi_flash(test):
+    assert test('spi_flash.py') == b'OK'
+
+
 def test_backup_verification(test):
     assert test('backup_verification.py') == b'OK'
 

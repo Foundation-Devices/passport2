@@ -50,7 +50,11 @@ class MainFlow(Flow):
                 common.settings.remove(old_key)
                 common.settings.set(old_key + ".{}".format(string_xfp), True)
 
-        common.settings.save()
+        try:
+            common.settings.save()
+        except Exception as e:
+            # The settings stay in memory, and these migrations run again on the next start.
+            print('Settings not saved: {}'.format(e))
 
         # Create initial cards by calling ui.update_cards()
         common.ui.update_cards(is_init=True)

@@ -137,6 +137,8 @@ endif
 
 FOUNDATION_RUST ?= $(TOP)/extmod/foundation-rust
 FOUNDATION_RUST_SRC ?= $(wildcard $(FOUNDATION_RUST)/src/*.rs) \
+	$(wildcard $(FOUNDATION_RUST)/*/src/*.rs) \
+	$(wildcard $(FOUNDATION_RUST)/*/Cargo.toml) \
 	$(FOUNDATION_RUST)/Cargo.lock \
 	$(FOUNDATION_RUST)/Cargo.toml \
 	$(FOUNDATION_RUST)/cbindgen.toml

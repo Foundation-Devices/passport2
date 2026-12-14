@@ -65,8 +65,8 @@ def go():
     CardSlot.setup()
 
     # External SPI Flash
-    from sflash import SPIFlash
-    common.sf = SPIFlash.default()
+    from foundation import flash
+    common.sf = flash
 
     # Give a chance for early foundational changes to be applied
     from schema_evolution import handle_schema_evolutions, handle_foundational_evolutions
