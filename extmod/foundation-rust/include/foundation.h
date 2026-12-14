@@ -585,6 +585,15 @@ void foundation_secp256k1_public_key_schnorr(const uint8_t (*secret_key)[32],
                                              uint8_t (*public_key)[32]);
 
 /**
+ * Computes the compressed public key of `secret_key`, for trezor-crypto's
+ * `ecdsa_get_public_key33()`, which the firmware builds without its
+ * precomputed tables. Returns false, with `public_key` zeroed, if
+ * `secret_key` is zero or not below the curve order.
+ */
+bool foundation_secp256k1_public_key(const uint8_t (*secret_key)[32],
+                                     uint8_t (*public_key)[33]);
+
+/**
  * Computes a ECDSA signature over the message `data`.
  *
  * - `data` is the message hash.

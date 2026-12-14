@@ -68,6 +68,10 @@ def test_hdnode_blank(test):
     assert test('hdnode_blank.py') == b'OK'
 
 
+def test_bip32_public_keys(test):
+    assert test('bip32_public_keys.py') == b'OK'
+
+
 def test_psbt_unsigned_txn(test):
     assert test('psbt_unsigned_txn.py') == b'OK'
 

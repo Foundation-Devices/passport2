@@ -37,6 +37,10 @@
 #include "rfc6979.h"
 #include "secp256k1.h"
 
+#ifdef FOUNDATION_ADDITIONS
+#include "foundation.h"
+#endif
+
 // Set cp2 = cp1
 void point_copy(const curve_point *cp1, curve_point *cp2) { *cp2 = *cp1; }
 
@@ -784,6 +788,18 @@ int ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
 // returns 0 on success
 int ecdsa_get_public_key33(const ecdsa_curve *curve, const uint8_t *priv_key,
                            uint8_t *pub_key) {
+#ifdef FOUNDATION_ADDITIONS
+  // Passport builds this library without its precomputed tables
+  // (USE_PRECOMPUTED_CP=0), so a scalar_multiply() below takes about 45 ms on
+  // the device. libsecp256k1, through foundation-rust, has its own tables and
+  // takes a few. Every BIP32 derivation step computes a public key.
+  if (curve == &secp256k1) {
+    return foundation_secp256k1_public_key(
+               (const uint8_t(*)[32])priv_key, (uint8_t(*)[33])pub_key)
+               ? 0
+               : -1;
+  }
+#endif
   curve_point R = {0};
   bignum256 k = {0};
 

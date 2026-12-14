@@ -88,6 +88,27 @@ pub extern "C" fn secp256k1_public_key_schnorr(
     public_key.copy_from_slice(&compressed_key[1..]);
 }
 
+/// Computes the compressed public key of `secret_key`, for trezor-crypto's
+/// `ecdsa_get_public_key33()`, which the firmware builds without its
+/// precomputed tables. Returns false, with `public_key` zeroed, if
+/// `secret_key` is zero or not below the curve order.
+#[export_name = "foundation_secp256k1_public_key"]
+pub extern "C" fn secp256k1_public_key(
+    secret_key: &[u8; 32],
+    public_key: &mut [u8; 33],
+) -> bool {
+    let Ok(mut secret_key) = SecretKey::from_slice(secret_key) else {
+        public_key.fill(0);
+        return false;
+    };
+
+    // The randomized context blinds the multiplication by the secret key.
+    let compressed_key = secret_key.public_key(&SIGNING_CTX).serialize();
+    secret_key.non_secure_erase();
+    public_key.copy_from_slice(&compressed_key);
+    true
+}
+
 /// Computes a ECDSA signature over the message `data`.
 ///
 /// - `data` is the message hash.
@@ -293,6 +314,35 @@ mod tests {
     const RFC6979_SECRET_KEY: &str =
         "0000000000000000000000000000000000000000000000000000000000000001";
     const RFC6979_SIGNATURE: &str = "934b1ea10a4b3c1757e2b0c017d0b6143ce3c9a7e6a4a49860d7a6ab210ee3d82442ce9d2b916064108014783e923ec36b49743e2ffa1c4496f01a512aafd9e5";
+
+    /// BIP-32 test vector 1: the master key and its public key.
+    const BIP32_SECRET_KEY: &str =
+        "e8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35";
+    const BIP32_PUBLIC_KEY: &str =
+        "0339a36013301597daef41fbe593a02cc513d0b55527ec2df1050e2e8ff49c85c2";
+
+    /// The order of the secp256k1 group.
+    const CURVE_ORDER: &str =
+        "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141";
+
+    #[test]
+    fn public_key_matches_bip32_vector() {
+        let mut public_key = [0xff; 33];
+        assert!(secp256k1_public_key(
+            &hex32(BIP32_SECRET_KEY),
+            &mut public_key
+        ));
+        assert_eq!(public_key, hex::<33>(BIP32_PUBLIC_KEY));
+    }
+
+    #[test]
+    fn public_key_refuses_invalid_secret_keys() {
+        for secret_key in [[0; 32], hex32(CURVE_ORDER), [0xff; 32]] {
+            let mut public_key = [0xff; 33];
+            assert!(!secp256k1_public_key(&secret_key, &mut public_key));
+            assert_eq!(public_key, [0; 33]);
+        }
+    }
 
     #[test]
     fn public_key_schnorr_matches_bip340_vector() {
