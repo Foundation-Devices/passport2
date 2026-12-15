@@ -1053,7 +1053,7 @@ def review_pages(monkeypatch, psbt_module):
 
     def pages(psbt):
         flow.psbt = psbt
-        return list(flow.review_pages())
+        return [text for text, _ in flow.review_pages()]
 
     return pages
 
@@ -1070,7 +1070,7 @@ def test_review_shows_change_verified_unless_its_path_is_suspicious(
     assert pages[1][2] == 'Change Address\n' + script.p2wpkh(pubkey).data.hex()
     if suspicious:
         assert statuses == [('ICON_WARNING', 'copper', 'Suspicious'), ('ICON_WARNING', 'copper', 'Warning')]
-        assert pages[-1][2] == ("Potential Ransom Attack\nChange Amount\n\n"
+        assert pages[-1][2] == ("Potential Ransom Attack\n\nChange Amount\n"
                                 "Address index 204 is beyond the expected range of 0-203.\n\n"
                                 "Beware of the path\nm/84'/0'/0'/1/204")
     else:
@@ -1087,9 +1087,9 @@ def test_each_change_warning_names_its_change_card(psbt_module, review_pages):
         ['Change Amount 2/3\n20000 sats', ('ICON_CHECKMARK', 'highlight', 'Verified')],
         ['Change Amount 3/3\n30000 sats', ('ICON_WARNING', 'copper', 'Suspicious')]]
     assert pages[5:] == [
-        ['Warning 1/2', ('ICON_WARNING', 'copper', 'Warning'),
-         "Potential Ransom Attack\nChange Amount 1/3\n\n"
+        ['Warning 1/2\n', ('ICON_WARNING', 'copper', 'Warning'),
+         "Potential Ransom Attack\n\nChange Amount 1/3\n"
          "Address index 204 is beyond the expected range of 0-203.\n\nBeware of the path\nm/84'/0'/0'/1/204"],
-        ['Warning 2/2', ('ICON_WARNING', 'copper', 'Warning'),
-         "Potential Ransom Attack\nChange Amount 3/3\n\n"
+        ['Warning 2/2\n', ('ICON_WARNING', 'copper', 'Warning'),
+         "Potential Ransom Attack\n\nChange Amount 3/3\n"
          "Branch 5 is neither receive (0) nor change (1).\n\nBeware of the path\nm/84'/0'/0'/5/7"]]

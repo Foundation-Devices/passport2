@@ -4,6 +4,7 @@
 # Test trusted-display rendering for PSBT outputs.
 
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
+from public_constants import MARGIN_FOR_ADDRESSES
 from styles.colors import HIGHLIGHT_TEXT_HEX
 from utils import b2a_hex, escape_text, recolor, stylize_address
 
@@ -36,7 +37,9 @@ class MockOutput:
 
 
 def assert_op_return_output(value, message, shown=None):
-    rendered = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(value, message))
+    rendered, margins = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(value, message))
+    # A message is no address, so its page keeps the standard margins.
+    assert margins is None
 
     amount_label = rendered.find('Amount')
     amount = rendered.find('{} sats'.format(value))
@@ -82,7 +85,7 @@ message_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Message')
 destination_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
 malicious_message = '{}\n0.00000001 BTC\n\n{}\nbc1qattacker'.format(
     amount_heading, destination_heading)
-rendered = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(1, malicious_message))
+rendered, _ = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(1, malicious_message))
 assert escape_text(malicious_message) in rendered
 # Forged headings in the message are escaped, so only the real ones remain.
 assert rendered.count('\n{}\n'.format(amount_heading)) == 1
@@ -92,9 +95,10 @@ assert rendered.index('\n{}\nOP_RETURN\n'.format(destination_heading)) < rendere
 assert malicious_message not in rendered
 
 address = 'bc1qvaliddestination'
-rendered = SignPsbtCommonFlow.render_output(MockAddressFlow(), MockOutput(42, address))
+rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), MockOutput(42, address))
 assert rendered == '\n{}\n42 sats\n\n{}\n{}'.format(
     amount_heading, destination_heading, stylize_address(address))
+assert margins == MARGIN_FOR_ADDRESSES
 
 # PSBT failures are reported through a recolor-enabled label, and psbt.py raises
 # plenty of messages carrying a literal '#'. Unescaped, LVGL reads that as the

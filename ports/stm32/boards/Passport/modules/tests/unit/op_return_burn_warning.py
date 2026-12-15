@@ -95,7 +95,7 @@ try:
 
     # Review gives the warning a page of its own, after the network fee page.
     psbt, _ = burn_warnings([(1000, P2WPKH), (100, OP_RETURN)])
-    pages = list(MockFlow(psbt).review_pages())
+    pages = [text for text, _ in MockFlow(psbt).review_pages()]
     fee_page = [index for index, page in enumerate(pages) if recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in page]
     burn_page = [index for index, page in enumerate(pages) if recolor(BLACK_HEX, 'Burned Amount') in page]
     assert len(fee_page) == 1 and len(burn_page) == 1

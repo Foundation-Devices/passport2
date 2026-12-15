@@ -109,11 +109,10 @@ class SignPsbtCommonFlow(Flow):
         import common
         from animations.constants import TRANSITION_DIR_POP, TRANSITION_DIR_PUSH
         from pages import LongTextPage, ErrorPage
-        from public_constants import MARGIN_FOR_ADDRESSES
 
         try:
             while True:
-                for page_index, text in enumerate(self.review_pages()):
+                for page_index, (text, margins) in enumerate(self.review_pages()):
                     if page_index < self.review_page_index:
                         continue
                     gc.collect()
@@ -121,7 +120,7 @@ class SignPsbtCommonFlow(Flow):
                         text=text,
                         centered=True,
                         card_header={'title': self.header},
-                        margins=MARGIN_FOR_ADDRESSES,
+                        margins=margins,
                         require_scroll_to_end=True,
                     ).show()
                     if result:
@@ -148,41 +147,50 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(None)
 
     def review_pages(self):
+        # Each page's text and side margins. A page that shows an address keeps the narrow
+        # margins that fit an address four groups to a line. Other pages get the standard
+        # margins, which keep their text clear of the edges and of the scrollbar.
+        from public_constants import MARGIN_FOR_ADDRESSES
+
         # A suspicious change warning carries (output index, reason, path).
         suspicious = [warning[1][0] for warning in self.psbt.warnings if warning[0] == 'Suspicious Change Outputs']
         for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
-            yield '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), self.render_output(output))
+            text, margins = self.render_output(output)
+            yield '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), text), margins
 
         if not self.psbt.self_send:
             if not any(output.is_change for output in self.psbt.outputs):
-                yield 'No change'
+                yield 'No change', None
             for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
                 if self.psbt.outputs[index].is_change:
-                    yield self.render_change(title, output, index in suspicious)
+                    yield self.render_change(title, output, index in suspicious), MARGIN_FOR_ADDRESSES
 
         fee_labels = ('Big Fee', 'Huge Fee', 'Unverified Fee')
         fee_text = self.render_fee()
         fee_warnings = [warning for warning in self.psbt.warnings if warning[0] in fee_labels]
         if fee_warnings:
             for warning in fee_warnings:
-                yield '{}\n\n{}'.format(fee_text, self.render_warning(warning))
+                yield '{}\n\n{}'.format(fee_text, self.render_warning(warning)), None
         else:
-            yield fee_text
+            yield fee_text, None
 
         titles = {index: title for index, title in enumerate(self.output_titles()) if index in suspicious}
         warnings = [warning for warning in self.psbt.warnings if warning[0] not in fee_labels]
         for index, warning in enumerate(warnings):
             title = recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/{}'.format(index + 1, len(warnings)))
             if warning[0] == 'Suspicious Change Outputs':
+                # Laid out like an Output page: the title and a blank line, then pairs of a
+                # heading and what it says, separated by blank lines. The reason belongs
+                # under the change card it explains.
                 output, reason, path = warning[1]
-                text = '{}\n{}\n\n{}\n\nBeware of the path\n{}'.format(
+                text = '{}\n\n{}\n{}\n\nBeware of the path\n{}'.format(
                     recolor(COPPER_HEX, 'Potential Ransom Attack'), recolor(HIGHLIGHT_TEXT_HEX, titles[output]),
                     reason, path)
-                yield [title, ('ICON_WARNING', COPPER_HEX, 'Warning'), text]
+                yield ['{}\n'.format(title), ('ICON_WARNING', COPPER_HEX, 'Warning'), text], None
             else:
-                yield '{}\n\n{}'.format(title, self.render_warning(warning))
+                yield '{}\n\n{}'.format(title, self.render_warning(warning)), None
 
     def output_titles(self):
         # Each output's page heading, in order. A warning about an output names its page.
@@ -283,10 +291,11 @@ class SignPsbtCommonFlow(Flow):
             # or in error self.set_result(None)
 
     def render_output(self, o):
-        # Pretty-print a transactions output.
+        # Pretty-print a transactions output, with the side margins for its page.
         # - expects CTxOut object
-        # - gives user-visible string
+        # - gives user-visible string, and the margins for review_pages()
         #
+        from public_constants import MARGIN_FOR_ADDRESSES
 
         val = ' '.join(self.chain.render_value(o.nValue))
         dest = self.chain.render_address(o.scriptPubKey)
@@ -294,12 +303,13 @@ class SignPsbtCommonFlow(Flow):
         if dest.startswith("OP_RETURN"):
             # user-defined message starts after "OP_RETURN:\n"
             message = dest.split('\n', 1)[1]
+            # A message is no address, so its page gets the standard margins.
             return '\n{}\n{}\n\n{}\nOP_RETURN\n\n{}\n{}'.format(
                 recolor(HIGHLIGHT_TEXT_HEX, 'Amount'),
                 val,
                 recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
                 recolor(HIGHLIGHT_TEXT_HEX, 'Message'),
-                render_op_return_message(message))
+                render_op_return_message(message)), None
 
         dest = stylize_address(dest)
 
@@ -307,7 +317,7 @@ class SignPsbtCommonFlow(Flow):
             recolor(HIGHLIGHT_TEXT_HEX, 'Amount'),
             val,
             recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-            dest)
+            dest), MARGIN_FOR_ADDRESSES
 
     def render_change(self, title, o, suspicious):
         # verify_change() has derived every change output before the review.
