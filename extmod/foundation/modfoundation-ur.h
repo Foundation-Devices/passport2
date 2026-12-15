@@ -836,7 +836,8 @@ STATIC const mp_rom_map_elem_t mod_foundation_ur_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_new_psbt), MP_ROM_PTR(&mod_foundation_ur_new_psbt_obj)},
     {MP_ROM_QSTR(MP_QSTR_new_passport_response), MP_ROM_PTR(&mod_foundation_ur_new_passport_response_obj)},
 
-    // Encoder.
+    // Encoder. It takes messages as long as the decoder does.
+    {MP_ROM_QSTR(MP_QSTR_MAX_MESSAGE_LEN), MP_ROM_INT(UR_DECODER_MAX_MESSAGE_LEN)},
     {MP_ROM_QSTR(MP_QSTR_encoder_start), MP_ROM_PTR(&mod_foundation_ur_encoder_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_encoder_next_part), MP_ROM_PTR(&mod_foundation_ur_encoder_next_part_obj)},
 

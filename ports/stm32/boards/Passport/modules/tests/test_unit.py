@@ -84,6 +84,10 @@ def test_ur_view_lifetime(test):
     assert test('ur_view_lifetime.py') == b'OK'
 
 
+def test_ur_message_limit(test):
+    assert test('ur_message_limit.py') == b'OK'
+
+
 def test_multisig_qr_import(test):
     assert test('multisig_qr_import.py') == b'OK'
 

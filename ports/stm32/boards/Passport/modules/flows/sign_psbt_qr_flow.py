@@ -77,11 +77,10 @@ How would you like to proceed?"
         self.goto(self.copy_to_flash)
 
     async def return_psbt(self):
-        # A UR goes back in the encoding the PSBT came in. A plain QR code is answered with
-        # text that signed_text() makes from the binary PSBT: written with its encoder,
-        # base64 would lack the last bytes, which the encoder only writes as it closes.
-        encoder = self.output_encoder if self.ur_type is not None else (lambda fd: fd)
-        self.signed_bytes = await self.serialize_for_qr(encoder)
+        # The signed PSBT is kept in binary, and signed_text() makes its text from that:
+        # written with its encoder, base64 would lack the last bytes, which the encoder
+        # only writes as it closes.
+        self.signed_bytes = await self.serialize_for_qr(lambda fd: fd)
         if self.signed_bytes is None:
             self.set_result(False)
             return
@@ -100,6 +99,11 @@ How would you like to proceed?"
             return b2a_base64(self.signed_bytes).rstrip()
         return b2a_hex(self.signed_bytes)
 
+    def scanned_as_text(self):
+        from utils import HexWriter, Base64Writer
+
+        return self.output_encoder in (HexWriter, Base64Writer)
+
     async def offer_microsd(self, text):
         from pages import ErrorPage
         import microns
@@ -113,29 +117,37 @@ How would you like to proceed?"
         from pages import ShowQRPage
         from data_codecs.qr_type import QRType
         from views.qrcode import fits_in_qr
+        from data_codecs.ur2_codec import fits_in_ur
         import microns
         from foundation import ur
 
         gc.collect()
 
-        if self.ur_type is None:
-            # A plain QR code is answered with a single one, which the page draws from text.
-            qr_type = QRType.QR
-            qr_data = self.signed_text().decode()
-            if not fits_in_qr(qr_data):
-                await self.offer_microsd('PSBT is too large to show as QR codes.')
-                return
-        else:
-            qr_type = QRType.UR2
-            if self.ur_type == ur.Value.PSBT:
-                qr_data = ur.new_psbt(self.signed_bytes)
-            elif self.ur_type == ur.Value.BYTES:
-                qr_data = ur.new_bytes(self.signed_bytes)
-            else:
-                raise RuntimeError('Unknown UR type: {}'.format(self.ur_type))
-
         result = False
         try:
+            if self.ur_type is None:
+                # A plain QR code is answered with a single one, which the page draws from text.
+                qr_type = QRType.QR
+                qr_data = self.signed_text().decode()
+                fits = fits_in_qr(qr_data)
+            else:
+                qr_type = QRType.UR2
+                if self.ur_type == ur.Value.PSBT:
+                    payload = self.signed_bytes
+                    qr_data = ur.new_psbt(payload)
+                elif self.ur_type == ur.Value.BYTES:
+                    # Bytes go back as they came: as text in hex or base64, or in binary.
+                    payload = self.signed_text() if self.scanned_as_text() else self.signed_bytes
+                    qr_data = ur.new_bytes(payload)
+                else:
+                    raise RuntimeError('Unknown UR type: {}'.format(self.ur_type))
+                # The binary PSBT fit its buffer, but the encoder takes less, and text is longer.
+                fits = fits_in_ur(payload)
+
+            if not fits:
+                await self.offer_microsd('PSBT is too large to show as QR codes.')
+                return
+
             result = await ShowQRPage(qr_type=qr_type,
                                       qr_data=qr_data,
                                       left_micron=microns.MicroSD,

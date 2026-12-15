@@ -40,6 +40,17 @@ LEGACY_TXN = (b'\x01\x00\x00\x00' + b'\x01' + bytes(32) + b'\x01\x00\x00\x00' + 
 events = []
 
 
+def big_psbt(size):
+    return b'psbt\xff' + bytes(size - 5)
+
+
+def big_txn(size):
+    # A legacy transaction made size bytes long by its scriptSig.
+    script = size - 87
+    return (b'\x01\x00\x00\x00' + b'\x01' + bytes(36) + b'\xfd' + script.to_bytes(2, 'little') + bytes(script) +
+            b'\xff\xff\xff\xff' + b'\x01' + bytes(8) + b'\x19\x76\xa9\x14' + bytes(20) + b'\x88\xac' + bytes(4))
+
+
 class MockFlash:
     # Unit tests run without the external SPI flash. The simulator's own one saves
     # all 8 MB at every page write, so this one stays in RAM.
@@ -253,6 +264,19 @@ async def run_tests():
     write(PICKED, b'psbt\xff' + bytes(len(mem.psbt_output)))
     assert await load('microSD') is False, events
     assert events[2:] == [('error', 'PSBT is too large to show as QR codes.')], events
+
+    # Within that buffer, but longer than the UR encoder takes. The largest that fits is
+    # shown, and one byte more is refused before any UR is made.
+    largest = ur.MAX_MESSAGE_LEN - 3
+    for picked, make, ur_type, error in (
+            (PICKED, big_psbt, ur.Value.PSBT, 'PSBT is too large to show as QR codes.'),
+            (PICKED_TXN, big_txn, ur.Value.BYTES, 'Transaction is too large to show as QR codes.')):
+        write(picked, make(largest))
+        assert await load('microSD', shown=[True], picked=picked) is True, [event[0] for event in events]
+        assert events[2:] == [('show qr', QRType.UR2, ur_type, make(largest))], [event[0] for event in events]
+        write(picked, make(largest + 1))
+        assert await load('microSD', picked=picked) is False, [event[0] for event in events]
+        assert events[2:] == [('error', error)], events
 
     assert await load('Neither') is False, events
     assert events == [chooser], events
