@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Host tests: a PSBT signed from microSD can be shown as QR codes from the success page."""
+"""Host tests: how a signed PSBT is shown as QR codes, after signing from microSD or from QR codes."""
 
 import asyncio
 import binascii
@@ -21,11 +21,14 @@ TOO_LARGE = ('error', 'PSBT is too large to show as QR codes.')
 
 
 class SignedPsbt:
+    def __init__(self, data=SIGNED):
+        self.data = data
+
     def is_complete(self):
         return False
 
     def serialize(self, fd):
-        fd.write(SIGNED)
+        fd.write(self.data)
 
 
 class FixedBytesIO(io.BytesIO):
@@ -57,6 +60,30 @@ class HexWriter:
         self.fd.write(binascii.hexlify(data))
 
 
+class Base64Writer:
+    # Like utils.Base64Writer: the last bytes of a length that isn't a multiple of 3 are
+    # only written as it closes.
+    def __init__(self, fd):
+        self.fd = fd
+        self.runt = b''
+
+    def __enter__(self):
+        self.fd.__enter__()
+        return self
+
+    def __exit__(self, *args):
+        if self.runt:
+            self.fd.write(binascii.b2a_base64(self.runt))
+        self.fd.write(b'\r\n')
+        return self.fd.__exit__(*args)
+
+    def write(self, data):
+        data = self.runt + data
+        whole = len(data) - len(data) % 3
+        self.runt = data[whole:]
+        self.fd.write(binascii.b2a_base64(data[:whole])[:-1])
+
+
 def binary(fd):
     return fd
 
@@ -79,11 +106,11 @@ def signing(monkeypatch, tmp_path):
     """Runs the signing flows with the pages, the copy to flash, the review and the card
     replaced. The pages return their scripted results in turn."""
     events = []
-    results = {'success': [], 'qr': []}
-    mem = types.SimpleNamespace(psbt_output=bytearray(1024))
+    results = {'success': [], 'qr': [], 'error': []}
+    mem = types.SimpleNamespace(psbt_output=bytearray(1024), MAX_QR_VERSION=13)
     # The flow splits the path at '/'.
     picked = (tmp_path / 'tx.psbt').as_posix()
-    signing = types.SimpleNamespace(events=events, mem=mem, encoder=binary, picked=picked,
+    signing = types.SimpleNamespace(events=events, mem=mem, encoder=binary, picked=picked, signed=SIGNED,
                                     saved=tmp_path / 'tx-part.psbt')
 
     class Page:
@@ -103,18 +130,19 @@ def signing(monkeypatch, tmp_path):
             super().__init__(('qr', qr_type, qr_data, left_micron, right_micron), results['qr'])
 
     class ErrorPage(Page):
+        # Its right micron unless scripted.
         def __init__(self, text, **kwargs):
-            super().__init__(('error', text), [True])
+            super().__init__(('error', text), results['error'] or [True])
 
     async def spinner_task(text, task, args=()):
-        return (len(SIGNED), signing.encoder, None)
+        return (len(signing.signed), signing.encoder, None)
 
     class SignPsbtCommonFlow:
         def __init__(self, psbt_len):
             pass
 
         async def run(self):
-            return SignedPsbt()
+            return SignedPsbt(signing.signed)
 
     class FilePickerFlow:
         def __init__(self, **kwargs):
@@ -131,13 +159,17 @@ def signing(monkeypatch, tmp_path):
             return SIGNED
 
     class SaveToMicroSDFlow:
-        def __init__(self, filename, write_fn, **kwargs):
+        def __init__(self, filename, write_fn=None, data=None, **kwargs):
             self.path = tmp_path / filename
             self.write_fn = write_fn
+            self.data = data
 
         async def run(self):
             events.append(('save', self.path.name))
-            self.write_fn(str(self.path))
+            if self.data is None:
+                self.write_fn(str(self.path))
+            else:
+                self.path.write_bytes(self.data)
             return True
 
     def reraise(e):
@@ -148,10 +180,9 @@ def signing(monkeypatch, tmp_path):
         'animations.constants': types.SimpleNamespace(
             TRANSITION_DIR_REPLACE=0, TRANSITION_DIR_POP=1, TRANSITION_DIR_PUSH=2),
         'common': types.SimpleNamespace(page_transition_dir=None),
-        'utils': types.SimpleNamespace(handle_fatal_error=reraise, spinner_task=spinner_task),
         'tasks': types.SimpleNamespace(copy_psbt_file_to_external_flash_task=None,
                                        copy_psbt_to_external_flash_task=None),
-        'public_constants': types.SimpleNamespace(TXN_INPUT_OFFSET=0),
+        'public_constants': types.SimpleNamespace(TXN_INPUT_OFFSET=0, DIR_TRANSACTIONS='transactions'),
         'errors': types.SimpleNamespace(Error=types.SimpleNamespace(
             PSBT_TOO_LARGE='too large', PSBT_OVERSIZED='oversized', QR_TOO_LARGE='QR too large')),
         'pages': types.SimpleNamespace(LongTextPage=LongTextPage, ShowQRPage=ShowQRPage, ErrorPage=ErrorPage,
@@ -160,7 +191,7 @@ def signing(monkeypatch, tmp_path):
                                          Cancel='Cancel'),
         'lvgl': types.SimpleNamespace(LARGE_ICON_SUCCESS=None),
         'styles': types.ModuleType('styles'),
-        'styles.colors': types.SimpleNamespace(DEFAULT_LARGE_ICON_COLOR=None),
+        'styles.colors': types.SimpleNamespace(DEFAULT_LARGE_ICON_COLOR=None, WHITE=None, BLACK=None),
         'files': types.SimpleNamespace(securely_blank_file=lambda path: events.append(('blank', path))),
         'psbt_display': types.SimpleNamespace(format_signed_psbt_message=lambda *paths: 'Updated PSBT'),
         'foundation': types.SimpleNamespace(FixedBytesIO=FixedBytesIO, ur=types.SimpleNamespace(
@@ -168,9 +199,16 @@ def signing(monkeypatch, tmp_path):
         'passport': types.SimpleNamespace(mem=mem),
         'data_codecs': types.ModuleType('data_codecs'),
         'data_codecs.qr_type': types.SimpleNamespace(QRType=types.SimpleNamespace(QR='QR', UR2='UR2')),
+        'utils': types.SimpleNamespace(handle_fatal_error=reraise, spinner_task=spinner_task,
+                                       get_folder_path=lambda folder: folder, Base64Writer=Base64Writer),
+        'views': types.ModuleType('views'),
+        'views.view': types.SimpleNamespace(View=object),
+        'ubinascii': binascii,
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)
+    # The QR code capacity is the view's own.
+    load(monkeypatch, 'views.qrcode', 'views/qrcode.py')
 
     flows = types.ModuleType('flows')
     monkeypatch.setitem(sys.modules, 'flows', flows)
@@ -184,12 +222,13 @@ def signing(monkeypatch, tmp_path):
         monkeypatch, 'flows.sign_psbt_microsd_flow', 'flows/sign_psbt_microsd_flow.py').SignPsbtMicroSDFlow
     flows.SignPsbtQRFlow = load(monkeypatch, 'flows.sign_psbt_qr_flow', 'flows/sign_psbt_qr_flow.py').SignPsbtQRFlow
 
-    def run(flow_class, success=(), qr=()):
+    def run(flow_class, success=(), qr=(), error=()):
         events.clear()
         results['success'] = list(success)
         results['qr'] = list(qr)
+        results['error'] = list(error)
         result = asyncio.run(flow_class().run())
-        assert results == {'success': [], 'qr': []}, 'pages left unshown'
+        assert results == {'success': [], 'qr': [], 'error': []}, 'pages left unshown'
         return result
 
     signing.run = run
@@ -227,5 +266,52 @@ def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
 def test_qr_signing_reports_a_psbt_too_large_for_qr_codes(signing):
     signing.mem.psbt_output = bytearray(len(SIGNED) - 1)
 
+    assert signing.run(signing.flows.SignPsbtQRFlow) is False
+    assert signing.events == [TOO_LARGE]
+
+
+def psbt(length):
+    return b'psbt\xff' + bytes(length - 5)
+
+
+def hex_text(data):
+    return binascii.hexlify(data)
+
+
+def base64_text(data):
+    return binascii.b2a_base64(data).rstrip()
+
+
+# Text fills a QR code byte by byte, and the largest Passport draws holds 425 bytes: a
+# PSBT of 212 bytes in hex, or of 318 in base64. The base64 lengths aren't multiples of 3.
+@pytest.mark.parametrize('encoder, signed, text', [
+    (binary, psbt(212), hex_text),
+    (HexWriter, psbt(212), hex_text),
+    (Base64Writer, psbt(317), base64_text),
+], ids=['binary', 'hex', 'base64'])
+def test_qr_signing_answers_a_plain_qr_code_with_the_signed_psbt_as_it_was_scanned(signing, encoder, signed, text):
+    # Hex comes back in hex and base64 in base64, once and whole. Binary comes back in hex.
+    signing.encoder = encoder
+    signing.signed = signed
+
+    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True]) is True
+    assert signing.events == [('qr', 'QR', text(signed).decode(), 'MicroSD', 'Checkmark')]
+
+
+@pytest.mark.parametrize('encoder, signed, text', [
+    (binary, psbt(213), hex_text),
+    (HexWriter, psbt(213), hex_text),
+    (Base64Writer, psbt(319), base64_text),
+], ids=['binary', 'hex', 'base64'])
+def test_qr_signing_offers_microsd_for_a_psbt_too_large_for_one_qr_code(signing, encoder, signed, text):
+    signing.encoder = encoder
+    signing.signed = signed
+    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
+
+    assert signing.run(signing.flows.SignPsbtQRFlow, success=[True], error=[False]) is True
+    assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), success]
+    assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signed)
+
+    # Its right micron ends signing there.
     assert signing.run(signing.flows.SignPsbtQRFlow) is False
     assert signing.events == [TOO_LARGE]

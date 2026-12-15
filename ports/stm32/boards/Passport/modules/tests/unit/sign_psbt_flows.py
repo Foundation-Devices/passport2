@@ -90,7 +90,7 @@ class MockShowQRPage:
         if qr_type == QRType.UR2:
             events.append(('show psbt ur', bytes(qr_data.unwrap_psbt())))
         else:
-            events.append(('show qr', bytes(qr_data)))
+            events.append(('show qr', qr_data))
 
     async def show(self):
         # Left: save to microSD as well, or back to the success page.
@@ -160,7 +160,7 @@ async def run_tests():
             assert events == [
                 ('copy', tasks.copy_psbt_to_external_flash_task, b'70736274ff00', TXN_INPUT_OFFSET),
                 ('sign', len(SIGNED)),
-                ('show qr', hexlify(SIGNED)),
+                ('show qr', hexlify(SIGNED).decode()),
                 ('save', filename, folder),
                 ('success', 'Signature added', microns.ScanQR),
             ], events
