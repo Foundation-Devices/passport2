@@ -44,6 +44,30 @@ numeric_capacity_by_version = [
     1022
 ]
 
+# Capacity in bytes for LOW ECC and byte mode
+byte_capacity_by_version = [
+    0,
+    17,
+    32,
+    53,
+    78,
+    106,
+    134,
+    154,
+    192,
+    230,
+    271,
+    321,
+    367,
+    425
+]
+
+
+def fits_in_qr(text):
+    # Whether text encoded byte by byte, such as lowercase hex or base64, fits in the
+    # largest QR code Passport draws.
+    return len(text) <= byte_capacity_by_version[mem.MAX_QR_VERSION]
+
 
 class QRCode(View):
     """Displays a QR code"""

@@ -77,7 +77,11 @@ How would you like to proceed?"
         self.goto(self.copy_to_flash)
 
     async def return_psbt(self):
-        self.signed_bytes = await self.serialize_for_qr(self.output_encoder)
+        # A UR goes back in the encoding the PSBT came in. A plain QR code is answered with
+        # text that signed_text() makes from the binary PSBT: written with its encoder,
+        # base64 would lack the last bytes, which the encoder only writes as it closes.
+        encoder = self.output_encoder if self.ur_type is not None else (lambda fd: fd)
+        self.signed_bytes = await self.serialize_for_qr(encoder)
         if self.signed_bytes is None:
             self.set_result(False)
             return
@@ -87,18 +91,40 @@ How would you like to proceed?"
         gc.collect()
         self.goto(self.show_signed_transaction)
 
+    def signed_text(self):
+        # The signed PSBT as text: in base64 if it was scanned in base64, else in hex.
+        from ubinascii import hexlify as b2a_hex, b2a_base64
+        from utils import Base64Writer
+
+        if self.output_encoder is Base64Writer:
+            return b2a_base64(self.signed_bytes).rstrip()
+        return b2a_hex(self.signed_bytes)
+
+    async def offer_microsd(self, text):
+        from pages import ErrorPage
+        import microns
+
+        if await ErrorPage(text=text, left_micron=microns.MicroSD, right_micron=microns.Cancel).show():
+            self.set_result(False)
+        else:
+            self.goto(self.save_to_microsd)
+
     async def show_signed_transaction(self):
-        from pages import ShowQRPage, ErrorPage
+        from pages import ShowQRPage
         from data_codecs.qr_type import QRType
-        from ubinascii import hexlify as b2a_hex
+        from views.qrcode import fits_in_qr
         import microns
         from foundation import ur
 
         gc.collect()
 
         if self.ur_type is None:
+            # A plain QR code is answered with a single one, which the page draws from text.
             qr_type = QRType.QR
-            qr_data = b2a_hex(self.signed_bytes)
+            qr_data = self.signed_text().decode()
+            if not fits_in_qr(qr_data):
+                await self.offer_microsd('PSBT is too large to show as QR codes.')
+                return
         else:
             qr_type = QRType.UR2
             if self.ur_type == ur.Value.PSBT:
@@ -115,13 +141,7 @@ How would you like to proceed?"
                                       left_micron=microns.MicroSD,
                                       right_micron=microns.Checkmark).show()
         except MemoryError as e:
-            result2 = await ErrorPage(text='Transaction is too complex: {}'.format(e),
-                                      left_micron=microns.MicroSD,
-                                      right_micron=microns.Cancel).show()
-            if not result2:
-                self.goto(self.save_to_microsd)
-            else:
-                self.set_result(False)
+            await self.offer_microsd('Transaction is too complex: {}'.format(e))
             return
 
         if not result:
@@ -136,7 +156,6 @@ How would you like to proceed?"
         from pages import ErrorPage
         from utils import get_folder_path
         from public_constants import DIR_TRANSACTIONS
-        from ubinascii import hexlify as b2a_hex
         import microns
 
         gc.collect()
@@ -148,7 +167,7 @@ How would you like to proceed?"
 
         try:
             self.filename = await SaveToMicroSDFlow(filename=signed_psbt_filename('QR', self.is_comp),
-                                                    data=b2a_hex(self.signed_bytes),
+                                                    data=self.signed_text(),
                                                     success_text="PSBT",
                                                     path=get_folder_path(DIR_TRANSACTIONS),
                                                     automatic=False,
