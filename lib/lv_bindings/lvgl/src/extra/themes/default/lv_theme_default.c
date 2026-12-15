@@ -30,6 +30,8 @@
 #define DARK_COLOR_GREY lv_color_hex(0x2f3237)
 
 #define TRANSITION_TIME LV_THEME_DEFAULT_TRANSITION_TIME
+// FOUNDATION CHANGE: how long a scrollbar takes to fade out [ms]
+#define SCROLLBAR_FADE_TIME 300
 #define BORDER_WIDTH lv_disp_dpx(theme.disp, 2)
 #define OUTLINE_WIDTH lv_disp_dpx(theme.disp, 3)
 
@@ -245,11 +247,26 @@ static void style_init(void)
     lv_style_set_pad_right(&styles->scrollbar, lv_disp_dpx(theme.disp, 7));
     lv_style_set_pad_top(&styles->scrollbar, lv_disp_dpx(theme.disp, 7));
     lv_style_set_size(&styles->scrollbar, lv_disp_dpx(theme.disp, 5));
-    lv_style_set_bg_opa(&styles->scrollbar, LV_OPA_40);
-    lv_style_set_transition(&styles->scrollbar, &trans_normal);
+    // FOUNDATION CHANGE ==============================================================
+    // A scrollbar at rest covers the text beside it. Show it only in LV_STATE_SCROLLED,
+    // which lv_obj keeps until a second after the last scroll, then fade it out. Each
+    // state names its own transition: the scrolled one shows the bar at once, also
+    // when a scroll comes during the fade.
+    static const lv_style_prop_t scrollbar_props[] = {LV_STYLE_BG_OPA, 0};
+
+    static lv_style_transition_dsc_t trans_scrollbar_show;
+    lv_style_transition_dsc_init(&trans_scrollbar_show, scrollbar_props, lv_anim_path_linear, 0, 0, NULL);
+
+    static lv_style_transition_dsc_t trans_scrollbar_hide;
+    lv_style_transition_dsc_init(&trans_scrollbar_hide, scrollbar_props, lv_anim_path_linear, SCROLLBAR_FADE_TIME, 0,
+                                 NULL);
+
+    lv_style_set_bg_opa(&styles->scrollbar, LV_OPA_TRANSP);
+    lv_style_set_transition(&styles->scrollbar, &trans_scrollbar_hide);
 
     style_init_reset(&styles->scrollbar_scrolled);
     lv_style_set_bg_opa(&styles->scrollbar_scrolled, LV_OPA_COVER);
+    lv_style_set_transition(&styles->scrollbar_scrolled, &trans_scrollbar_show);
 
     style_init_reset(&styles->scr);
     lv_style_set_bg_opa(&styles->scr, LV_OPA_COVER);

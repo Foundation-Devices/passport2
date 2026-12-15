@@ -47,6 +47,8 @@
 #define LV_OBJ_DEF_HEIGHT   (LV_DPX(50))
 #define GRID_DEBUG          0   /*Draw rectangles on grid cells*/
 #define STYLE_TRANSITION_MAX 32
+// FOUNDATION CHANGE: how long an object stays LV_STATE_SCROLLED after it last scrolled [ms]
+#define SCROLLED_HOLD_TIME   1000
 
 /**********************
  *      TYPEDEFS
@@ -63,6 +65,9 @@ static void draw_scrollbar(lv_obj_t * obj, const lv_area_t * clip_area);
 static lv_res_t scrollbar_init_draw_dsc(lv_obj_t * obj, lv_draw_rect_dsc_t * dsc);
 static bool obj_valid_child(const lv_obj_t * parent, const lv_obj_t * obj_to_find);
 static void lv_obj_set_state(lv_obj_t * obj, lv_state_t new_state);
+static void hold_scrolled_state(lv_obj_t * obj);
+static void scrolled_hold_anim_cb(void * obj, int32_t v);
+static void scrolled_hold_ready_cb(lv_anim_t * a);
 
 /**********************
  *  STATIC VARIABLES
@@ -801,11 +806,15 @@ static void lv_obj_event(const lv_obj_class_t * class_p, lv_event_t * e)
             lv_obj_clear_state(obj, LV_STATE_EDITED);
         }
     }
-    else if(code == LV_EVENT_SCROLL_BEGIN) {
-        lv_obj_add_state(obj, LV_STATE_SCROLLED);
+    // FOUNDATION CHANGE ==============================================================
+    // The theme shows the scrollbar in LV_STATE_SCROLLED. A keypad scroll without
+    // animation sends only LV_EVENT_SCROLL, never SCROLL_BEGIN or SCROLL_END, so every
+    // scroll event starts the state again, and it ends a moment after the last one.
+    else if(code == LV_EVENT_SCROLL_BEGIN || code == LV_EVENT_SCROLL) {
+        hold_scrolled_state(obj);
     }
     else if(code == LV_EVENT_SCROLL_END) {
-        lv_obj_clear_state(obj, LV_STATE_SCROLLED);
+        hold_scrolled_state(obj);
         if(lv_obj_get_scrollbar_mode(obj) == LV_SCROLLBAR_MODE_ACTIVE) {
             lv_area_t hor_area, ver_area;
             lv_obj_get_scrollbar_area(obj, &hor_area, &ver_area);
@@ -847,6 +856,34 @@ static void lv_obj_event(const lv_obj_class_t * class_p, lv_event_t * e)
     else if(code == LV_EVENT_DRAW_MAIN || code == LV_EVENT_DRAW_POST || code == LV_EVENT_COVER_CHECK) {
         lv_obj_draw(e);
     }
+}
+
+// FOUNDATION CHANGE ==============================================================
+static void hold_scrolled_state(lv_obj_t * obj)
+{
+    lv_obj_add_state(obj, LV_STATE_SCROLLED);
+
+    /*Starting the hold replaces a running one, so it counts from the last scroll.
+     *Deleting the object deletes its animations, the hold too.*/
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, scrolled_hold_anim_cb);
+    lv_anim_set_time(&a, SCROLLED_HOLD_TIME);
+    lv_anim_set_ready_cb(&a, scrolled_hold_ready_cb);
+    lv_anim_start(&a);
+}
+
+static void scrolled_hold_anim_cb(void * obj, int32_t v)
+{
+    /*Only a timer: identifies the hold among the object's animations*/
+    LV_UNUSED(obj);
+    LV_UNUSED(v);
+}
+
+static void scrolled_hold_ready_cb(lv_anim_t * a)
+{
+    lv_obj_clear_state(a->var, LV_STATE_SCROLLED);
 }
 
 /**
