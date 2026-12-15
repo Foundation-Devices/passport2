@@ -78,7 +78,7 @@ class PredictiveTextInputPage(Page):
         with Stylize(self.predictions_container, selector=lv.PART.SCROLLBAR) as scrollbar:
             scrollbar.pad(right=0)
             if not passport.IS_COLOR:
-                scrollbar.bg_color(SCROLLBAR_BG_COLOR)
+                scrollbar.scrollbar_color(SCROLLBAR_BG_COLOR)
 
         self.add_child(self.predictions_container)
 

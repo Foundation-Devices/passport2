@@ -71,7 +71,7 @@ class StatusPage(Page):
         with Stylize(self.container, selector=lv.PART.SCROLLBAR) as scrollbar:
             scrollbar.pad(right=0)
             if not passport.IS_COLOR:
-                scrollbar.bg_color(SCROLLBAR_BG_COLOR)
+                scrollbar.scrollbar_color(SCROLLBAR_BG_COLOR)
 
         self.update()
 

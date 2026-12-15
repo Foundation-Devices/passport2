@@ -188,6 +188,10 @@ def test_long_text_page_layout(test):
     assert test('long_text_page_layout.py') == b'OK'
 
 
+def test_scrollbar_fade(test):
+    assert test('scrollbar_fade.py') == b'OK'
+
+
 def test_lvgl_redraw_heap(test):
     assert test('lvgl_redraw_heap.py') == b'OK'
 

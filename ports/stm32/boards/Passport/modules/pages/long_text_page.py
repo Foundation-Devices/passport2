@@ -71,7 +71,7 @@ class LongTextPage(Page):
 
         with Stylize(self.container, selector=lv.PART.SCROLLBAR) as scrollbar:
             if not passport.IS_COLOR:
-                scrollbar.bg_color(SCROLLBAR_BG_COLOR)
+                scrollbar.scrollbar_color(SCROLLBAR_BG_COLOR)
 
         # The text, or a list of texts and status lines: (icon, color hex, label).
         parts = [self.text] if isinstance(self.text, str) else self.text or ()

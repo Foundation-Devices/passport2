@@ -98,7 +98,7 @@ class ChooserPage(Page):
         with Stylize(self.scroll_container, selector=lv.PART.SCROLLBAR) as scrollbar:
             scrollbar.pad(right=0)
             if not passport.IS_COLOR:
-                scrollbar.bg_color(SCROLLBAR_BG_COLOR)
+                scrollbar.scrollbar_color(SCROLLBAR_BG_COLOR)
 
         with Stylize(self.scroll_container) as default:
             default.flex_fill()
