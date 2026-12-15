@@ -102,10 +102,12 @@ void lv_txt_get_size(lv_point_t * size_res, const char * text, const lv_font_t *
     uint32_t line_start     = 0;
     uint32_t new_line_start = 0;
     uint16_t letter_height = lv_font_get_line_height(font);
+    lv_text_cmd_state_t cmd_state = LV_TEXT_CMD_STATE_WAIT;
 
     /*Calc. the height and longest line*/
     while(text[line_start] != '\0') {
-        new_line_start += _lv_txt_get_next_line(&text[line_start], font, letter_space, max_width, NULL, flag);
+        new_line_start += _lv_txt_get_next_line_cmd(&text[line_start], font, letter_space, max_width, NULL, flag,
+                                                    cmd_state);
 
         if((unsigned long)size_res->y + (unsigned long)letter_height + (unsigned long)line_space > LV_MAX_OF(lv_coord_t)) {
             LV_LOG_WARN("lv_txt_get_size: integer overflow while calculating text height");
@@ -117,10 +119,11 @@ void lv_txt_get_size(lv_point_t * size_res, const char * text, const lv_font_t *
         }
 
         /*Calculate the longest line*/
-        lv_coord_t act_line_length = lv_txt_get_width(&text[line_start], new_line_start - line_start, font, letter_space,
-                                                      flag);
+        lv_coord_t act_line_length = _lv_txt_get_width_cmd(&text[line_start], new_line_start - line_start, font,
+                                                           letter_space, flag, cmd_state);
 
         size_res->x = LV_MAX(act_line_length, size_res->x);
+        cmd_state = _lv_txt_get_next_line_cmd_state(&text[line_start], new_line_start - line_start, cmd_state, flag);
         line_start  = new_line_start;
     }
 
@@ -279,6 +282,13 @@ uint32_t _lv_txt_get_next_line(const char * txt, const lv_font_t * font,
                                lv_coord_t letter_space, lv_coord_t max_width,
                                lv_coord_t * used_width, lv_text_flag_t flag)
 {
+    return _lv_txt_get_next_line_cmd(txt, font, letter_space, max_width, used_width, flag, LV_TEXT_CMD_STATE_WAIT);
+}
+
+uint32_t _lv_txt_get_next_line_cmd(const char * txt, const lv_font_t * font,
+                                   lv_coord_t letter_space, lv_coord_t max_width,
+                                   lv_coord_t * used_width, lv_text_flag_t flag, lv_text_cmd_state_t cmd_state)
+{
     if(used_width) *used_width = 0;
 
     if(txt == NULL) return 0;
@@ -300,7 +310,6 @@ uint32_t _lv_txt_get_next_line(const char * txt, const lv_font_t * font,
     }
 
     if(flag & LV_TEXT_FLAG_EXPAND) max_width = LV_COORD_MAX;
-    lv_text_cmd_state_t cmd_state = LV_TEXT_CMD_STATE_WAIT;
     uint32_t i = 0;                                        /*Iterating index into txt*/
 
     while(txt[i] != '\0' && max_width > 0) {
@@ -339,8 +348,27 @@ uint32_t _lv_txt_get_next_line(const char * txt, const lv_font_t * font,
     return i;
 }
 
+lv_text_cmd_state_t _lv_txt_get_next_line_cmd_state(const char * txt, uint32_t length, lv_text_cmd_state_t cmd_state,
+                                                    lv_text_flag_t flag)
+{
+    if((flag & LV_TEXT_FLAG_RECOLOR) == 0 || length == 0) return LV_TEXT_CMD_STATE_WAIT;
+    if(txt[length - 1] == '\n' || txt[length - 1] == '\r') return LV_TEXT_CMD_STATE_WAIT;
+
+    uint32_t i = 0;
+    while(i < length) {
+        _lv_txt_is_cmd(&cmd_state, _lv_txt_encoded_next(txt, &i));
+    }
+    return cmd_state;
+}
+
 lv_coord_t lv_txt_get_width(const char * txt, uint32_t length, const lv_font_t * font, lv_coord_t letter_space,
                             lv_text_flag_t flag)
+{
+    return _lv_txt_get_width_cmd(txt, length, font, letter_space, flag, LV_TEXT_CMD_STATE_WAIT);
+}
+
+lv_coord_t _lv_txt_get_width_cmd(const char * txt, uint32_t length, const lv_font_t * font, lv_coord_t letter_space,
+                                 lv_text_flag_t flag, lv_text_cmd_state_t cmd_state)
 {
     if(txt == NULL) return 0;
     if(font == NULL) return 0;
@@ -348,7 +376,6 @@ lv_coord_t lv_txt_get_width(const char * txt, uint32_t length, const lv_font_t *
 
     uint32_t i                   = 0;
     lv_coord_t width             = 0;
-    lv_text_cmd_state_t cmd_state = LV_TEXT_CMD_STATE_WAIT;
 
     if(length != 0) {
         while(i < length) {
@@ -382,6 +409,13 @@ bool _lv_txt_is_cmd(lv_text_cmd_state_t * state, uint32_t c)
 {
     bool ret = false;
 
+    /*A second cmd. char is a literal one in the command's color. Anything else
+     *follows the command, which the first one ended. lv_draw_label() does the same.*/
+    if(*state == LV_TEXT_CMD_STATE_IN_HASH) {
+        *state = c == (uint32_t)LV_TXT_COLOR_CMD[0] ? LV_TEXT_CMD_STATE_IN : LV_TEXT_CMD_STATE_WAIT;
+        return false;
+    }
+
     if(c == (uint32_t)LV_TXT_COLOR_CMD[0]) {
         if(*state == LV_TEXT_CMD_STATE_WAIT) { /*Start char*/
             *state = LV_TEXT_CMD_STATE_PAR;
@@ -391,9 +425,9 @@ bool _lv_txt_is_cmd(lv_text_cmd_state_t * state, uint32_t c)
         else if(*state == LV_TEXT_CMD_STATE_PAR) {
             *state = LV_TEXT_CMD_STATE_WAIT;
         }
-        /*Command end*/
+        /*Command end, unless the next char is a second cmd. char*/
         else if(*state == LV_TEXT_CMD_STATE_IN) {
-            *state = LV_TEXT_CMD_STATE_WAIT;
+            *state = LV_TEXT_CMD_STATE_IN_HASH;
             ret    = true;
         }
     }

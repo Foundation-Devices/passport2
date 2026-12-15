@@ -146,16 +146,20 @@ assert '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), reason) i
 
 
 def drawn(line):
-    # What LVGL draws of one line of recolored text (_lv_txt_is_cmd in lv_txt.c).
-    # Each line starts outside a colour command. '#' opens one, its colour runs to the
-    # next space, and the next '#' closes it. Outside a command, '##' draws one '#'.
+    # What LVGL draws of a line of recolored text that starts outside a colour command,
+    # as one after a line break does (_lv_txt_is_cmd in lv_txt.c). '#' opens a command,
+    # its colour runs to the next space, and a single '#' closes it. '##' draws one '#',
+    # in a command too.
     out = ''
     state = None
     for char in line:
-        if char == '#' and state is None:
+        if state == 'hash':
+            state = 'in' if char == '#' else None
+            out += char
+        elif char == '#' and state is None:
             state = 'colour'
         elif char == '#' and state == 'in':
-            state = None
+            state = 'hash'
         elif state == 'colour':
             if char == '#':
                 state = None
@@ -171,8 +175,10 @@ def wraps_inside_a_command(text):
     # Whether LVGL could wrap the text at a space or line break inside a colour command.
     state = None
     for char in text:
-        if char == '#':
-            state = {None: 'colour', 'colour': None, 'in': None}[state]
+        if state == 'hash':
+            state = 'in' if char == '#' else None
+        elif char == '#':
+            state = {None: 'colour', 'colour': None, 'in': 'hash'}[state]
         elif state == 'colour':
             if char == ' ':
                 state = 'in'
@@ -189,8 +195,8 @@ wrap = page.index(' ', page.index('Signed'))
 assert drawn(page[wrap + 1:]).startswith('Already\nInput #1: signed')
 assert not any(wraps_inside_a_command(text) for page in texts for text in strings(page))
 
-# Inside a colour command any '#' ends the command, so an escaped hash in a recolored
-# label, or in a policy name on the registration prompt, must be drawn outside one.
+# An escaped hash in a recolored label, or in a policy name on the registration prompt,
+# is drawn in full, inside the colour command.
 assert 'Other #warning\n#ff0000 message#' in drawn(texts[8])
 for name in ('Vault #2', '#1 savings', 'a##b', '#'):
     assert drawn(recolor(HIGHLIGHT_TEXT_HEX, escape_text(name))) == name

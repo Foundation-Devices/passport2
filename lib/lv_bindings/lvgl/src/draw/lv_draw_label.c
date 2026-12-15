@@ -23,17 +23,13 @@
 /**********************
  *      TYPEDEFS
  **********************/
-enum {
-    CMD_STATE_WAIT,
-    CMD_STATE_PAR,
-    CMD_STATE_IN,
-};
-typedef uint8_t cmd_state_t;
 
 /**********************
  *  STATIC PROTOTYPES
  **********************/
 
+static bool recolor_cmd(const char * txt, uint32_t i, uint32_t letter, lv_text_cmd_state_t * cmd_state,
+                        uint32_t * par_start, lv_color_t * recolor, lv_color_t color);
 static uint8_t hex_char_to_num(char hex);
 
 /**********************
@@ -126,6 +122,11 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
     uint32_t line_start     = 0;
     int32_t last_line_start = -1;
 
+    /*A wrapped line continues the color command the line before it ends in*/
+    lv_text_cmd_state_t line_cmd_state = LV_TEXT_CMD_STATE_WAIT;
+    lv_color_t recolor = dsc->color;
+    uint32_t par_start = 0;
+
     /*Check the hint to use the cached info*/
     if(hint && y_ofs == 0 && coords->y1 < 0) {
         /*If the label changed too much recalculate the hint.*/
@@ -139,15 +140,31 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
     if(hint && last_line_start >= 0) {
         line_start = last_line_start;
         pos.y += hint->y;
+        line_cmd_state = hint->cmd_state;
+        recolor = hint->recolor;
     }
 
-    uint32_t line_end = line_start + _lv_txt_get_next_line(&txt[line_start], font, dsc->letter_space, w, NULL, dsc->flag);
+    uint32_t line_end = line_start + _lv_txt_get_next_line_cmd(&txt[line_start], font, dsc->letter_space, w, NULL,
+                                                               dsc->flag, line_cmd_state);
 
     /*Go the first visible line*/
     while(pos.y + line_height_font < mask->y1) {
+        /*Follow the color commands of the line, for the lines that continue one*/
+        if((dsc->flag & LV_TEXT_FLAG_RECOLOR) != 0) {
+            lv_text_cmd_state_t cmd_state = line_cmd_state;
+            uint32_t i = 0;
+            while(i < line_end - line_start) {
+                uint32_t letter = _lv_txt_encoded_next(&txt[line_start], &i);
+                recolor_cmd(&txt[line_start], i, letter, &cmd_state, &par_start, &recolor, dsc->color);
+            }
+        }
+        line_cmd_state = _lv_txt_get_next_line_cmd_state(&txt[line_start], line_end - line_start, line_cmd_state,
+                                                         dsc->flag);
+
         /*Go to next line*/
         line_start = line_end;
-        line_end += _lv_txt_get_next_line(&txt[line_start], font, dsc->letter_space, w, NULL, dsc->flag);
+        line_end += _lv_txt_get_next_line_cmd(&txt[line_start], font, dsc->letter_space, w, NULL, dsc->flag,
+                                              line_cmd_state);
         pos.y += line_height;
 
         /*Save at the threshold coordinate*/
@@ -155,6 +172,8 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
             hint->line_start = line_start;
             hint->y          = pos.y - coords->y1;
             hint->coord_y    = coords->y1;
+            hint->cmd_state  = line_cmd_state;
+            hint->recolor    = recolor;
         }
 
         if(txt[line_start] == '\0') return;
@@ -162,14 +181,16 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
 
     /*Align to middle*/
     if(align == LV_TEXT_ALIGN_CENTER) {
-        line_width = lv_txt_get_width(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag);
+        line_width = _lv_txt_get_width_cmd(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag,
+                                           line_cmd_state);
 
         pos.x += (lv_area_get_width(coords) - line_width) / 2;
 
     }
     /*Align to the right*/
     else if(align == LV_TEXT_ALIGN_RIGHT) {
-        line_width = lv_txt_get_width(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag);
+        line_width = _lv_txt_get_width_cmd(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag,
+                                           line_cmd_state);
         pos.x += lv_area_get_width(coords) - line_width;
     }
 
@@ -192,10 +213,8 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
         line_dsc.blend_mode = dsc->blend_mode;
     }
 
-    cmd_state_t cmd_state = CMD_STATE_WAIT;
+    lv_text_cmd_state_t cmd_state;
     uint32_t i;
-    uint32_t par_start = 0;
-    lv_color_t recolor;
     int32_t letter_w;
 
     lv_draw_rect_dsc_t draw_dsc_sel;
@@ -208,7 +227,7 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
         pos.x += x_ofs;
 
         /*Write all letter of a line*/
-        cmd_state = CMD_STATE_WAIT;
+        cmd_state = line_cmd_state;
         i         = 0;
 #if LV_USE_BIDI
         char * bidi_txt = lv_mem_buf_get(line_end - line_start + 1);
@@ -234,47 +253,12 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
             _lv_txt_encoded_letter_next_2(bidi_txt, &letter, &letter_next, &i);
             /*Handle the re-color command*/
             if((dsc->flag & LV_TEXT_FLAG_RECOLOR) != 0) {
-                if(letter == (uint32_t)LV_TXT_COLOR_CMD[0]) {
-                    if(cmd_state == CMD_STATE_WAIT) { /*Start char*/
-                        par_start = i;
-                        cmd_state = CMD_STATE_PAR;
-                        continue;
-                    }
-                    else if(cmd_state == CMD_STATE_PAR) {   /*Other start char in parameter escaped cmd. char*/
-                        cmd_state = CMD_STATE_WAIT;
-                    }
-                    else if(cmd_state == CMD_STATE_IN) {   /*Command end*/
-                        cmd_state = CMD_STATE_WAIT;
-                        continue;
-                    }
-                }
-
-                /*Skip the color parameter and wait the space after it*/
-                if(cmd_state == CMD_STATE_PAR) {
-                    if(letter == ' ') {
-                        /*Get the parameter*/
-                        if(i - par_start == LABEL_RECOLOR_PAR_LENGTH + 1) {
-                            char buf[LABEL_RECOLOR_PAR_LENGTH + 1];
-                            lv_memcpy_small(buf, &bidi_txt[par_start], LABEL_RECOLOR_PAR_LENGTH);
-                            buf[LABEL_RECOLOR_PAR_LENGTH] = '\0';
-                            int r, g, b;
-                            r       = (hex_char_to_num(buf[0]) << 4) + hex_char_to_num(buf[1]);
-                            g       = (hex_char_to_num(buf[2]) << 4) + hex_char_to_num(buf[3]);
-                            b       = (hex_char_to_num(buf[4]) << 4) + hex_char_to_num(buf[5]);
-                            recolor = lv_color_make(r, g, b);
-                        }
-                        else {
-                            recolor.full = dsc->color.full;
-                        }
-                        cmd_state = CMD_STATE_IN; /*After the parameter the text is in the command*/
-                    }
-                    continue;
-                }
+                if(recolor_cmd(bidi_txt, i, letter, &cmd_state, &par_start, &recolor, dsc->color)) continue;
             }
 
             lv_color_t color = dsc->color;
 
-            if(cmd_state == CMD_STATE_IN) color = recolor;
+            if(cmd_state == LV_TEXT_CMD_STATE_IN) color = recolor;
 
             letter_w = lv_font_get_glyph_width(font, letter, letter_next);
 
@@ -322,22 +306,25 @@ LV_ATTRIBUTE_FAST_MEM void lv_draw_label(const lv_area_t * coords, const lv_area
         bidi_txt = NULL;
 #endif
         /*Go to next line*/
+        line_cmd_state = _lv_txt_get_next_line_cmd_state(&txt[line_start], line_end - line_start, line_cmd_state,
+                                                         dsc->flag);
         line_start = line_end;
-        line_end += _lv_txt_get_next_line(&txt[line_start], font, dsc->letter_space, w, NULL, dsc->flag);
+        line_end += _lv_txt_get_next_line_cmd(&txt[line_start], font, dsc->letter_space, w, NULL, dsc->flag,
+                                              line_cmd_state);
 
         pos.x = coords->x1;
         /*Align to middle*/
         if(align == LV_TEXT_ALIGN_CENTER) {
-            line_width =
-                lv_txt_get_width(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag);
+            line_width = _lv_txt_get_width_cmd(&txt[line_start], line_end - line_start, font, dsc->letter_space,
+                                               dsc->flag, line_cmd_state);
 
             pos.x += (lv_area_get_width(coords) - line_width) / 2;
 
         }
         /*Align to the right*/
         else if(align == LV_TEXT_ALIGN_RIGHT) {
-            line_width =
-                lv_txt_get_width(&txt[line_start], line_end - line_start, font, dsc->letter_space, dsc->flag);
+            line_width = _lv_txt_get_width_cmd(&txt[line_start], line_end - line_start, font, dsc->letter_space,
+                                               dsc->flag, line_cmd_state);
             pos.x += lv_area_get_width(coords) - line_width;
         }
 
@@ -363,6 +350,45 @@ void lv_draw_letter(const lv_point_t * pos_p, const lv_area_t * clip_area,
 /**********************
  *   STATIC FUNCTIONS
  **********************/
+
+/**
+ * Pass a letter to the color command parser, _lv_txt_is_cmd(), and read the
+ * command's color when its parameter ends.
+ * @param txt the text the letter is in
+ * @param i the index after the letter in `txt`
+ * @param letter the letter
+ * @param cmd_state the state of the parser
+ * @param par_start where the parameter of the latest command starts in `txt`
+ * @param recolor the color of the latest command
+ * @param color the color of the text outside commands
+ * @return true: the letter is part of a command and should not be drawn
+ */
+static bool recolor_cmd(const char * txt, uint32_t i, uint32_t letter, lv_text_cmd_state_t * cmd_state,
+                        uint32_t * par_start, lv_color_t * recolor, lv_color_t color)
+{
+    lv_text_cmd_state_t prev = *cmd_state;
+    bool cmd = _lv_txt_is_cmd(cmd_state, letter);
+
+    if(prev == LV_TEXT_CMD_STATE_WAIT && *cmd_state == LV_TEXT_CMD_STATE_PAR) {
+        *par_start = i;
+    }
+    else if(prev == LV_TEXT_CMD_STATE_PAR && *cmd_state == LV_TEXT_CMD_STATE_IN) {
+        /*Get the parameter*/
+        if(i - *par_start == LABEL_RECOLOR_PAR_LENGTH + 1) {
+            const char * buf = &txt[*par_start];
+            int r, g, b;
+            r       = (hex_char_to_num(buf[0]) << 4) + hex_char_to_num(buf[1]);
+            g       = (hex_char_to_num(buf[2]) << 4) + hex_char_to_num(buf[3]);
+            b       = (hex_char_to_num(buf[4]) << 4) + hex_char_to_num(buf[5]);
+            *recolor = lv_color_make(r, g, b);
+        }
+        else {
+            *recolor = color;
+        }
+    }
+
+    return cmd;
+}
 
 /**
  * Convert a hexadecimal characters to a number (0..15)

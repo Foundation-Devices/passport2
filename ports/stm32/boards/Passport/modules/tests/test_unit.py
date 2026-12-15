@@ -136,6 +136,10 @@ def test_transaction_review(test):
     assert test('transaction_review.py') == b'OK'
 
 
+def test_recolor_wrap(test):
+    assert test('recolor_wrap.py') == b'OK'
+
+
 def test_op_return_rendering(test):
     assert test('op_return_rendering.py') == b'OK'
 
