@@ -15,6 +15,7 @@ from data_codecs.qr_type import QRType
 from errors import Error
 from flows import flow as flow_module
 from flows import sign_psbt_microsd_flow
+from foundation import ur
 from passport import mem
 from public_constants import DIR_TRANSACTIONS, TXN_INPUT_OFFSET
 
@@ -31,14 +32,14 @@ class MockPsbt:
 
     def serialize(self, fd):
         fd.write(SIGNED)
-        if Scenario.oversized:
-            fd.write(bytes(len(mem.psbt_output)))
+        fd.write(bytes(Scenario.padding))
 
 
 class Scenario:
     copy_error = None
     complete = False
-    oversized = False
+    # Zeros written after the signed PSBT, to make it larger.
+    padding = 0
     # What the success page returns, in turn; then the checkmark.
     success = []
 
@@ -189,19 +190,30 @@ async def run_tests():
         assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
         assert events[-3:] == [success, ('show psbt ur', SIGNED), success], events
 
-        # Larger than the buffer QR codes are shown from: microSD signing goes back to
-        # the success page, and QR signing ends.
-        Scenario.oversized = True
+        # The largest PSBT the UR encoder takes is shown too.
+        largest = ur.MAX_MESSAGE_LEN - 3
+        Scenario.padding = largest - len(SIGNED)
         events.clear()
         Scenario.success = [False]
         assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
-        too_large = ('error', 'PSBT is too large to show as QR codes.')
-        assert events[-3:] == [success, too_large, success], events
+        shown = ('show psbt ur', SIGNED + bytes(Scenario.padding))
+        assert events[-3:] == [success, shown, success], [event[0] for event in events]
 
+        # One byte more, which still fits the buffer QR codes are shown from, and larger
+        # than that buffer: microSD signing goes back to the success page.
+        too_large = ('error', 'PSBT is too large to show as QR codes.')
+        for padding in (Scenario.padding + 1, len(mem.psbt_output)):
+            Scenario.padding = padding
+            events.clear()
+            Scenario.success = [False]
+            assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
+            assert events[-3:] == [success, too_large, success], [event[0] for event in events]
+
+        # QR signing ends.
         events.clear()
         assert await flows.SignPsbtQRFlow().run() is False
         assert events[2:] == [too_large], events
-        Scenario.oversized = False
+        Scenario.padding = 0
 
         # A PSBT that can't be copied ends either flow with an error naming its source.
         Scenario.copy_error = Error.PSBT_INVALID
@@ -220,7 +232,7 @@ async def run_tests():
         for module, name, original in originals:
             setattr(module, name, original)
         Scenario.copy_error = None
-        Scenario.oversized = False
+        Scenario.padding = 0
         Scenario.success = []
 
 

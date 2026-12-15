@@ -75,6 +75,21 @@ Received single-part UR when multi-part reception was already in place""")
         return self.frames
 
 
+def fits_in_ur(data):
+    # Whether a bytes or psbt UR of data fits in the largest message the encoder takes.
+    # Either one is a CBOR byte string: a head of 1 to 5 bytes, then the data.
+    length = len(data)
+    if length < 24:
+        head = 1
+    elif length < 0x100:
+        head = 2
+    elif length < 0x10000:
+        head = 3
+    else:
+        head = 5
+    return head + length <= ur.MAX_MESSAGE_LEN
+
+
 class UR2Encoder(DataEncoder):
     def encode(self, value, max_fragment_len=200):
         """Initialize the encoder using the given UR data value"""

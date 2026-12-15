@@ -247,8 +247,18 @@ class LoadTransactionFlow(Flow):
 
     async def show_qr(self):
         from data_codecs.qr_type import QRType
+        from data_codecs.ur2_codec import fits_in_ur
         from pages import ErrorPage, ShowQRPage
         import microns
+
+        if not fits_in_ur(self.qr_bytes):
+            # It fit its buffer, but the encoder takes less.
+            if self.qr_is_psbt:
+                await ErrorPage(text='PSBT is too large to show as QR codes.').show()
+            else:
+                await ErrorPage(text='Transaction is too large to show as QR codes.').show()
+            self.set_result(False)
+            return
 
         try:
             # The UR is allocated here, where running out of memory can be reported.

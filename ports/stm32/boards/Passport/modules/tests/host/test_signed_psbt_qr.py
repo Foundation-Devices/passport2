@@ -89,8 +89,22 @@ def binary(fd):
 
 
 class Value:
+    # Like foundation.ur.Value: a scanned UR.
     PSBT = 'psbt'
     BYTES = 'bytes'
+
+    def __init__(self, kind, payload):
+        self.kind = kind
+        self.payload = payload
+
+    def ur_type(self):
+        return self.kind
+
+    def unwrap_psbt(self):
+        return self.payload
+
+    def unwrap_bytes(self):
+        return self.payload
 
 
 def load(monkeypatch, name, path):
@@ -111,7 +125,7 @@ def signing(monkeypatch, tmp_path):
     # The flow splits the path at '/'.
     picked = (tmp_path / 'tx.psbt').as_posix()
     signing = types.SimpleNamespace(events=events, mem=mem, encoder=binary, picked=picked, signed=SIGNED,
-                                    saved=tmp_path / 'tx-part.psbt')
+                                    saved=tmp_path / 'tx-part.psbt', scanned=SIGNED)
 
     class Page:
         def __init__(self, event, results):
@@ -156,7 +170,7 @@ def signing(monkeypatch, tmp_path):
             pass
 
         async def run(self):
-            return SIGNED
+            return signing.scanned
 
     class SaveToMicroSDFlow:
         def __init__(self, filename, write_fn=None, data=None, **kwargs):
@@ -195,20 +209,26 @@ def signing(monkeypatch, tmp_path):
         'files': types.SimpleNamespace(securely_blank_file=lambda path: events.append(('blank', path))),
         'psbt_display': types.SimpleNamespace(format_signed_psbt_message=lambda *paths: 'Updated PSBT'),
         'foundation': types.SimpleNamespace(FixedBytesIO=FixedBytesIO, ur=types.SimpleNamespace(
-            Value=Value, new_psbt=lambda data: ('psbt', bytes(data)))),
+            Value=Value, new_psbt=lambda data: ('psbt', bytes(data)), new_bytes=lambda data: ('bytes', bytes(data)),
+            MAX_MESSAGE_LEN=24 * 1024)),
         'passport': types.SimpleNamespace(mem=mem),
         'data_codecs': types.ModuleType('data_codecs'),
         'data_codecs.qr_type': types.SimpleNamespace(QRType=types.SimpleNamespace(QR='QR', UR2='UR2')),
+        'data_codecs.data_encoder': types.SimpleNamespace(DataEncoder=object),
+        'data_codecs.data_decoder': types.SimpleNamespace(DataDecoder=object, DecodeError=Exception),
+        'data_codecs.data_sampler': types.SimpleNamespace(DataSampler=object),
         'utils': types.SimpleNamespace(handle_fatal_error=reraise, spinner_task=spinner_task,
-                                       get_folder_path=lambda folder: folder, Base64Writer=Base64Writer),
+                                       get_folder_path=lambda folder: folder, HexWriter=HexWriter,
+                                       Base64Writer=Base64Writer),
         'views': types.ModuleType('views'),
         'views.view': types.SimpleNamespace(View=object),
         'ubinascii': binascii,
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)
-    # The QR code capacity is the view's own.
+    # The QR code capacity is the view's own, and the UR message limit the codec's.
     load(monkeypatch, 'views.qrcode', 'views/qrcode.py')
+    load(monkeypatch, 'data_codecs.ur2_codec', 'data_codecs/ur2_codec.py')
 
     flows = types.ModuleType('flows')
     monkeypatch.setitem(sys.modules, 'flows', flows)
@@ -315,3 +335,51 @@ def test_qr_signing_offers_microsd_for_a_psbt_too_large_for_one_qr_code(signing,
     # Its right micron ends signing there.
     assert signing.run(signing.flows.SignPsbtQRFlow) is False
     assert signing.events == [TOO_LARGE]
+
+
+# 317 bytes isn't a multiple of 3, so base64 ends with bytes its encoder only writes as it closes.
+@pytest.mark.parametrize('kind, encoder, payload, text', [
+    (Value.PSBT, binary, lambda data: data, hex_text),
+    (Value.BYTES, binary, lambda data: data, hex_text),
+    (Value.BYTES, HexWriter, hex_text, hex_text),
+    (Value.BYTES, Base64Writer, base64_text, base64_text),
+], ids=['psbt', 'bytes-binary', 'bytes-hex', 'bytes-base64'])
+def test_qr_signing_answers_a_ur_with_the_whole_signed_psbt_as_it_was_scanned(signing, kind, encoder, payload, text):
+    # The UR carries the PSBT in the encoding it came in, and the microSD file holds it
+    # as text once: decoding the file once gives the signed PSBT.
+    signing.encoder = encoder
+    signing.signed = psbt(317)
+    signing.scanned = Value(kind, payload(psbt(300)))
+    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
+
+    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[False], success=[True]) is True
+    assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark'),
+                              ('save', 'QR-part.psbt'), success]
+    assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signing.signed)
+
+
+# The UR encoder takes a message of 24 KiB, the PSBT as a CBOR byte string after a 3-byte
+# head. The largest replies that fit, then the first that don't: 24,573 bytes in binary,
+# 12,286 in hex and 18,429 in base64. One that doesn't fit goes to microSD as text, whole.
+@pytest.mark.parametrize('kind, encoder, payload, text, signed, fits', [
+    (Value.PSBT, binary, lambda data: data, hex_text, 24573, True),
+    (Value.PSBT, binary, lambda data: data, hex_text, 24574, False),
+    (Value.BYTES, HexWriter, hex_text, hex_text, 12286, True),
+    (Value.BYTES, HexWriter, hex_text, hex_text, 12287, False),
+    (Value.BYTES, Base64Writer, base64_text, base64_text, 18429, True),
+    (Value.BYTES, Base64Writer, base64_text, base64_text, 18430, False),
+], ids=['psbt-fits', 'psbt-too-large', 'hex-fits', 'hex-too-large', 'base64-fits', 'base64-too-large'])
+def test_qr_signing_offers_microsd_for_a_ur_too_large_to_encode(signing, kind, encoder, payload, text, signed, fits):
+    signing.mem.psbt_output = bytearray(26 * 1024)
+    signing.encoder = encoder
+    signing.signed = psbt(signed)
+    signing.scanned = Value(kind, payload(psbt(300)))
+    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
+
+    if fits:
+        assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True]) is True
+        assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark')]
+    else:
+        assert signing.run(signing.flows.SignPsbtQRFlow, success=[True], error=[False]) is True
+        assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), success]
+        assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signing.signed)

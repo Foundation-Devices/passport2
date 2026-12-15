@@ -100,12 +100,17 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
 
     async def show_qr(self):
         from data_codecs.qr_type import QRType
+        from data_codecs.ur2_codec import fits_in_ur
         from foundation import ur
         from pages import ErrorPage, ShowQRPage
         import microns
 
         # A psbt UR holds the PSBT in binary, whatever the file's encoding.
         signed_bytes = await self.serialize_for_qr(lambda fd: fd)
+        if signed_bytes is not None and not fits_in_ur(signed_bytes):
+            # It fit its buffer, but the encoder takes less.
+            await ErrorPage(text='PSBT is too large to show as QR codes.').show()
+            signed_bytes = None
         shown = False
         if signed_bytes is not None:
             try:
