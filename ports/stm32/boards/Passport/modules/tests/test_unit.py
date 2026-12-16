@@ -168,6 +168,10 @@ def test_recolor_wrap(test):
     assert test('recolor_wrap.py') == b'OK'
 
 
+def test_address_layout(test):
+    assert test('address_layout.py') == b'OK'
+
+
 def test_op_return_rendering(test):
     assert test('op_return_rendering.py') == b'OK'
 

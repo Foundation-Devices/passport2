@@ -667,6 +667,7 @@ class VerifyWalletPolicyRequestFlow(Flow):
     async def confirm(self):
         import microns
         from pages import LongQuestionPage
+        from public_constants import MARGIN_FOR_ADDRESSES
         from styles.colors import HIGHLIGHT_TEXT_HEX
         from utils import recolor, stylize_address
         branch = 'Receive' if self.request['branch'] == 0 else 'Change'
@@ -676,7 +677,7 @@ class VerifyWalletPolicyRequestFlow(Flow):
             stylize_address(self.address))
         result = await LongQuestionPage(
             card_header={'title': 'Verify Liana Address'}, text=text,
-            left_micron=microns.Back).show()
+            left_micron=microns.Back, margins=MARGIN_FOR_ADDRESSES).show()
         if result:
             self.goto(self.show_response)
         else:
