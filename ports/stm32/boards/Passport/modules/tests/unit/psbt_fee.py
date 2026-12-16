@@ -16,6 +16,8 @@ from public_constants import (
     PSBT_IN_WITNESS_UTXO,
 )
 from serializations import CTxOut, hash160, ser_compact_size
+from styles.colors import HIGHLIGHT_TEXT_HEX, TEXT_GREY_HEX
+from utils import recolor
 
 
 P2WPKH_SCRIPT = b'\x00\x14' + (b'\x11' * 20)
@@ -293,6 +295,8 @@ assert fee_warnings(3000, 1000, change=True) == [('Big Fee', 'Fee is 66.7% of to
 
 
 class MockChain:
+    ctype_sats = 'sats'
+
     def render_value(self, value):
         return str(value), 'sats'
 
@@ -310,8 +314,8 @@ assert '4000 sats' not in review
 assert '5000 sats' not in review
 
 review = SignPsbtCommonFlow.render_fee(MockFlow(verified_fee_psbt))
-assert '4000 sats' in review
 # The total is the 1000 sats sent plus the fee.
-assert '5000 sats' in review
+assert review == [recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), ('ICON_SATS', TEXT_GREY_HEX, '4000'),
+                  '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Total'), ('ICON_SATS', TEXT_GREY_HEX, '5000')]
 
 return_value.write(b'OK')
