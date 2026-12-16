@@ -192,8 +192,6 @@ class ConnectWalletFlow(Flow):
 
         self.infer_wallet_info()
 
-        # NOTE: Nothing uses this option at the moment, but leaving it here in case we need it for a
-        #       new wallet later.
         if self.sw_wallet.get('select_addr_type', False):
             self.goto(self.choose_addr_type, save_curr=save_curr)
         else:

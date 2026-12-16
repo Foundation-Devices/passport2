@@ -42,10 +42,15 @@ Wallet operates on blockchain: {nb}
 
 ## Bitcoin Core RPC
 
-The following command can be entered after opening Window -> Console
-in Bitcoin Core, or using bitcoin-cli:
+First create a watch-only wallet: File -> Create Wallet in Bitcoin Core,
+with Disable Private Keys and Make Blank Wallet ticked, or using bitcoin-cli:
 
-importmulti '{payload}'
+createwallet "<name>" true true
+
+Then enter the following command after opening Window -> Console in
+Bitcoin Core and selecting that wallet, or using bitcoin-cli -rpcwallet=<name>:
+
+importdescriptors '{payload}'
 
 ## Resulting Addresses (first 3)
 
@@ -59,7 +64,7 @@ importmulti '{payload}'
 
 
 def generate_bitcoin_core_wallet(addr_type, example_addrs, acct_num):
-    # Generate the data for an RPC command to import keys into Bitcoin Core
+    # Generate the data for Bitcoin Core's importdescriptors command
     # - yields dicts for json purposes
     from descriptor import append_checksum
 
@@ -96,13 +101,13 @@ def generate_bitcoin_core_wallet(addr_type, example_addrs, acct_num):
             xpub=xpub,
             change=(1 if internal else 0))
 
+        # Active descriptors are the ones the wallet hands out receive and change addresses from.
         yield {
             'desc': append_checksum(desc),
+            'active': True,
             'range': [0, 1000],
             'timestamp': 'now',
-            'internal': internal,
-            'keypool': True,
-            'watchonly': True
+            'internal': internal
         }
 
 
@@ -118,6 +123,6 @@ BitcoinCoreWallet = {
         {'id': 'microsd', 'label': 'microSD', 'filename_pattern': '{xfp}-bitcoin-core.txt', 'ext': '.txt',
          'filename_pattern_multisig': '{xfp}-bitcoin-core-multisig.json'}
     ],
-    # 'select_addr_type': True,
-    # 'addr_options': [AF_P2WPKH, AF_P2TR]
+    'select_addr_type': True,
+    'addr_options': [AF_P2WPKH, AF_P2TR]
 }
