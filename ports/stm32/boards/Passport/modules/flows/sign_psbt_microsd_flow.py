@@ -119,6 +119,7 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
             try:
                 shown = await ShowQRPage(qr_type=QRType.UR2,
                                          qr_data=ur.new_psbt(signed_bytes),
+                                         statusbar={'title': 'SIGNED'},
                                          right_micron=microns.Checkmark).show()
             except MemoryError as e:
                 await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()

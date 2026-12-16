@@ -19,6 +19,10 @@ import pytest
 MODULES = Path(__file__).resolve().parents[2]
 SIGNED = b'psbt\xff' + bytes(range(64))
 TOO_LARGE = ('error', 'PSBT is too large to show as QR codes.')
+# The page after signing, by its first line: once the PSBT is saved to microSD, and before
+# QR signing ends without saving it.
+SAVED = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Updated PSBT')
+FINISH = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Did your wallet scan the signed transaction?')
 
 
 class SignedPsbt:
@@ -138,11 +142,13 @@ def signing(monkeypatch, tmp_path):
 
     class LongTextPage(Page):
         def __init__(self, text, card_header, left_micron, right_micron, **kwargs):
-            super().__init__(('success', card_header['title'], left_micron, right_micron), results['success'])
+            super().__init__(('success', card_header['title'], left_micron, right_micron, text.split('\n')[0]),
+                             results['success'])
 
     class ShowQRPage(Page):
-        def __init__(self, qr_type, qr_data, right_micron, left_micron='Back'):
-            super().__init__(('qr', qr_type, qr_data, left_micron, right_micron), results['qr'])
+        def __init__(self, qr_type, qr_data, right_micron, left_micron='Back', statusbar=None):
+            super().__init__(('qr', qr_type, qr_data, left_micron, right_micron, (statusbar or {}).get('title')),
+                             results['qr'])
 
     class ErrorPage(Page):
         # Its right micron unless scripted.
@@ -270,9 +276,8 @@ def test_microsd_signing_shows_the_signed_psbt_as_a_psbt_ur(signing, encoder, sa
 
     assert isinstance(result, SignedPsbt)
     assert signing.saved.read_bytes() == saved
-    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
-    qr = ('qr', 'UR2', ('psbt', SIGNED), 'Back', 'Checkmark')
-    assert signing.events == [('save', 'tx-part.psbt'), ('blank', signing.picked), success, qr, success, qr]
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'Back', 'Checkmark', 'SIGNED')
+    assert signing.events == [('save', 'tx-part.psbt'), ('blank', signing.picked), SAVED, qr, SAVED, qr]
 
 
 def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
@@ -281,8 +286,7 @@ def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
 
     assert isinstance(result, SignedPsbt)
     assert signing.saved.read_bytes() == SIGNED
-    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
-    assert signing.events[-3:] == [success, TOO_LARGE, success]
+    assert signing.events[-3:] == [SAVED, TOO_LARGE, SAVED]
 
 
 def test_qr_signing_reports_a_psbt_too_large_for_qr_codes(signing):
@@ -316,8 +320,26 @@ def test_qr_signing_answers_a_plain_qr_code_with_the_signed_psbt_as_it_was_scann
     signing.encoder = encoder
     signing.signed = signed
 
-    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True]) is True
-    assert signing.events == [('qr', 'QR', text(signed).decode(), 'MicroSD', 'Checkmark')]
+    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True], success=[True]) is True
+    assert signing.events == [('qr', 'QR', text(signed).decode(), 'MicroSD', 'Checkmark', 'SIGNED'), FINISH]
+
+
+def test_qr_signing_asks_before_it_ends_and_can_show_the_qr_codes_again(signing):
+    # The signed PSBT is only in memory: a checkmark pressed by mistake mustn't lose it.
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'MicroSD', 'Checkmark', 'SIGNED')
+    signing.scanned = Value(Value.PSBT, SIGNED)
+
+    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True, True], success=[False, True]) is True
+    assert signing.events == [qr, FINISH, qr, FINISH]
+
+
+def test_qr_signing_saved_to_microsd_ends_without_asking(signing):
+    # Shown again after it was saved, its checkmark ends signing: the file keeps it.
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'MicroSD', 'Checkmark', 'SIGNED')
+    signing.scanned = Value(Value.PSBT, SIGNED)
+
+    assert signing.run(signing.flows.SignPsbtQRFlow, qr=[False, True], success=[False]) is True
+    assert signing.events == [qr, ('save', 'QR-part.psbt'), SAVED, qr]
 
 
 @pytest.mark.parametrize('encoder, signed, text', [
@@ -328,10 +350,9 @@ def test_qr_signing_answers_a_plain_qr_code_with_the_signed_psbt_as_it_was_scann
 def test_qr_signing_offers_microsd_for_a_psbt_too_large_for_one_qr_code(signing, encoder, signed, text):
     signing.encoder = encoder
     signing.signed = signed
-    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
 
     assert signing.run(signing.flows.SignPsbtQRFlow, success=[True], error=[False]) is True
-    assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), success]
+    assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), SAVED]
     assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signed)
 
     # Its right micron ends signing there.
@@ -352,11 +373,10 @@ def test_qr_signing_answers_a_ur_with_the_whole_signed_psbt_as_it_was_scanned(si
     signing.encoder = encoder
     signing.signed = psbt(317)
     signing.scanned = Value(kind, payload(psbt(300)))
-    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
 
     assert signing.run(signing.flows.SignPsbtQRFlow, qr=[False], success=[True]) is True
-    assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark'),
-                              ('save', 'QR-part.psbt'), success]
+    assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark', 'SIGNED'),
+                              ('save', 'QR-part.psbt'), SAVED]
     assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signing.signed)
 
 
@@ -376,12 +396,12 @@ def test_qr_signing_offers_microsd_for_a_ur_too_large_to_encode(signing, kind, e
     signing.encoder = encoder
     signing.signed = psbt(signed)
     signing.scanned = Value(kind, payload(psbt(300)))
-    success = ('success', 'Signature added', 'ScanQR', 'Checkmark')
 
     if fits:
-        assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True]) is True
-        assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark')]
+        assert signing.run(signing.flows.SignPsbtQRFlow, qr=[True], success=[True]) is True
+        assert signing.events == [('qr', 'UR2', (kind, payload(signing.signed)), 'MicroSD', 'Checkmark', 'SIGNED'),
+                                  FINISH]
     else:
         assert signing.run(signing.flows.SignPsbtQRFlow, success=[True], error=[False]) is True
-        assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), success]
+        assert signing.events == [TOO_LARGE, ('save', 'QR-part.psbt'), SAVED]
         assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signing.signed)

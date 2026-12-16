@@ -42,8 +42,10 @@ class Scenario:
     complete = False
     # Zeros written after the signed PSBT, to make it larger.
     padding = 0
-    # What the success page returns, in turn; then the checkmark.
+    # What the success page and the QR codes return, in turn; then the checkmark, or for
+    # the QR codes their left micron.
     success = []
+    qr = []
 
 
 async def mock_spinner_task(text, task, args=()):
@@ -89,15 +91,16 @@ class MockSaveToMicroSDFlow:
 
 
 class MockShowQRPage:
-    def __init__(self, qr_type, qr_data, **kwargs):
+    def __init__(self, qr_type, qr_data, statusbar=None, **kwargs):
+        title = (statusbar or {}).get('title')
         if qr_type == QRType.UR2:
-            events.append(('show psbt ur', bytes(qr_data.unwrap_psbt())))
+            events.append(('show psbt ur', bytes(qr_data.unwrap_psbt()), title))
         else:
-            events.append(('show qr', qr_data))
+            events.append(('show qr', qr_data, title))
 
     async def show(self):
         # Left: save to microSD as well, or back to the success page.
-        return False
+        return Scenario.qr.pop(0) if Scenario.qr else False
 
 
 class MockLongTextPage:
@@ -197,7 +200,7 @@ async def run_tests():
             assert events == [
                 ('copy', tasks.copy_psbt_to_external_flash_task, b'70736274ff00', TXN_INPUT_OFFSET),
                 ('sign', len(SIGNED)),
-                ('show qr', hexlify(SIGNED).decode()),
+                ('show qr', hexlify(SIGNED).decode(), 'SIGNED'),
                 ('save', filename, folder),
                 ('success', 'Signature added', microns.ScanQR),
             ], events
@@ -224,7 +227,17 @@ async def run_tests():
         events.clear()
         Scenario.success = [False]
         assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
-        assert events[-3:] == [success, ('show psbt ur', SIGNED), success], events
+        assert events[-3:] == [success, ('show psbt ur', SIGNED, 'SIGNED'), success], events
+
+        # QR signing asks before it ends, because the signed PSBT is only in memory: it
+        # shows the QR codes again, or ends.
+        events.clear()
+        Scenario.complete = False
+        Scenario.qr = [True, True]
+        Scenario.success = [False, True]
+        assert await flows.SignPsbtQRFlow().run() is True
+        qr = ('show qr', hexlify(SIGNED).decode(), 'SIGNED')
+        assert events[2:] == [qr, success, qr, success], events
 
         # The largest PSBT the UR encoder takes is shown too.
         largest = ur.MAX_MESSAGE_LEN - 3
@@ -232,7 +245,7 @@ async def run_tests():
         events.clear()
         Scenario.success = [False]
         assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
-        shown = ('show psbt ur', SIGNED + bytes(Scenario.padding))
+        shown = ('show psbt ur', SIGNED + bytes(Scenario.padding), 'SIGNED')
         assert events[-3:] == [success, shown, success], [event[0] for event in events]
 
         # One byte more, which still fits the buffer QR codes are shown from, and larger
@@ -297,6 +310,7 @@ async def run_tests():
                 os.remove(path)
             except OSError:
                 pass
+        Scenario.qr = []
 
 
 asyncio.run(run_tests())
