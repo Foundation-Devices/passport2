@@ -152,6 +152,11 @@ def supply_chain_challenge(challenge, response):
     return True
 
 
+# The simulator's microSD is a host folder, so files get the host's time.
+def set_file_time(seconds):
+    pass
+
+
 class SettingsFlash:
     def __init__(self):
         pass

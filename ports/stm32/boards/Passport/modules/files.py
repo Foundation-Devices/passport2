@@ -202,6 +202,25 @@ class CardSlot:
         return fname, basename + ext
 
 
+class SameTimeAs:
+    # Passport has no clock, so every file it writes gets one fixed date. Files
+    # written inside this get the time of the file at path instead.
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        try:
+            passport.set_file_time(os.stat(self.path)[8])
+        except OSError:
+            # Missing if the card was swapped: the fixed date stays.
+            pass
+        return self
+
+    def __exit__(self, *a):
+        passport.set_file_time(None)
+        return False
+
+
 def securely_blank_file(full_path):
     # input PSBT file no longer required; so delete it
     # - blank with zeros

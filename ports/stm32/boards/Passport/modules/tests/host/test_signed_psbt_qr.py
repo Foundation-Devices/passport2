@@ -5,6 +5,7 @@
 
 import asyncio
 import binascii
+import contextlib
 import errno
 import importlib.util
 import io
@@ -206,7 +207,8 @@ def signing(monkeypatch, tmp_path):
         'lvgl': types.SimpleNamespace(LARGE_ICON_SUCCESS=None),
         'styles': types.ModuleType('styles'),
         'styles.colors': types.SimpleNamespace(DEFAULT_LARGE_ICON_COLOR=None, WHITE=None, BLACK=None),
-        'files': types.SimpleNamespace(securely_blank_file=lambda path: events.append(('blank', path))),
+        'files': types.SimpleNamespace(securely_blank_file=lambda path: events.append(('blank', path)),
+                                       SameTimeAs=lambda path: contextlib.nullcontext()),
         'psbt_display': types.SimpleNamespace(format_signed_psbt_message=lambda *paths: 'Updated PSBT'),
         'foundation': types.SimpleNamespace(FixedBytesIO=FixedBytesIO, ur=types.SimpleNamespace(
             Value=Value, new_psbt=lambda data: ('psbt', bytes(data)), new_bytes=lambda data: ('bytes', bytes(data)),
