@@ -39,9 +39,10 @@ class Flow:
 
 class FilePickerFlow:
     result = None
+    kwargs = None
 
-    def __init__(self, **_kwargs):
-        pass
+    def __init__(self, **kwargs):
+        type(self).kwargs = kwargs
 
     async def run(self):
         return type(self).result
@@ -96,12 +97,22 @@ class SuccessPage(FakePage):
     pass
 
 
-def load_flow(monkeypatch, is_color, spinner_error=None):
+class CardMissingError(RuntimeError):
+    pass
+
+
+class Card:
+    # Where get_backup_picker_path() opens the picker, or None with no card.
+    picker_path = '/backups'
+
+
+def load_flow(monkeypatch, is_color, spinner_error=None, picker_path='/backups'):
     for page in (BackupCodePage, ErrorPage, InsertMicroSDPage, LongSuccessPage, SuccessPage,
                  RecoveryModeChooserPage, PredictiveTextInputPage, QuestionPage):
         page.shown = []
         page.result = None
     FilePickerFlow.result = None
+    FilePickerFlow.kwargs = None
 
     constants = types.ModuleType('constants')
     constants.TOTAL_BACKUP_CODE_DIGITS = 20
@@ -128,6 +139,30 @@ def load_flow(monkeypatch, is_color, spinner_error=None):
     utils = types.ModuleType('utils')
     utils.get_backup_code_as_password = lambda digits: ''.join(str(digit) for digit in digits)
     utils.get_backups_folder_path = lambda: '/backups'
+    Card.picker_path = picker_path
+
+    def get_backup_picker_path():
+        if Card.picker_path is None:
+            raise CardMissingError()
+        return Card.picker_path
+
+    def bind(instance, func):
+        async def method():
+            return await func(instance)
+        setattr(instance, func.__name__, method)
+
+    async def show_card_missing(flow):
+        # As utils.show_card_missing: retrying goes back to the state that found no card.
+        if await InsertMicroSDPage().show():
+            flow.back()
+        else:
+            flow.set_result(False if flow.return_bool else None)
+
+    utils.get_backup_picker_path = get_backup_picker_path
+    utils.bind = bind
+    utils.show_card_missing = show_card_missing
+    files = types.ModuleType('files')
+    files.CardMissingError = CardMissingError
 
     async def spinner_task(title, task, args):
         spinner_calls.append((title, task, args))
@@ -149,6 +184,7 @@ def load_flow(monkeypatch, is_color, spinner_error=None):
     monkeypatch.setitem(sys.modules, 'flows', flows)
     monkeypatch.setitem(sys.modules, 'pages', pages)
     monkeypatch.setitem(sys.modules, 'utils', utils)
+    monkeypatch.setitem(sys.modules, 'files', files)
     monkeypatch.setitem(sys.modules, 'tasks', tasks)
     monkeypatch.setitem(sys.modules, 'microns', microns)
     monkeypatch.setitem(sys.modules, 'passport', passport)
@@ -180,6 +216,50 @@ def test_selected_file_routes_through_backup_code_before_verification(monkeypatc
     assert flow.backup_code == digits
     assert flow.decryption_password == ''.join(str(digit) for digit in digits)
     assert flow.state == flow.do_verify
+
+
+@pytest.mark.parametrize('picker_path', (
+    '/sd',  # Backups at the card's root
+    '/backups',
+))
+def test_picker_starts_where_the_backups_are(monkeypatch, picker_path):
+    flow, _spinner_calls, _task = load_flow(monkeypatch, is_color=True, picker_path=picker_path)
+
+    run(flow.state())
+
+    assert FilePickerFlow.kwargs == {'initial_path': picker_path, 'suffix': '.7z', 'show_folders': True}
+    assert flow.result is False
+
+
+def test_card_inserted_after_start_opens_the_picker_where_the_backups_are(monkeypatch):
+    flow, _spinner_calls, _task = load_flow(monkeypatch, is_color=True, picker_path=None)
+
+    run(flow.state())
+    assert flow.state == flow.show_card_missing
+    assert FilePickerFlow.kwargs is None
+
+    # The card goes in with a backup at its root.
+    InsertMicroSDPage.result = True
+    Card.picker_path = '/sd'
+    run(flow.state())
+    assert flow.state == flow.choose_file
+
+    FilePickerFlow.result = ('backup.7z', '/sd/backup.7z', False)
+    run(flow.state())
+    assert FilePickerFlow.kwargs == {'initial_path': '/sd', 'suffix': '.7z', 'show_folders': True}
+    assert flow.backup_file_path == '/sd/backup.7z'
+    assert flow.state == flow.select_recovery_mode
+
+
+def test_no_card_cancel_exits(monkeypatch):
+    flow, _spinner_calls, _task = load_flow(monkeypatch, is_color=True, picker_path=None)
+
+    run(flow.state())
+    InsertMicroSDPage.result = False
+    run(flow.state())
+
+    assert FilePickerFlow.kwargs is None
+    assert flow.result is False
 
 
 def test_selecting_folder_does_not_advance_to_code_entry(monkeypatch):
