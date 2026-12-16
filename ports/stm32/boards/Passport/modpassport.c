@@ -303,6 +303,9 @@ STATIC mp_obj_t mod_passport_verify_update_signatures(mp_obj_t header, mp_obj_t 
 STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_passport_verify_update_signatures_obj,
                                  mod_passport_verify_update_signatures);
 
+// In file-time.c: ff.h's WORD clashes with sha256.h's.
+MP_DECLARE_CONST_FUN_OBJ_1(mod_passport_set_file_time_obj);
+
 STATIC const mp_rom_map_elem_t passport_module_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_passport)},
     {MP_ROM_QSTR(MP_QSTR_InvalidFirmwareUpdate), MP_ROM_PTR(&mp_type_InvalidFirmwareUpdate)},
@@ -315,6 +318,7 @@ STATIC const mp_rom_map_elem_t passport_module_globals_table[] = {
      MP_ROM_PTR(&mod_passport_verify_update_header_obj)},
     {MP_ROM_QSTR(MP_QSTR_verify_update_signatures),
      MP_ROM_PTR(&mod_passport_verify_update_signatures_obj)},
+    {MP_ROM_QSTR(MP_QSTR_set_file_time), MP_ROM_PTR(&mod_passport_set_file_time_obj)},
 #ifdef SCREEN_MODE_COLOR
     {MP_ROM_QSTR(MP_QSTR_IS_COLOR), MP_ROM_TRUE},
 #else

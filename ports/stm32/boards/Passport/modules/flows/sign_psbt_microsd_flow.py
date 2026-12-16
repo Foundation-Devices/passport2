@@ -72,17 +72,20 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
         self.goto(self.show_success)
 
     def write_psbt_fn(self, filename):
+        from files import SameTimeAs
+
         # Attempt to write-out the transaction
-        with self.output_encoder(open(filename, 'wb')) as fd:
+        with SameTimeAs(self.file_path), self.output_encoder(open(filename, 'wb')) as fd:
             # save as updated PSBT
             self.psbt.serialize(fd)
         self.out_fn = filename
 
     def write_final_fn(self, filename):
+        from files import SameTimeAs
         from utils import HexWriter
 
         # write out as hex too, if it's final
-        with HexWriter(open(filename, 'w+t')) as fd:
+        with SameTimeAs(self.file_path), HexWriter(open(filename, 'w+t')) as fd:
             # save transaction, in hex
             self.txid = self.psbt.finalize(fd)
         self.out2_fn = filename

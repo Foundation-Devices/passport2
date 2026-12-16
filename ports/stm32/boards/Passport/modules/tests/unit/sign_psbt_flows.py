@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Drive signing with QR codes and with microSD from start to finish, with the pages,
-# the copy to flash and the review replaced: what each flow copies, how it names the
-# signed PSBT, how it shows it as QR codes, and what it returns.
+# the copy to flash and the review replaced: what each flow copies, how it names and
+# dates the signed PSBT, how it shows it as QR codes, and what it returns.
 
 import flows
 import microns
+import os
 import pages
+import passport
 import tasks
 import utils
 import uasyncio as asyncio
@@ -126,6 +128,39 @@ def mock_get_folder_path(folder):
     return '/sd/' + folder
 
 
+def mock_set_file_time(seconds):
+    events.append(('time', seconds))
+
+
+class WrittenPsbt:
+    def serialize(self, fd):
+        events.append(('write',))
+        fd.write(SIGNED)
+
+    def finalize(self, fd):
+        events.append(('write',))
+        fd.write(SIGNED)
+        return 'txid'
+
+
+class RecordedFile:
+    def __init__(self, fd):
+        self.fd = fd
+
+    def __enter__(self):
+        events.append(('open',))
+        return self.fd.__enter__()
+
+    def __exit__(self, *a):
+        result = self.fd.__exit__(*a)
+        events.append(('close',))
+        return result
+
+
+PICKED = '/tmp/sign_psbt_flows_picked.psbt'
+WRITTEN = '/tmp/sign_psbt_flows_written.psbt'
+
+
 async def run_tests():
     import files
 
@@ -140,6 +175,7 @@ async def run_tests():
         (pages, 'LongTextPage', MockLongTextPage),
         (pages, 'ErrorPage', MockErrorPage),
         (files, 'securely_blank_file', mock_securely_blank_file),
+        (passport, 'set_file_time', mock_set_file_time),
         (flow_module, 'handle_fatal_error', reraise),
     ]
     if hasattr(sign_psbt_microsd_flow, 'LongTextPage'):
@@ -227,6 +263,28 @@ async def run_tests():
         assert await flows.SignPsbtQRFlow().run() is False
         assert events[1:] == [('error', 'PSBT too large')], events
 
+        # The signed PSBT and the final transaction get the time of the PSBT they came
+        # from, set before the file is created and kept until it's closed.
+        with open(PICKED, 'wb') as fd:
+            fd.write(b'psbt')
+        picked_time = os.stat(PICKED)[8]
+        flow = flows.SignPsbtMicroSDFlow()
+        flow.file_path = PICKED
+        flow.psbt = WrittenPsbt()
+        flow.output_encoder = RecordedFile
+        events.clear()
+        flow.write_psbt_fn(WRITTEN)
+        assert events == [('time', picked_time), ('open',), ('write',), ('close',), ('time', None)], events
+        events.clear()
+        flow.write_final_fn(WRITTEN)
+        assert events == [('time', picked_time), ('write',), ('time', None)], events
+
+        # With the PSBT gone, as when the card was swapped, the file keeps the fixed date.
+        os.remove(PICKED)
+        events.clear()
+        flow.write_psbt_fn(WRITTEN)
+        assert events == [('open',), ('write',), ('close',), ('time', None)], events
+
         return_value.write(b'OK')
     finally:
         for module, name, original in originals:
@@ -234,6 +292,11 @@ async def run_tests():
         Scenario.copy_error = None
         Scenario.padding = 0
         Scenario.success = []
+        for path in (PICKED, WRITTEN):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 asyncio.run(run_tests())
