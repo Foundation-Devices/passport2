@@ -36,6 +36,10 @@ def test_spi_flash(test):
     assert test('spi_flash.py') == b'OK'
 
 
+def test_simulator_hardware(test):
+    assert test('simulator_hardware.py') == b'OK'
+
+
 def test_backup_verification(test):
     assert test('backup_verification.py') == b'OK'
 
