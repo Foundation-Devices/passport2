@@ -19,6 +19,7 @@
 
 #ifdef SCREEN_MODE_COLOR
 #include "lcd-st7789.h"
+#include "te-sync.h"
 #endif
 
 #include "framebuffer.h"
@@ -52,6 +53,20 @@ static lv_disp_drv_t      _small_lcd_disp_drv;
 static lv_disp_draw_buf_t _small_lcd_draw_buf;
 
 static lv_disp_t* _lcd_disp;
+
+static bool _te_read(void) {
+    return mp_hal_pin_read(MICROPY_HW_LCD_TE_PIN);
+}
+
+static uint32_t _te_now_us(void) {
+    return mp_hal_ticks_us();
+}
+
+static te_sync_t _te_sync = {.read = _te_read, .now_us = _te_now_us};
+
+// LVGL can flush a refresh in several areas, and an area bigger than its buffer in parts.
+static bool _mid_refresh;
+static bool _mid_area;
 #endif  // SCREEN_MODE_COLOR
 
 #ifdef SCREEN_MODE_MONO
@@ -90,6 +105,10 @@ void framebuffer_init() {
     lv_disp_draw_buf_init(&_big_lcd_draw_buf, &_shared_framebuffer, NULL, LCD_BIG_FRAMEBUFFER_PIXELS);
     lv_disp_draw_buf_init(&_small_lcd_draw_buf, &_shared_framebuffer[CAMERA_FRAMEBUFFER_SIZE], NULL,
                           LCD_SMALL_FRAMEBUFFER_PIXELS);
+
+    te_sync_init(&_te_sync);
+    _mid_refresh = false;
+    _mid_area    = false;
 #endif  // SCREEN_MODE_COLOR
 
 #ifdef SCREEN_MODE_MONO
@@ -183,9 +202,15 @@ static void _lcd_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_
     PASSPORT_KEYPAD_END_ATOMIC_SECTION(state);
 #endif  // SCREEN_MODE_MONO
 #ifdef SCREEN_MODE_COLOR
-    // DISABLE BECAUSE THIS CAUSES A LOCKUP ON THE TEST FIXTURE, WHICH DOESN'T CONNECT THE TE PIN
-    // while (mp_hal_pin_read(MICROPY_HW_LCD_TE_PIN)) {}
+    // The parts of an area must show in the same frame: the first is timed as if the
+    // area ran to the bottom of the screen, and the rest follow straight on.
+    if (!_mid_area) {
+        uint16_t rows = disp_drv->draw_buf->last_part ? h : LCD_VER_RES - area->y1;
+        te_sync_wait(&_te_sync, area->y1, rows, w, !_mid_refresh);
+    }
     lcd_update_rect(area->x1, area->y1, w, h, (uint8_t*)color_p);
+    _mid_area    = !disp_drv->draw_buf->last_part;
+    _mid_refresh = !lv_disp_flush_is_last(disp_drv);
 #endif  // SCREEN_MODE_COLOR
     lv_disp_flush_ready(disp_drv);
 }
