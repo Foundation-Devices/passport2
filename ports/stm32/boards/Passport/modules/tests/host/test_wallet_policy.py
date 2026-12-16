@@ -38,6 +38,8 @@ from policy_transport import (bounded_transport_read,  # noqa: E402
 XPUB = ('xpub6Br37sWxruYfT8ASpCjVHKGwgdnYFEn98DwiN76i2oyY6fgH1LAPmmDcF46x'
         'jxJr22gw4jmVjTE2E3URMnRPEPYyo1zoPSUba563ESMXCeb')
 KEY_INFO = "[6738736c/84'/0'/0']" + XPUB
+# Another seed's key, with its own fingerprint.
+RECOVERY_KEY_INFO = "[0c1d2e3f/84'/0'/0']" + XPUB.replace(XPUB[-1], '1')
 PUBKEY = bytes.fromhex(
     '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f')
 
@@ -115,7 +117,7 @@ def make_policy(name='Recovery'):
         name,
         'BTC',
         'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older(65535))))',
-        (KEY_INFO, KEY_INFO.replace(XPUB[-1], '1')),
+        (KEY_INFO, RECOVERY_KEY_INFO),
         (0,),
     )
 
@@ -191,7 +193,7 @@ def test_full_descriptor_converter_rejects_non_bip388_derivation(descriptor):
 
 def test_policy_id_is_stable_across_rename_but_contents_are_validated():
     policy = make_policy()
-    assert policy.policy_id == '938faed5cd17836ad2a5642d2227e304bc93aa2fb98f16f5e5c3932c49995323'
+    assert policy.policy_id == '570efdc3033926845d0019220f6cb4a8c121f1b51993abddb0d86859bab8721e'
     renamed = policy.rename('Inheritance')
     assert renamed.policy_id == policy.policy_id
     record = policy.serialize()
@@ -494,6 +496,39 @@ def test_policy_transport_round_trip_rediscovers_owned_key():
         lambda path: OwnedNode(XPUB))
     assert decoded.policy_id == policy.policy_id
     assert decoded.name == policy.name
+    assert decoded.owned_key_indexes == (0,)
+
+
+@pytest.mark.parametrize('owned', (0, 1))
+@pytest.mark.parametrize('transport', ('json', 'descriptor'))
+def test_policy_import_rejects_another_key_claiming_passports_fingerprint(owned, transport):
+    # Another seed's xpub under Passport's fingerprint: the review would show it
+    # as a second Passport key.
+    impostor = RECOVERY_KEY_INFO.replace('0c1d2e3f', '6738736c')
+    keys = (KEY_INFO, impostor) if owned == 0 else (impostor, KEY_INFO)
+    policy = MiniscriptPolicy(
+        'Inheritance', 'BTC', 'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older(65535))))',
+        keys, (owned,))
+    data = encode_policy_transport(policy) if transport == 'json' else policy.full_descriptor()
+    with pytest.raises(PolicyMismatchError, match="claims this Passport's fingerprint"):
+        decode_policy_transport(
+            data, DerivationChain(),
+            int.from_bytes(bytes.fromhex('6738736c'), 'little'),
+            lambda path: OwnedNode(XPUB))
+
+
+def test_policy_import_allows_other_keys_to_share_a_fingerprint():
+    # Liana 1.x gave a signer used in two spending paths one xpub per path.
+    second_account = "[0c1d2e3f/84'/0'/1']" + XPUB.replace(XPUB[-1], '2')
+    policy = MiniscriptPolicy(
+        'Inheritance', 'BTC',
+        'wsh(or_d(pk(@0/**),or_i(and_v(v:pk(@1/**),older(52560)),'
+        'and_v(v:pk(@2/**),older(65535)))))',
+        (KEY_INFO, RECOVERY_KEY_INFO, second_account), (0,))
+    decoded = decode_policy_transport(
+        encode_policy_transport(policy), DerivationChain(),
+        int.from_bytes(bytes.fromhex('6738736c'), 'little'),
+        lambda path: OwnedNode(XPUB))
     assert decoded.owned_key_indexes == (0,)
 
 
