@@ -6,6 +6,10 @@
 
 from uasyncio import ThreadSafeFlag
 from pyb import Pin, ExtInt
+import passport
+
+if passport.HAS_FUEL_GAUGE:
+    from .fuelgauge_task import battery_changed
 
 
 chg_stat_b_int_event = ThreadSafeFlag()
@@ -22,6 +26,10 @@ def chg_stat_b_int_cb(_):
 
     chg_stat_b_int_event.set()
 
+    # The gauge sends no pulse when a battery is swapped on USB power.
+    if passport.HAS_FUEL_GAUGE:
+        battery_changed.set()
+
 
 pin = Pin('CHG_STAT_B')
 irq = ExtInt(pin, ExtInt.IRQ_RISING_FALLING,
@@ -30,7 +38,6 @@ irq = ExtInt(pin, ExtInt.IRQ_RISING_FALLING,
 
 async def charge_monitor_task():
     import common
-    import passport
     from uasyncio import sleep_ms
 
     if not passport.IS_SIMULATOR:
