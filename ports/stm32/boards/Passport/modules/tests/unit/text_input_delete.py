@@ -59,7 +59,7 @@ def delete_all(parent, group, gap):
             wait(gap)
             where = check(ta, gap)
             if gap >= 500:
-                # Settled, the cursor shows.
+                # Settled: a scroll animation takes 400 ms at most. The cursor shows.
                 label.get_letter_pos(ta.get_cursor_pos(), cursor)
                 assert 0 <= cursor.x - ta.get_scroll_x() <= ta.get_content_width(), (where, cursor.x)
     finally:
@@ -77,9 +77,8 @@ def test_text_input_delete():
     parent.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     group = lv.group_create()
     try:
-        # One key at a time, then keys faster than the field scrolls.
-        for gap in (1000, 50, 150):
-            delete_all(parent, group, gap)
+        # GAP, the ms between keys, comes from test_unit.py: one run per key speed.
+        delete_all(parent, group, GAP)
     finally:
         parent.delete()
         group._del()
