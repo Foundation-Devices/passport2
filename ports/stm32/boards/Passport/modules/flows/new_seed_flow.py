@@ -12,8 +12,9 @@ import microns
 
 
 class NewSeedFlow(Flow):
-    def __init__(self, refresh_cards_when_done=False, autobackup=True, full_backup=False):
-        super().__init__(initial_state=self.check_for_seed, name='NewSeedFlow')
+    # seed_saved: the seed was saved before a restart stopped this flow, so start at its backup.
+    def __init__(self, refresh_cards_when_done=False, autobackup=True, full_backup=False, seed_saved=False):
+        super().__init__(initial_state=self.do_backup if seed_saved else self.check_for_seed, name='NewSeedFlow')
         self.refresh_cards_when_done = refresh_cards_when_done
         self.autobackup = autobackup
         self.full_backup = full_backup

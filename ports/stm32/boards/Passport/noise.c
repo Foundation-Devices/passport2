@@ -9,6 +9,7 @@
 #endif
 
 #include "noise.h"
+#include "noise-health.h"
 #include "adc.h"
 #include "pprng.h"
 #include "utils.h"
@@ -59,6 +60,19 @@ bool noise_get_random_uint16(uint16_t* result) {
     return true;
 }
 
+static noise_health_t avalanche_health;
+
+static bool noise_get_tested_uint16(uint16_t* result) {
+    noise_health_result_t health;
+    do {
+        if (!noise_get_random_uint16(result)) {
+            return false;
+        }
+        health = noise_health_test(&avalanche_health, *result);
+    } while (health == NOISE_HEALTH_DISCARD);
+    return health == NOISE_HEALTH_PASS;
+}
+
 bool noise_get_random_bytes(uint8_t sources, void* buf, size_t buf_len) {
     // Buffer must be at least 4 bytes - if less is needed, caller can extract 1-3 bytes from a 4-byte buffer.
     // Reject undersized buffers before enabling the turbo clock.
@@ -83,7 +97,7 @@ bool noise_get_random_bytes(uint8_t sources, void* buf, size_t buf_len) {
         uint8_t* pbuf8 = (uint8_t*)buf;
         for (int i = 0; i < buf_len;) {
             uint8_t sample[2];
-            bool    result = noise_get_random_uint16((uint16_t*)sample);
+            bool    result = noise_get_tested_uint16((uint16_t*)sample);
             if (!result) {
 #ifndef FACTORY_TEST
                 frequency_turbo(false);
