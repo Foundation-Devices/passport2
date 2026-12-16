@@ -47,7 +47,7 @@ class ForbiddenDeviceState(types.ModuleType):
 
 
 def load_reader(monkeypatch, check_headers=None, read_file=None, card_slot=CardSlot):
-    calls = types.SimpleNamespace(header=0, reads=[])
+    calls = types.SimpleNamespace(header=0, reads=[], whole=0)
     compat7z = types.ModuleType('compat7z')
 
     def default_check_headers(_fd):
@@ -56,11 +56,27 @@ def load_reader(monkeypatch, check_headers=None, read_file=None, card_slot=CardS
     compat7z.check_file_headers = check_headers or default_check_headers
 
     class Builder:
-        def read_file(self, fd, password, max_size, progress_fcn=None):
+        def decrypt(self, fd, password, max_size, progress_fcn):
             calls.reads.append((fd, password, max_size, progress_fcn))
             if read_file is not None:
                 return read_file(fd, password, max_size, progress_fcn)
             return 'passport-backup.txt', bytearray(BACKUP)
+
+        def read_file(self, fd, password, max_size, progress_fcn=None):
+            calls.whole += 1
+            return self.decrypt(fd, password, max_size, progress_fcn)
+
+        # Verify gets the same plaintext a block at a time, each wiped after it is checked.
+        def read_header(self, fd, max_size):
+            self.max_size = max_size
+            return 'passport-backup.txt', None
+
+        def decrypt_body(self, fd, password, block_fn, progress_fcn=None):
+            _fname, plaintext = self.decrypt(fd, password, self.max_size, progress_fcn)
+            for pos in range(0, len(plaintext), 16):
+                block = memoryview(plaintext)[pos:pos + 16]
+                block_fn(pos, block)
+                block[:] = bytes(len(block))
 
     compat7z.Builder = Builder
 
@@ -97,18 +113,15 @@ def test_reads_and_validates_backup_without_accessing_device_state(monkeypatch):
     assert fd.closed
 
 
-def test_verify_clears_plaintext_before_returning(monkeypatch):
+def test_verify_checks_the_plaintext_without_a_copy(monkeypatch):
     fd = FakeFile()
-    plaintext = bytearray(BACKUP)
     monkeypatch.setattr(builtins, 'open', lambda *_args, **_kwargs: fd)
-
-    def return_plaintext(_fd, _password, _max_size, _progress_fcn):
-        return 'passport-backup.txt', plaintext
-
-    module, _calls = load_reader(monkeypatch, read_file=return_plaintext)
+    module, calls = load_reader(monkeypatch)
 
     assert module.verify_backup_file('backup-code', 'backup.7z') is None
-    assert plaintext == bytearray(len(plaintext))
+    assert calls.reads == [(fd, 'backup-code', 4096, None)]
+    assert calls.whole == 0
+    assert fd.closed
 
 
 @pytest.mark.parametrize(
@@ -193,14 +206,14 @@ def test_running_out_of_memory_checking_the_header_clears_plaintext(monkeypatch)
     fd = FakeFile()
     header_length = len(BACKUP_FILE_HEADER.encode())
 
-    # Slicing allocates, so the header check itself can run out of memory.
-    class HeaderSliceFails(bytearray):
+    # Whatever fails while the plaintext is checked, the plaintext is still cleared.
+    class HeaderReadFails(bytearray):
         def __getitem__(self, key):
-            if isinstance(key, slice) and key.stop == header_length:
+            if key == header_length - 1:
                 raise MemoryError
             return super().__getitem__(key)
 
-    plaintext = HeaderSliceFails(BACKUP)
+    plaintext = HeaderReadFails(BACKUP)
     monkeypatch.setattr(builtins, 'open', lambda *_args, **_kwargs: fd)
 
     def return_plaintext(_fd, _password, _max_size, _progress_fcn):
