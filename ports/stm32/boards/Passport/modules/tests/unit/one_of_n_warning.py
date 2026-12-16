@@ -83,7 +83,7 @@ for policy in (None, (1, 1), (1, 2), (1, 15), (2, 3), (3, 3)):
         expected = policy is not None and policy[0] == 1 and policy[1] > 1
         assert len(psbt.warnings) == int(expected)
         if expected:
-            review = list(MockFlow(psbt).review_pages())
+            review = [text for text, _ in MockFlow(psbt).review_pages()]
             text = review[-1]
             assert 'Network Fee' not in text
             assert sum('Any other cosigner' in page for page in review) == 1

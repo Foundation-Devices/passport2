@@ -10,6 +10,7 @@ from display import Display
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from pages.long_text_page import LongTextPage
 from psbt import psbtOutputProxy
+from public_constants import MARGIN_FOR_ADDRESSES
 from serializations import CTxOut
 from styles.colors import BLACK_HEX, COPPER_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
 from uio import BytesIO
@@ -20,7 +21,7 @@ class Transaction:
     active_policy = None
     fee_is_verified = True
 
-    def __init__(self, changes=(None, True, None, True), self_send=False, warnings=()):
+    def __init__(self, changes=(None, True, None, True), self_send=False, warnings=(), op_return=None):
         self.outputs = []
         for index, change in enumerate(changes):
             output = psbtOutputProxy(BytesIO(b'\x00'), index)
@@ -29,12 +30,17 @@ class Transaction:
             self.outputs.append(output)
         self.self_send = self_send
         self.warnings = warnings
+        # The message of an OP_RETURN first output, as Chain.render_address() shows it.
+        self.op_return = op_return
 
     def output_iter(self):
         output = CTxOut()
         for index in range(len(self.outputs)):
             output.nValue = index + 1
-            output.scriptPubKey = 'destination-{}'.format(index)
+            if index == 0 and self.op_return is not None:
+                output.scriptPubKey = 'OP_RETURN:\n{}'.format(self.op_return)
+            else:
+                output.scriptPubKey = 'destination-{}'.format(index)
             yield index, output
 
     def calculate_fee(self):
@@ -69,11 +75,13 @@ class ReviewFlow(SignPsbtCommonFlow):
 
 class ReviewPage:
     texts = []
+    margins = []
     responses = []
 
     def __init__(self, text, **kwargs):
         assert kwargs['require_scroll_to_end']
         self.texts.append(text)
+        self.margins.append(kwargs['margins'])
 
     async def show(self):
         assert self.responses, 'Unexpected review page'
@@ -101,7 +109,11 @@ class QuestionPage:
 
 
 def render(transaction):
-    return list(ReviewFlow(transaction).review_pages())
+    return [text for text, _ in ReviewFlow(transaction).review_pages()]
+
+
+def margins(transaction):
+    return [margins for _, margins in ReviewFlow(transaction).review_pages()]
 
 
 def strings(page):
@@ -128,10 +140,16 @@ assert texts[3] == ['{}\n4 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amou
                     '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Address'), destinations[3])]
 assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[4] and '42 sats' in texts[4]
 assert recolor(BLACK_HEX, 'Big Fee') in texts[4]
-assert texts[5] == [recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/4'), ('ICON_WARNING', COPPER_HEX, 'Warning'),
-                    "{}\n{}\n\n{}\n\nBeware of the path\nm/84'/0'/0'/1/1000".format(
+assert texts[5] == [recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/4') + '\n', ('ICON_WARNING', COPPER_HEX, 'Warning'),
+                    "{}\n\n{}\n{}\n\nBeware of the path\nm/84'/0'/0'/1/1000".format(
                         recolor(COPPER_HEX, 'Potential Ransom Attack'),
                         recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 1/2'), reason)]
+# Pages that show an address keep the narrow margins that fit it four groups to a line.
+# The others, the warnings and an OP_RETURN message among them, get the standard ones,
+# clear of the scrollbar.
+assert margins(transaction) == [MARGIN_FOR_ADDRESSES] * 4 + [None] * 5
+assert margins(Transaction(changes=(None,))) == [MARGIN_FOR_ADDRESSES, None, None]
+assert margins(Transaction(changes=(None, True), op_return='memo')) == [None, MARGIN_FOR_ADDRESSES, None]
 assert recolor(BLACK_HEX, '1-of-2 Multisig') in texts[6]
 assert recolor(BLACK_HEX, 'Partially Signed Already') in texts[7] and 'Input ##1' in texts[7]
 assert recolor(BLACK_HEX, escape_text('Other #warning')) in texts[8] and escape_text('#ff0000 message#') in texts[8]
@@ -142,7 +160,7 @@ for index in range(1, 4):
 single = render(Transaction(changes=(None, True), warnings=[suspicious]))
 assert single[1][:2] == ['{}\n2 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount')),
                          ('ICON_WARNING', COPPER_HEX, 'Suspicious')]
-assert '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), reason) in single[-1][2]
+assert '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), reason) in single[-1][2]
 
 
 def drawn(line):
@@ -208,7 +226,7 @@ assert len(self_send) == 4
 assert self_send[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 1/2'))
 assert self_send[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'))
 assert destinations[0] in self_send[0] and destinations[1] in self_send[1]
-assert '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'), reason) in self_send[3][2]
+assert '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'), reason) in self_send[3][2]
 assert len(render(Transaction(changes=(False,)))) == 3
 assert render(Transaction(changes=(False,)))[1] == 'No change'
 
@@ -259,9 +277,10 @@ async def run_flow_tests():
                      Transaction(changes=(None,) * 100, warnings=warnings)):
             expected = render(case)
             flow = ReviewFlow(case)
-            ReviewPage.texts, ReviewPage.responses = [], [True] * len(expected)
+            ReviewPage.texts, ReviewPage.margins, ReviewPage.responses = [], [], [True] * len(expected)
             assert await flow.run() == 'signed'
             assert ReviewPage.texts == expected
+            assert ReviewPage.margins == margins(case)
         assert not ErrorPage.errors
     finally:
         pages.LongTextPage, pages.ErrorPage = original_page, original_error
@@ -341,6 +360,50 @@ def test_scroll_gate():
         common.ui, common.keypad = original_ui, original_keypad
 
 
+def test_text_clear_of_scrollbar():
+    # Pages long enough to scroll: a ransom warning with a long path, and an output with
+    # the longest standard OP_RETURN message, 80 bytes. With the standard margins their
+    # text stays left of the scrollbar; with an address page's narrow margins it would
+    # run under it.
+    Display()
+    original_ui, original_keypad = common.ui, common.keypad
+    common.ui, common.keypad = ReviewUI(), Keypad()
+    parent = lv.obj(lv.scr_act())
+    # Short enough that both pages scroll.
+    parent.set_size(230, 160)
+    parent.set_style_pad_all(0, 0)
+    parent.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+    group = lv.group_create()
+    path = "m/84'/0'/0'/1/" + '2147483646/' * 6 + '7'
+    warning = Transaction(changes=(None, True), warnings=[('Suspicious Change Outputs', (1, reason, path))])
+    op_return = Transaction(changes=(None, True), op_return='1234567890abcdef' * 5)
+    cases = (list(ReviewFlow(warning).review_pages())[-1], list(ReviewFlow(op_return).review_pages())[0])
+    try:
+        for text, page_margins in cases:
+            assert page_margins is None
+            for side_margins, clear in ((page_margins, True), (MARGIN_FOR_ADDRESSES, False)):
+                page = LongTextPage(text=text, centered=True, margins=side_margins, require_scroll_to_end=True)
+                page.mount(parent)
+                page.attach(group)
+                container = page.container.lvgl_root
+                container.update_layout()
+                assert container.get_scroll_bottom() > 0
+                hor, ver = lv.area_t(), lv.area_t()
+                container.get_scrollbar_area(hor, ver)
+                assert ver.x2 > ver.x1
+                for child in page.container.children:
+                    area = lv.area_t()
+                    child.lvgl_root.get_coords(area)
+                    assert (area.x2 < ver.x1) == clear
+                page.detach()
+                page.unmount()
+    finally:
+        parent.delete()
+        group._del()
+        common.ui, common.keypad = original_ui, original_keypad
+
+
 asyncio.run(run_flow_tests())
 test_scroll_gate()
+test_text_clear_of_scrollbar()
 return_value.write(b'OK')
