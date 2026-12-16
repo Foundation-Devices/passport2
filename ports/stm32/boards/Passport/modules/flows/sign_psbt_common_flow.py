@@ -348,11 +348,21 @@ class SignPsbtCommonFlow(Flow):
 
     def render_fee(self):
         fee = self.psbt.calculate_fee()
-        if not self.psbt.fee_is_verified or fee is None:
-            amount = 'Unverified'
-        else:
-            amount = ' '.join(self.chain.render_value(fee))
-        return '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), amount)
+        verified = self.psbt.fee_is_verified and fee is not None
+        amount = ' '.join(self.chain.render_value(fee)) if verified else 'Unverified'
+        text = '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), amount)
+        # The total is what leaves the wallet, the amount sent plus the fee, as Envoy
+        # shows it. A self-send's destination can't be told from its change, so it
+        # has none.
+        if not self.psbt.self_send:
+            if verified:
+                sent = sum(output.nValue for index, output in self.psbt.output_iter()
+                           if not self.psbt.outputs[index].is_change)
+                total = ' '.join(self.chain.render_value(sent + fee))
+            else:
+                total = 'Unverified'
+            text = '{}\n\n{}\n{}'.format(text, recolor(HIGHLIGHT_TEXT_HEX, 'Total'), total)
+        return text
 
     def render_warning(self, warning):
         label, message = warning
