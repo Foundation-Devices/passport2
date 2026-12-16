@@ -60,6 +60,9 @@ class ChooserPage(Page):
             default.flex_fill()
             default.flex_align(main=lv.FLEX_ALIGN.CENTER, cross=lv.FLEX_ALIGN.CENTER, track=lv.FLEX_ALIGN.CENTER)
             default.pad_row(0)
+            if not passport.IS_COLOR:
+                # Mono's bottom border curves up into the list: keep the last item as far from it as from the sides.
+                default.pad(bottom=3)
 
         # Set non-style props
         self.set_width(lv.pct(100))

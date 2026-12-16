@@ -228,6 +228,10 @@ def test_long_text_page_layout(test):
     assert test('long_text_page_layout.py') == b'OK'
 
 
+def test_chooser_page_margins(test):
+    assert test('chooser_page_margins.py') == b'OK'
+
+
 def test_scrollbar_fade(test):
     assert test('scrollbar_fade.py') == b'OK'
 
