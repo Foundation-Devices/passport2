@@ -29,8 +29,9 @@ STATIC mp_obj_t mod_passport_set_file_time(mp_obj_t seconds_obj) {
 
     timeutils_struct_time_t tm;
     timeutils_seconds_since_epoch_to_struct_time(mp_obj_get_int_truncated(seconds_obj), &tm);
-    // os.stat wraps a date before 2000 past 2107, the last year FAT can store.
-    if (tm.tm_year <= 2107) {
+    // The conversion counts seconds from March 2000 in a signed 32-bit integer, so a date
+    // after 19 March 2068 comes back 136 years early, before 1980. FAT stores 1980 to 2107.
+    if (tm.tm_year >= 1980 && tm.tm_year <= 2107) {
         file_time = ((DWORD)(tm.tm_year - 1980) << 25) | ((DWORD)tm.tm_mon << 21) | ((DWORD)tm.tm_mday << 16) |
                     ((DWORD)tm.tm_hour << 11) | ((DWORD)tm.tm_min << 5) | ((DWORD)tm.tm_sec / 2);
     }
