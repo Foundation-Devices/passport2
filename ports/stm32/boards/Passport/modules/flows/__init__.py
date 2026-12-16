@@ -16,13 +16,6 @@ from .backup_common_flow import *
 from .seed_warning_flow import *
 from .series_of_pages_flow import *
 
-# QR Magic Scan flows
-from .magic_scan_import_multisig_flow import *
-from .magic_scan_import_seed_flow import *
-from .magic_scan_sign_psbt_flow import *
-from .magic_scan_validate_address_flow import *
-from .magic_scan_flow import *
-
 from .about_flow import *
 from .address_explorer_flow import *
 from .apply_passphrase_flow import *
