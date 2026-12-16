@@ -19,6 +19,35 @@ def _clear_contents(contents):
             contents[index] = 0
 
 
+class _Plaintext:
+    # Checks the decrypted backup as Restore requires it, a block at a time, without
+    # copying any of it.
+    def __init__(self):
+        self.header = BACKUP_FILE_HEADER.encode()
+        self.header_matches = True
+        self.size = 0
+        self.first = None
+        self.last = None
+
+    def check(self, pos, block):
+        for i in range(min(len(block), len(self.header) - pos)):
+            if block[i] != self.header[pos + i]:
+                self.header_matches = False
+        if len(block):
+            if pos == 0:
+                self.first = block[0]
+            self.last = block[-1]
+        self.size = pos + len(block)
+
+    def error(self):
+        if self.first != ord('#') or self.last != ord('\n'):
+            return Error.INVALID_BACKUP_CODE
+        # Restore refuses a backup that doesn't start with this exact line, so Verify checks it too.
+        if not self.header_matches or self.size < len(self.header):
+            return Error.CORRUPT_BACKUP_FILE
+        return None
+
+
 def read_backup_file(decryption_password, backup_file_path, validate_only=False):
     contents = None
     # Only a successful Restore read hands the plaintext to the caller. Every other way out,
@@ -41,22 +70,22 @@ def read_backup_file(decryption_password, backup_file_path, validate_only=False)
 
                 try:
                     zz = compat7z.Builder()
-                    _fname, contents = zz.read_file(
-                        fd,
-                        decryption_password,
-                        MAX_BACKUP_FILE_SIZE,
-                        progress_fcn=None)
+                    plaintext = _Plaintext()
+                    if validate_only:
+                        # Verify keeps no copy of the plaintext, so it needs no free block its size.
+                        zz.read_header(fd, MAX_BACKUP_FILE_SIZE)
+                        zz.decrypt_body(fd, decryption_password, plaintext.check)
+                    else:
+                        _fname, contents = zz.read_file(
+                            fd,
+                            decryption_password,
+                            MAX_BACKUP_FILE_SIZE,
+                            progress_fcn=None)
+                        plaintext.check(0, contents)
 
-                    # Match Restore's existing plaintext sanity check.
-                    if contents[0:1] != b'#' or contents[-1:] != b'\n':
-                        return None, Error.INVALID_BACKUP_CODE
-
-                    # Restore refuses a backup that doesn't start with this exact line, so Verify
-                    # checks it too. The contents are a bytearray, which has no startswith() in
-                    # MicroPython.
-                    header = BACKUP_FILE_HEADER.encode()
-                    if contents[:len(header)] != header:
-                        return None, Error.CORRUPT_BACKUP_FILE
+                    error = plaintext.error()
+                    if error is not None:
+                        return None, error
                 except MemoryError:
                     return None, Error.OUT_OF_MEMORY_ERROR
                 except OSError:
@@ -92,7 +121,7 @@ def verify_backup_file(decryption_password, backup_file_path):
     # This confirms the supplied code or password decrypts the archive, the plaintext CRC matches
     # and the Passport backup header is valid. Restore still checks the contents afterwards,
     # including that a valid raw_secret is present, so it can refuse a backup that passes here.
-    # Decryption necessarily materializes plaintext, so it is cleared before returning.
+    # Each decrypted block is wiped once it is checked.
     _contents, error = read_backup_file(
         decryption_password, backup_file_path, validate_only=True)
     return error

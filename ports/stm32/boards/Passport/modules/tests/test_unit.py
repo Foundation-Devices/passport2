@@ -48,6 +48,10 @@ def test_backup_verification(test):
     assert test('backup_verification.py') == b'OK'
 
 
+def test_verify_backup_fragmented_heap(test):
+    assert test('verify_backup_fragmented_heap.py') == b'OK'
+
+
 def test_backup_picker_path(test):
     assert test('backup_picker_path.py') == b'OK'
 

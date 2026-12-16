@@ -216,20 +216,6 @@ class SectionHeader(namedtuple('SectionHeader', ['offset', 'size', 'crc'])):
 
         return rv
 
-    @classmethod
-    def read_iter(cls, f, expect_crc=None):
-        # read only next one; ftell has to be on first byte already
-        rv = cls.read(f)
-
-        if expect_crc is not None:
-            assert rv           # read past end
-            assert masked_crc(rv.bits) == expect_crc
-
-        section = f.read(rv.offset)
-        hdr = f.read(rv.size)
-
-        yield rv, hdr, section
-
     def write(self):
         return pack('<QQL', self.offset, self.size, self.crc)
 
@@ -272,76 +258,65 @@ class Builder(object):
     def read_file(self, fd, password, max_size, progress_fcn=None):
         # read a file we wrote; unlikely to work on anything else.
         # assuming single file contained inside
+        fname, size = self.read_header(fd, max_size)
+        out = bytearray(size)
+
+        def keep(pos, block):
+            out[pos:pos + len(block)] = block
+
+        try:
+            self.decrypt_body(fd, password, keep, progress_fcn)
+            # Return a mutable buffer so callers that do not retain the
+            # plaintext can explicitly clear it.
+            return fname, out
+        except BaseException:
+            for i in range(len(out)):
+                out[i] = 0
+            raise
+
+    def read_header(self, fd, max_size):
+        # Read the trailing header of a file we wrote, then leave fd at the start of the
+        # body. Returns the file's name and size.
+        fhdr = FileHeader.read(fd)
+        assert fhdr.has_good_magic()
+        shdr = SectionHeader.read(fd)
+        assert shdr
+
+        body_pos = fd.seek(0, 1)
+        fd.seek(shdr.offset, 1)
+        fname, self.body_len, self.unpacked_size, self.pt_crc = self.parse_section_hdr(fd.read(shdr.size))
+        fd.seek(body_pos)
+
+        assert self.body_len == shdr.offset
+        assert self.unpacked_size <= max_size, 'too big'
+        assert self.body_len <= self.unpacked_size + 16, 'too big, encoded'
+        assert self.body_len % 16 == 0, 'not blocked'
+        return fname, self.unpacked_size
+
+    def decrypt_body(self, fd, password, block_fn, progress_fcn=None):
+        # Give each block of plaintext, without padding, to block_fn(pos, block), then wipe
+        # it. The body is read a block at a time: after hours of use the heap may have no
+        # free block its size.
         import stash
 
-        fhdr = FileHeader.read(fd)
-        assert fhdr.has_good_magic()
-
-        for shdr, meta, body in SectionHeader.read_iter(fd):
-            # read out salt data, fname, sizes
-            fname, body_size, unpacked_size, expect_crc = self.parse_section_hdr(meta)
-
-            assert len(body) == body_size
-            assert unpacked_size <= max_size, 'too big'
-            assert len(body) <= unpacked_size + 16, 'too big, encoded'
-            assert len(body) % 16 == 0, 'not blocked'
-
-            # figure out key to be used
-            key = self.calculate_key(password, progress_fcn)
-
-            out = bytearray(unpacked_size)
-            # aes = tcc.AES(tcc.AES.CBC | tcc.AES.Decrypt, key, self.iv)
-            aes = trezorcrypto.aes(trezorcrypto.aes.CBC, key, self.iv)
-
+        key = self.calculate_key(password, progress_fcn)
+        aes = trezorcrypto.aes(trezorcrypto.aes.CBC, key, self.iv)
+        block = bytearray(16)
+        crc = 0
+        for pos in range(0, self.body_len, 16):
+            if fd.readinto(block) != 16:
+                raise ValueError("Truncated file")
+            decrypted = aes.decrypt(block)
             try:
-                for blk in range(0, len(body), 16):
-                    # Each block decrypts into a new bytes object. Copy it without slicing, which
-                    # would make another copy, then wipe it.
-                    decrypted = aes.decrypt(body[blk:blk + 16])
-                    try:
-                        end = min(blk + 16, unpacked_size)
-                        if blk < end:
-                            out[blk:end] = memoryview(decrypted)[0:end - blk]
-                    finally:
-                        stash.blank_object(decrypted)
+                if pos < self.unpacked_size:
+                    plain = memoryview(decrypted)[:min(16, self.unpacked_size - pos)]
+                    crc = crc32(plain, crc)
+                    block_fn(pos, plain)
+            finally:
+                stash.blank_object(decrypted)
 
-                # Check the plaintext CRC after omitting block padding.
-                if masked_crc(out) != expect_crc:
-                    raise ValueError("Wrong password given, or damaged file.")
-
-                # Return a mutable buffer so callers that do not retain the
-                # plaintext can explicitly clear it.
-                return fname, out
-            except BaseException:
-                for i in range(len(out)):
-                    out[i] = 0
-                raise
-
-    def verify_file_crc(self, fd, max_size, expected_sections=3):
-        # Read each section, and check CRC of headers, return list of files & sizes.
-        fhdr = FileHeader.read(fd)
-        assert fhdr.has_good_magic()
-
-        expect_crc = fhdr.crc
-        files = []
-        for shdr, meta, body in SectionHeader.read_iter(fd, expect_crc=expect_crc):
-            # read out salt data, fname, sizes
-            # note: unpacked_size, expect_crc are of the plaintext (so w/o key, we can't confirm)
-            fname, body_size, unpacked_size, expect_crc = self.parse_section_hdr(meta)
-
-            assert len(body) == body_size
-            assert unpacked_size <= max_size, 'too big'
-            assert len(body) <= unpacked_size + 16, 'too big, encoded'
-            assert len(body) % 16 == 0, 'not blocked'
-
-            # print("Section ok: '%s' of %d bytes =>  %r" % (fname, unpacked_size, shdr))
-
-            files.append((fname, unpacked_size))
-
-        # should be at end of file now.
-        assert not fd.read(10)
-
-        return files
+        if crc & 0xffffffff != self.pt_crc:
+            raise ValueError("Wrong password given, or damaged file.")
 
     def add_data(self, raw):
         if not self.aes:
