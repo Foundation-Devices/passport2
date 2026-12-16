@@ -60,6 +60,10 @@ def test_passphrase_length(test):
     assert test('passphrase_length.py') == b'OK'
 
 
+def test_text_input_delete(test):
+    assert test('text_input_delete.py') == b'OK'
+
+
 def test_crypto_api_surface(test):
     assert test('crypto_api_surface.py') == b'OK'
 
