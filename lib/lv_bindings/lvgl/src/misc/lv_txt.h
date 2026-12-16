@@ -53,6 +53,7 @@ enum {
     LV_TEXT_CMD_STATE_WAIT, /**< Waiting for command*/
     LV_TEXT_CMD_STATE_PAR,  /**< Processing the parameter*/
     LV_TEXT_CMD_STATE_IN,   /**< Processing the command*/
+    LV_TEXT_CMD_STATE_IN_HASH, /**< After a '#' in the command: the end of the command, or half of '##'*/
 };
 typedef uint8_t lv_text_cmd_state_t;
 
@@ -100,6 +101,27 @@ uint32_t _lv_txt_get_next_line(const char * txt, const lv_font_t * font, lv_coor
                                lv_coord_t max_width, lv_coord_t * used_width, lv_text_flag_t flag);
 
 /**
+ * Get the next line of text, as _lv_txt_get_next_line(), from a given state of the
+ * color command parser, for a line that may continue a command.
+ * @param cmd_state the state at the start of the line (see _lv_txt_get_next_line_cmd_state())
+ */
+uint32_t _lv_txt_get_next_line_cmd(const char * txt, const lv_font_t * font, lv_coord_t letter_space,
+                                   lv_coord_t max_width, lv_coord_t * used_width, lv_text_flag_t flag,
+                                   lv_text_cmd_state_t cmd_state);
+
+/**
+ * Get the state of the color command parser at the start of the next line.
+ * A line wrapped inside a command continues the command, but a line break ends it.
+ * @param txt a line, as _lv_txt_get_next_line_cmd() found it
+ * @param length length of the line in bytes
+ * @param cmd_state the state at the start of the line
+ * @param flag settings for the text from 'txt_flag_t' enum
+ * @return the state at the start of the next line
+ */
+lv_text_cmd_state_t _lv_txt_get_next_line_cmd_state(const char * txt, uint32_t length, lv_text_cmd_state_t cmd_state,
+                                                    lv_text_flag_t flag);
+
+/**
  * Give the length of a text with a given font
  * @param txt a '\0' terminate string
  * @param length length of 'txt' in byte count and not characters (Á is 1 character but 2 bytes in
@@ -111,6 +133,14 @@ uint32_t _lv_txt_get_next_line(const char * txt, const lv_font_t * font, lv_coor
  */
 lv_coord_t lv_txt_get_width(const char * txt, uint32_t length, const lv_font_t * font, lv_coord_t letter_space,
                             lv_text_flag_t flag);
+
+/**
+ * Give the length of a text, as lv_txt_get_width(), from a given state of the color
+ * command parser, for a line that may continue a command.
+ * @param cmd_state the state at the start of the text
+ */
+lv_coord_t _lv_txt_get_width_cmd(const char * txt, uint32_t length, const lv_font_t * font, lv_coord_t letter_space,
+                                 lv_text_flag_t flag, lv_text_cmd_state_t cmd_state);
 
 /**
  * Check next character in a string and decide if the character is part of the command or not

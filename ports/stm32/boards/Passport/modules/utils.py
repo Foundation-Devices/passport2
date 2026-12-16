@@ -774,19 +774,12 @@ def to_str(o):
 
 
 def recolor(color, text):
-    # Recolor a fragment of markup text, where a literal '#' is written '##'.
-    # LVGL reads colour commands one line at a time, so a command that wraps onto the
-    # next line loses its end: there the closing '#' opens a new command, which hides
-    # everything up to the next space, line breaks too. Lines wrap at spaces and line
-    # breaks, so each word gets a command of its own. Inside a command any '#' ends
-    # it, so each literal hash stays outside, in the label's own colour.
+    # Recolor a fragment of markup text, where a literal '#' is written '##'. Inside a
+    # command, '##' is a literal hash in the command's colour. A line break ends a
+    # command, so each line gets its own. Each word does too, so that a wrap between
+    # words never falls inside a command, although LVGL carries a command over a wrap.
     h = '{0:0{1}x}'.format(color, 6)
-
-    def recolor_word(word):
-        return '##'.join('#{} {}#'.format(h, part) if part else part
-                         for part in word.split('##'))
-
-    return '\n'.join(' '.join(recolor_word(word) for word in line.split(' '))
+    return '\n'.join(' '.join('#{} {}#'.format(h, word) if word else word for word in line.split(' '))
                      for line in text.split('\n'))
 
 # def truncate_string_to_width(name, font, max_pixel_width):

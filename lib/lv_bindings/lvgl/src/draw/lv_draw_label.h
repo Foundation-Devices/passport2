@@ -61,6 +61,11 @@ typedef struct _lv_draw_label_hint_t {
     /** The 'y1' coordinate of the label when the hint was saved.
      * Used to invalidate the hint if the label has moved too much.*/
     int32_t coord_y;
+
+    /** The state of the color command parser at `line_start`, and the color of the
+     * command the line continues, if any*/
+    lv_text_cmd_state_t cmd_state;
+    lv_color_t recolor;
 } lv_draw_label_hint_t;
 
 /**********************
