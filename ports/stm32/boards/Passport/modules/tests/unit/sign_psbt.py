@@ -5,13 +5,15 @@
 
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from public_constants import MARGIN_FOR_ADDRESSES
-from styles.colors import HIGHLIGHT_TEXT_HEX
+from styles.colors import HIGHLIGHT_TEXT_HEX, TEXT_GREY_HEX
 from utils import b2a_hex, escape_text, recolor, stylize_address
 
 
 class MockChain:
+    ctype_sats = 'sats'
+
     def render_value(self, value):
-        return (str(value), 'sats')
+        return (str(value), 'BTC')
 
     def render_address(self, script):
         return 'OP_RETURN:\n{}'.format(script)
@@ -30,6 +32,15 @@ class MockAddressFlow:
     chain = MockAddressChain()
 
 
+class MockSatsChain(MockAddressChain):
+    def render_value(self, value):
+        return (str(value), 'sats')
+
+
+class MockSatsFlow:
+    chain = MockSatsChain()
+
+
 class MockOutput:
     def __init__(self, value, message):
         self.nValue = value
@@ -42,7 +53,7 @@ def assert_op_return_output(value, message, shown=None):
     assert margins is None
 
     amount_label = rendered.find('Amount')
-    amount = rendered.find('{} sats'.format(value))
+    amount = rendered.find('{} BTC'.format(value))
     destination_label = rendered.find('Destination')
     destination = rendered.find('\nOP_RETURN\n')
     message_label = rendered.find('Message')
@@ -96,9 +107,18 @@ assert malicious_message not in rendered
 
 address = 'bc1qvaliddestination'
 rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), MockOutput(42, address))
-assert rendered == '\n{}\n42 sats\n\n{}\n{}'.format(
+assert rendered == '\n{}\n42 BTC\n\n{}\n{}'.format(
     amount_heading, destination_heading, stylize_address(address))
 assert margins == MARGIN_FOR_ADDRESSES
+
+# An amount in sats shows the sats symbol before it, in place of the word.
+rendered, margins = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, address))
+assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
+                    '\n{}\n{}'.format(destination_heading, stylize_address(address))]
+assert margins == MARGIN_FOR_ADDRESSES
+rendered, _ = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, 'OP_RETURN:\nmemo'))
+assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
+                    '\n{}\nOP_RETURN\n\n{}\nmemo'.format(destination_heading, message_heading)]
 
 # PSBT failures are reported through a recolor-enabled label, and psbt.py raises
 # plenty of messages carrying a literal '#'. Unescaped, LVGL reads that as the

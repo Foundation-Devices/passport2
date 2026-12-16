@@ -12,7 +12,7 @@ from pages.long_text_page import LongTextPage
 from psbt import psbtOutputProxy
 from public_constants import MARGIN_FOR_ADDRESSES
 from serializations import CTxOut
-from styles.colors import BLACK_HEX, COPPER_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY
+from styles.colors import BLACK_HEX, COPPER_HEX, HIGHLIGHT_TEXT, HIGHLIGHT_TEXT_HEX, TEXT_GREY, TEXT_GREY_HEX
 from uio import BytesIO
 from utils import escape_text, recolor, stylize_address
 
@@ -48,11 +48,18 @@ class Transaction:
 
 
 class Chain:
+    ctype_sats = 'sats'
+
     def render_value(self, value):
-        return str(value), 'sats'
+        return str(value), 'BTC'
 
     def render_address(self, script):
         return script
+
+
+class SatsChain(Chain):
+    def render_value(self, value):
+        return str(value), 'sats'
 
 
 class ReviewFlow(SignPsbtCommonFlow):
@@ -132,15 +139,15 @@ destinations = [stylize_address('destination-{}'.format(index)) for index in ran
 assert len(texts) == 9
 assert texts[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/2')) and destinations[0] in texts[0]
 assert texts[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Output 2/2')) and destinations[2] in texts[1]
-assert texts[2] == ['{}\n2 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 1/2')),
+assert texts[2] == ['{}\n2 BTC'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 1/2')),
                     ('ICON_WARNING', COPPER_HEX, 'Suspicious'),
                     '{}\n{}'.format(recolor(COPPER_HEX, 'Change Address'), destinations[1])]
-assert texts[3] == ['{}\n4 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 2/2')),
+assert texts[3] == ['{}\n4 BTC'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount 2/2')),
                     ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'),
                     '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Address'), destinations[3])]
-assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[4] and '42 sats' in texts[4]
-# The two outputs that leave the wallet, 1 and 3 sats, plus the fee.
-assert '{}\n46 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in texts[4]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[4] and '42 BTC' in texts[4]
+# The two outputs that leave the wallet, 1 and 3, plus the fee.
+assert '{}\n46 BTC'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in texts[4]
 assert recolor(BLACK_HEX, 'Big Fee') in texts[4]
 assert texts[5] == [recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/4') + '\n', ('ICON_WARNING', COPPER_HEX, 'Warning'),
                     "{}\n\n{}\n{}\n\nBeware of the path\nm/84'/0'/0'/1/1000".format(
@@ -160,7 +167,7 @@ for index in range(1, 4):
 
 # A lone change output and its warning name it without a number.
 single = render(Transaction(changes=(None, True), warnings=[suspicious]))
-assert single[1][:2] == ['{}\n2 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount')),
+assert single[1][:2] == ['{}\n2 BTC'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount')),
                          ('ICON_WARNING', COPPER_HEX, 'Suspicious')]
 assert '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), reason) in single[-1][2]
 
@@ -226,9 +233,9 @@ for label in ('Big Fee', 'Huge Fee', 'Unverified Fee'):
     fee_transaction.fee_is_verified = label != 'Unverified Fee'
     fee_page = render(fee_transaction)[-1]
     assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in fee_page and recolor(BLACK_HEX, label) in fee_page
-    assert ('42 sats' in fee_page) == fee_transaction.fee_is_verified
+    assert ('42 BTC' in fee_page) == fee_transaction.fee_is_verified
     assert ('Unverified' in fee_page) != fee_transaction.fee_is_verified
-    assert ('{}\n43 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in fee_page) == fee_transaction.fee_is_verified
+    assert ('{}\n43 BTC'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in fee_page) == fee_transaction.fee_is_verified
 
 self_send = render(Transaction(changes=(True, True), self_send=True, warnings=[suspicious]))
 assert len(self_send) == 4
@@ -240,6 +247,19 @@ assert recolor(HIGHLIGHT_TEXT_HEX, 'Total') not in self_send[2]
 assert '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'), reason) in self_send[3][2]
 assert len(render(Transaction(changes=(False,)))) == 3
 assert render(Transaction(changes=(False,)))[1] == 'No change'
+
+# In sats, each amount shows the sats symbol before it, in place of the word.
+sats_flow = ReviewFlow(Transaction(changes=(None, True), warnings=[('Big Fee', 'Large fee')]))
+sats_flow.chain = SatsChain()
+sats = [text for text, _ in sats_flow.review_pages()]
+assert sats[0] == ['{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/1'), recolor(HIGHLIGHT_TEXT_HEX, 'Amount')),
+                   ('ICON_SATS', TEXT_GREY_HEX, '1'),
+                   '\n{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Destination'), destinations[0])]
+assert sats[1][:2] == [recolor(HIGHLIGHT_TEXT_HEX, 'Change Amount'), ('ICON_SATS', TEXT_GREY_HEX, '2')]
+assert sats[2] == [recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), ('ICON_SATS', TEXT_GREY_HEX, '42'),
+                   '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Total'), ('ICON_SATS', TEXT_GREY_HEX, '43'),
+                   '\n{}\nLarge fee'.format(recolor(BLACK_HEX, 'Big Fee'))]
+assert not any('sats' in text for page in sats for text in strings(page))
 
 
 async def run_flow_tests():
@@ -325,15 +345,16 @@ def test_scroll_gate():
                 ('Short text', None, False),
                 ('Long warning\n' * 50, None, True),
                 ('Short text', ('Trailing whitespace notice ' * 30, 'Signature explanation'), True),
-                (['Short text', ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'), 'Short text'], None, False)):
+                (['Short text', ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'), 'Short text'], None, False),
+                (['Amount', ('ICON_SATS', TEXT_GREY_HEX, '42'), 'Short text'], None, False)):
             page = LongTextPage(text=text, footer=footer, require_scroll_to_end=True)
             page.mount(parent)
             page.attach(group)
             container = page.container.lvgl_root
             if not isinstance(text, str):
-                status = page.container.children[1].children[1].lvgl_root
-                assert status.get_text() == 'Verified'
-                assert status.get_style_text_color(0).full == HIGHLIGHT_TEXT.full
+                _, label = page.container.children[1].children
+                assert label.lvgl_root.get_text() == text[1][2]
+                assert label.lvgl_root.get_style_text_color(0).full == lv.color_hex(text[1][1]).full
             if footer is not None:
                 assert page.footer.lvgl_root.get_style_text_color(0).full == HIGHLIGHT_TEXT.full
                 assert not page.footer.lvgl_root.get_recolor()

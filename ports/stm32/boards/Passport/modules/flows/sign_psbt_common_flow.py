@@ -11,10 +11,29 @@
 
 from flows import Flow
 import microns
-from styles.colors import HIGHLIGHT_TEXT_HEX, BLACK_HEX, COPPER_HEX
+from styles.colors import HIGHLIGHT_TEXT_HEX, BLACK_HEX, COPPER_HEX, TEXT_GREY_HEX
 from tasks import validate_psbt_task
 import gc
 from utils import b2a_hex, escape_text, spinner_task, recolor, stylize_address
+
+
+def page_parts(*parts):
+    # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one text.
+    merged = []
+    for part in parts:
+        for item in part if isinstance(part, list) else [part]:
+            if isinstance(item, str) and merged and isinstance(merged[-1], str):
+                merged[-1] = '{}\n{}'.format(merged[-1], item)
+            else:
+                merged.append(item)
+    return merged[0] if len(merged) == 1 else merged
+
+
+def render_amount(chain, value):
+    text, label = chain.render_value(value)
+    if label == chain.ctype_sats:
+        return ('ICON_SATS', TEXT_GREY_HEX, text)
+    return '{} {}'.format(text, label)
 
 
 def render_op_return_message(message):
@@ -158,7 +177,7 @@ class SignPsbtCommonFlow(Flow):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
             text, margins = self.render_output(output)
-            yield '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), text), margins
+            yield page_parts(recolor(HIGHLIGHT_TEXT_HEX, title), text), margins
 
         if not self.psbt.self_send:
             if not any(output.is_change for output in self.psbt.outputs):
@@ -172,7 +191,7 @@ class SignPsbtCommonFlow(Flow):
         fee_warnings = [warning for warning in self.psbt.warnings if warning[0] in fee_labels]
         if fee_warnings:
             for warning in fee_warnings:
-                yield '{}\n\n{}'.format(fee_text, self.render_warning(warning)), None
+                yield page_parts(fee_text, '\n' + self.render_warning(warning)), None
         else:
             yield fee_text, None
 
@@ -293,31 +312,28 @@ class SignPsbtCommonFlow(Flow):
     def render_output(self, o):
         # Pretty-print a transactions output, with the side margins for its page.
         # - expects CTxOut object
-        # - gives user-visible string, and the margins for review_pages()
+        # - gives the user-visible page_parts(), and the margins for review_pages()
         #
         from public_constants import MARGIN_FOR_ADDRESSES
 
-        val = ' '.join(self.chain.render_value(o.nValue))
+        heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
+        val = render_amount(self.chain, o.nValue)
         dest = self.chain.render_address(o.scriptPubKey)
 
         if dest.startswith("OP_RETURN"):
             # user-defined message starts after "OP_RETURN:\n"
             message = dest.split('\n', 1)[1]
             # A message is no address, so its page gets the standard margins.
-            return '\n{}\n{}\n\n{}\nOP_RETURN\n\n{}\n{}'.format(
-                recolor(HIGHLIGHT_TEXT_HEX, 'Amount'),
-                val,
+            return page_parts(heading, val, '\n{}\nOP_RETURN\n\n{}\n{}'.format(
                 recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
                 recolor(HIGHLIGHT_TEXT_HEX, 'Message'),
-                render_op_return_message(message)), None
+                render_op_return_message(message))), None
 
         dest = stylize_address(dest)
 
-        return '\n{}\n{}\n\n{}\n{}'.format(
-            recolor(HIGHLIGHT_TEXT_HEX, 'Amount'),
-            val,
+        return page_parts(heading, val, '\n{}\n{}'.format(
             recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-            dest), MARGIN_FOR_ADDRESSES
+            dest)), MARGIN_FOR_ADDRESSES
 
     def render_change(self, title, o, suspicious):
         # verify_change() has derived every change output before the review.
@@ -325,10 +341,9 @@ class SignPsbtCommonFlow(Flow):
             status = ('ICON_WARNING', COPPER_HEX, 'Suspicious')
         else:
             status = ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified')
-        return ['{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, title), ' '.join(self.chain.render_value(o.nValue))),
-                status,
-                '{}\n{}'.format(recolor(status[1], 'Change Address'),
-                                stylize_address(self.chain.render_address(o.scriptPubKey)))]
+        return page_parts(recolor(HIGHLIGHT_TEXT_HEX, title), render_amount(self.chain, o.nValue), status,
+                          '{}\n{}'.format(recolor(status[1], 'Change Address'),
+                                          stylize_address(self.chain.render_address(o.scriptPubKey))))
 
     def psbt_error_text(self, error_msg):
         # Validation and signing errors name an input or output as "Input #3", which
@@ -349,8 +364,8 @@ class SignPsbtCommonFlow(Flow):
     def render_fee(self):
         fee = self.psbt.calculate_fee()
         verified = self.psbt.fee_is_verified and fee is not None
-        amount = ' '.join(self.chain.render_value(fee)) if verified else 'Unverified'
-        text = '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), amount)
+        amount = render_amount(self.chain, fee) if verified else 'Unverified'
+        parts = [recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), amount]
         # The total is what leaves the wallet, the amount sent plus the fee, as Envoy
         # shows it. A self-send's destination can't be told from its change, so it
         # has none.
@@ -358,11 +373,11 @@ class SignPsbtCommonFlow(Flow):
             if verified:
                 sent = sum(output.nValue for index, output in self.psbt.output_iter()
                            if not self.psbt.outputs[index].is_change)
-                total = ' '.join(self.chain.render_value(sent + fee))
+                total = render_amount(self.chain, sent + fee)
             else:
                 total = 'Unverified'
-            text = '{}\n\n{}\n{}'.format(text, recolor(HIGHLIGHT_TEXT_HEX, 'Total'), total)
-        return text
+            parts += ['\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Total'), total]
+        return page_parts(*parts)
 
     def render_warning(self, warning):
         label, message = warning

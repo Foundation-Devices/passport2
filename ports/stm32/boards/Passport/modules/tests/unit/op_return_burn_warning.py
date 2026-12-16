@@ -48,6 +48,8 @@ class MockPSBT:
 
 
 class MockChain:
+    ctype_sats = 'sats'
+
     def render_value(self, value):
         return str(value), 'sats'
 

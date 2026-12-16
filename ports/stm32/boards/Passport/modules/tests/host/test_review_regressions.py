@@ -1041,15 +1041,16 @@ def review_pages(monkeypatch, psbt_module):
     module('flows', Flow=object)
     module('microns')
     module('styles')
-    module('styles.colors', HIGHLIGHT_TEXT_HEX='highlight', BLACK_HEX='black', COPPER_HEX='copper')
+    module('styles.colors', HIGHLIGHT_TEXT_HEX='highlight', BLACK_HEX='black', COPPER_HEX='copper',
+           TEXT_GREY_HEX='grey')
     module('tasks', validate_psbt_task=None)
     for name, value in (('b2a_hex', None), ('escape_text', lambda text: text), ('spinner_task', None),
                         ('recolor', lambda color, text: text), ('stylize_address', lambda address: address)):
         monkeypatch.setattr(sys.modules['utils'], name, value, raising=False)
     flow_class = runpy.run_path(str(MODULES / 'flows/sign_psbt_common_flow.py'))['SignPsbtCommonFlow']
     flow = flow_class.__new__(flow_class)
-    flow.chain = types.SimpleNamespace(render_value=lambda value: (str(value), 'sats'),
-                                       render_address=lambda script_pubkey: script_pubkey.hex())
+    flow.chain = types.SimpleNamespace(render_value=lambda value: (str(value), 'BTC'),
+                                       render_address=lambda script_pubkey: script_pubkey.hex(), ctype_sats='sats')
 
     def pages(psbt):
         flow.psbt = psbt
@@ -1066,7 +1067,7 @@ def test_review_shows_change_verified_unless_its_path_is_suspicious(
     pubkey, _ = _bip84_key(change_suffix)
     pages = review_pages(_change_psbt(psbt_module, _p2wpkh_input(psbt_module, [0, 3]), _BIP84 + change_suffix))
     statuses = [part for page in pages if isinstance(page, list) for part in page if isinstance(part, tuple)]
-    assert pages[1][0] == 'Change Amount\n10000 sats'
+    assert pages[1][0] == 'Change Amount\n10000 BTC'
     assert pages[1][2] == 'Change Address\n' + script.p2wpkh(pubkey).data.hex()
     if suspicious:
         assert statuses == [('ICON_WARNING', 'copper', 'Suspicious'), ('ICON_WARNING', 'copper', 'Warning')]
@@ -1083,9 +1084,9 @@ def test_each_change_warning_names_its_change_card(psbt_module, review_pages):
     paths = [_BIP84 + [1, 204], _BIP84 + [1, 7], _BIP84 + [5, 7]]
     pages = review_pages(_change_psbt(psbt_module, _p2wpkh_input(psbt_module, [0, 3]), *paths))
     assert [page[:2] for page in pages[1:4]] == [
-        ['Change Amount 1/3\n10000 sats', ('ICON_WARNING', 'copper', 'Suspicious')],
-        ['Change Amount 2/3\n20000 sats', ('ICON_CHECKMARK', 'highlight', 'Verified')],
-        ['Change Amount 3/3\n30000 sats', ('ICON_WARNING', 'copper', 'Suspicious')]]
+        ['Change Amount 1/3\n10000 BTC', ('ICON_WARNING', 'copper', 'Suspicious')],
+        ['Change Amount 2/3\n20000 BTC', ('ICON_CHECKMARK', 'highlight', 'Verified')],
+        ['Change Amount 3/3\n30000 BTC', ('ICON_WARNING', 'copper', 'Suspicious')]]
     assert pages[5:] == [
         ['Warning 1/2\n', ('ICON_WARNING', 'copper', 'Warning'),
          "Potential Ransom Attack\n\nChange Amount 1/3\n"
