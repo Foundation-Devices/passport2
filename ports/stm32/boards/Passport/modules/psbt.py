@@ -2312,32 +2312,22 @@ class psbtObject(psbtProxy):
         # print('total_non_change_out={} self.total_value_out={}  total_change={}'.format(total_non_change_out,
         #       self.total_value_out, total_change))
         fee = self.calculate_fee()
-        per_fee = None
-        if self.total_value_out == 0:
-            per_fee = 100
-        elif total_non_change_out == 0:
+        if self.total_value_out and total_non_change_out == 0:
             self.self_send = True
-        elif self.fee_is_verified:
-            # Calculate fee based on non-change output value
-            per_fee = (fee / total_non_change_out) * 100
 
         if not self.fee_is_verified:
             self.warnings.append(
                 ('Unverified Fee',
                  'One or more input amounts were supplied by another wallet, '
                  'so Passport cannot verify the network fee.'))
-        elif self.self_send:
-            # self.warnings.append(('Self-Send', 'All outputs are being sent back to this wallet.'))
-            per_fee = (fee / self.total_value_out) * 100
-            if per_fee >= 5:
-                self.warnings.append(('Big Fee', 'Network fee is more than '
-                                      '5%% of total non-change value (%.1f%%).' % per_fee))
+        elif fee > total_non_change_out and not self.self_send:
+            self.warnings.append(('Huge Fee', 'Network fee is larger than the amount you are sending.'))
         else:
-            if fee > total_non_change_out:
-                self.warnings.append(('Huge Fee', 'Network fee is larger than the amount you are sending.'))
-            elif per_fee >= 5:
-                self.warnings.append(('Big Fee', 'Network fee is more than '
-                                      '5%% of total non-change value (%.1f%%).' % per_fee))
+            # The fee's share of the total, as Envoy shows it: the amount sent, or all of
+            # a self-send, plus the fee.
+            total = fee + (self.total_value_out if self.self_send else total_non_change_out)
+            if total and fee * 100 >= 5 * total:
+                self.warnings.append(('Big Fee', 'Fee is %.1f%% of total amount.' % (fee * 100 / total)))
 
         # Enforce policy related to change outputs
         self.consider_dangerous_change(self.my_xfp)

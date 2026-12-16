@@ -272,6 +272,26 @@ psbtObject.consider_outputs(verified_fee_psbt)
 assert verified_fee_psbt.warnings[0][0] == 'Huge Fee'
 
 
+def fee_warnings(total_in, total_out, change=False):
+    # The fee warnings for one output of total_out sats, as change or sent away.
+    transaction = MockOutputPSBT(True)
+    transaction.total_value_in = total_in
+    transaction.total_value_out = total_out
+    transaction.outputs[0].is_change = change
+    psbtObject.consider_outputs(transaction)
+    return [warning for warning in transaction.warnings if warning[0] in ('Big Fee', 'Huge Fee')]
+
+
+# The fee's share of the amount sent plus the fee: 50 of 1050 sats is under 5%.
+assert fee_warnings(1050, 1000) == []
+assert fee_warnings(1060, 1000) == [('Big Fee', 'Fee is 5.7% of total amount.')]
+assert fee_warnings(1500, 1000) == [('Big Fee', 'Fee is 33.3% of total amount.')]
+assert fee_warnings(2001, 1000) == [('Huge Fee', 'Network fee is larger than the amount you are sending.')]
+# A self-send's total is all of its outputs plus the fee.
+assert fee_warnings(1050, 1000, change=True) == []
+assert fee_warnings(3000, 1000, change=True) == [('Big Fee', 'Fee is 66.7% of total amount.')]
+
+
 class MockChain:
     def render_value(self, value):
         return str(value), 'sats'
