@@ -145,14 +145,32 @@ async def spinner_task(text, task, args=(), left_micron=None, right_micron=None,
 
         spinner.set_result(error is None)
 
+    task_error = None
+
+    async def run_task():
+        nonlocal task_error
+        try:
+            await task(on_done, *args)
+        except Exception as e:
+            if task_result is not None:
+                raise
+            # A task that raises never calls on_done, so the spinner turned forever.
+            # Close it the same way, and raise the error in the caller, whose flow
+            # shows it and saves error.log.
+            task_error = e
+            await on_done(e)
+
     progress.begin(spinner if show_progress else None)
-    start_task(task(on_done, *args))
+    start_task(run_task())
 
     # Can handle the user pressing a key here by just showing the spinner again
     while True:
         await spinner.show()
         if task_result is not None:
             break
+
+    if task_error is not None:
+        raise task_error
 
     return task_result
 
