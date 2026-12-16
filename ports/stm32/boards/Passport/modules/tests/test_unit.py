@@ -151,6 +151,10 @@ def test_battery_level_refresh(test):
     assert test('battery_level_refresh.py') == b'OK'
 
 
+def test_card_header_icons(test):
+    assert test('card_header_icons.py') == b'OK'
+
+
 def test_blockstream(test):
     assert test('blockstream.py') == b'OK'
 

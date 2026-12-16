@@ -23,6 +23,7 @@ class ChainSettingPage(SettingPage):
 
     def save_setting(self, new_value):
         common.settings.set_volatile(self.setting_name, new_value)
+        common.ui.update_cards_on_top_level()
 
         try:
             # Refresh volatile XPB and XFP settings

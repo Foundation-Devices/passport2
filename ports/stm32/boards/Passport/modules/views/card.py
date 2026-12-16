@@ -201,17 +201,22 @@ class Card(View):
                 default.pad(left=CARD_BORDER_WIDTH, right=CARD_BORDER_WIDTH)
                 # default.bg_color(GREEN, 128)
 
-            if self.icon is not None:
-                icon = derive_icon(self.icon)
-                self.icon_view = Image(icon, color=self.header_fg_color)
-                with Stylize(self.icon_view) as default:
+            icons = self.icon if isinstance(self.icon, list) else [] if self.icon is None else [self.icon]
+            icon_x = 0
+            for icon_name in icons:
+                icon = derive_icon(icon_name)
+                icon_view = Image(icon, color=self.header_fg_color)
+                icon_view.set_x(icon_x)
+                icon_x += icon.header.w
+                with Stylize(icon_view) as default:
                     default.align(lv.ALIGN.LEFT_MID)
-                    if self.icon == 'ICON_CASA' and passport.IS_COLOR:
+                    if icon_name == 'ICON_CASA' and passport.IS_COLOR:
                         default.pad(top=1)
-                self.header.add_child(self.icon_view)
+                self.header.add_child(icon_view)
 
             header_title = Label(text=self.title, color=self.header_fg_color, long_mode=lv.label.LONG.SCROLL_CIRCULAR)
-            header_title.set_width(lv.pct(80))
+            # Centred and clear of the icons on both sides
+            header_title.set_width(lv.pct(60 if len(icons) > 1 else 80))
             with Stylize(header_title) as default:
                 default.text_align(lv.TEXT_ALIGN.CENTER)
                 default.align(lv.ALIGN.CENTER)
