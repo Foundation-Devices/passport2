@@ -1523,6 +1523,18 @@ def message_review_warning(message):
     return None
 
 
+def address_page_width():
+    # The text width of a page with MARGIN_FOR_ADDRESSES, inside the padding of views/card.py.
+    from display import Display
+    from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_BORDER_WIDTH, CARD_OUTER_MONO_BORDER_WIDTH
+    from public_constants import MARGIN_FOR_ADDRESSES
+
+    side = 2 * CARD_BORDER_WIDTH + MARGIN_FOR_ADDRESSES
+    if not passport.IS_COLOR:
+        side += CARD_OUTER_MONO_BORDER_WIDTH
+    return Display.WIDTH - CARD_PAD_LEFT - CARD_PAD_RIGHT - 2 * side
+
+
 def stylize_address(address):
     from styles.colors import TEXT_GREY_HEX, BLACK_HEX
 
@@ -1539,27 +1551,18 @@ def stylize_address(address):
     if num_wm > 5:
         spacer = ' '
 
-    stylized = ''
     colors = [BLACK_HEX, TEXT_GREY_HEX]
-    color_index = 0
-    block = ''
-    blocks_per_line = 4 if passport.IS_COLOR else 3
+    blocks = [recolor(colors[i // 4 % 2], address[i:i + 4]) for i in range(0, len(address), 4)]
+    width = address_page_width()
 
-    for i in range(len(address)):
-        # Every 4 characters, append the recolored block of characters
-        if i % 4 == 0 and i != 0:
-            stylized += recolor(colors[color_index], block)
-            block = ''
-            color_index ^= 1
-            # Every 4 blocks, start a new line
-            if i % (4 * blocks_per_line) == 0:
-                stylized += '\n'
-            else:
-                stylized += spacer
-        block += address[i]
-    stylized += recolor(colors[color_index], block)
+    # The first layout whose lines all fit across a page, so LVGL wraps none of them.
+    for blocks_per_line, spacer in ((4, spacer), (4, ' '), (3, spacer)):
+        lines = [spacer.join(blocks[i:i + blocks_per_line]) for i in range(0, len(blocks), blocks_per_line)]
+        if all(lv.txt_get_width(line, len(line), lv.font_default(), 0, lv.TEXT_FLAG.RECOLOR) <= width
+               for line in lines):
+            break
 
-    return stylized
+    return '\n'.join(lines)
 
 
 def public_chain_node(sv, deriv_path, change):
