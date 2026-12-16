@@ -46,14 +46,19 @@ def discover_owned_key(keys, chain, master_xfp, derive_node):
             continue
         node = derive_node(key.path)
         try:
-            if chain.serialize_public(node, AF_P2SH) == key.xpub:
-                matches.append(index)
+            owned = chain.serialize_public(node, AF_P2SH) == key.xpub
         finally:
             try:
                 from stash import blank_object
                 blank_object(node)
             except ImportError:  # pragma: no cover - CPython host tests
                 pass
+        # The review shows each key with the fingerprint it claims, so a key
+        # this seed doesn't derive would pass for one of Passport's own.
+        if not owned:
+            raise PolicyMismatchError(
+                "A key claims this Passport's fingerprint but does not belong to it")
+        matches.append(index)
     if len(matches) != 1:
         raise PolicyMismatchError(
             'Policy must contain exactly one extended key belonging to this Passport')
