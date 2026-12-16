@@ -17,6 +17,7 @@
 
 STATIC mp_obj_t key_cb = mp_const_none;
 STATIC bool global_nav_keys_enabled = true;
+STATIC bool intercept_all_keys = false;
 
 STATIC bool is_global_key(uint32_t key)
 {
@@ -158,9 +159,12 @@ STATIC void mod_passport_lv_Keypad_read_cb(lv_indev_drv_t *drv, lv_indev_data_t 
 
     bool is_pressed = (buf & 0x80) == 0x80;
 
-    if (is_global_key(key))
+    if (is_global_key(key) || intercept_all_keys)
     {
-        mp_call_function_2(key_cb, MP_OBJ_NEW_SMALL_INT(key), is_pressed ? mp_const_true : mp_const_false);
+        if (key_cb != mp_const_none)
+        {
+            mp_call_function_2(key_cb, MP_OBJ_NEW_SMALL_INT(key), is_pressed ? mp_const_true : mp_const_false);
+        }
         return;
     }
 
@@ -195,6 +199,17 @@ STATIC mp_obj_t mod_passport_lv_Keypad_enable_global_nav_keys(mp_obj_t self_in, 
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_passport_lv_Keypad_enable_global_nav_keys_obj,
                                  mod_passport_lv_Keypad_enable_global_nav_keys);
+
+/// def intercept_all(self, enable):
+///     """
+///     Send every key to the key callback instead of LVGL, as on Passport.
+///     """
+STATIC mp_obj_t mod_passport_lv_Keypad_intercept_all(mp_obj_t self_in, mp_obj_t enable)
+{
+    intercept_all_keys = enable == mp_const_true ? true : false;
+    return mp_const_none;
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_passport_lv_Keypad_intercept_all_obj, mod_passport_lv_Keypad_intercept_all);
 
 /// def inject(self, ch, is_pressed):
 ///     """
@@ -260,6 +275,7 @@ STATIC const mp_rom_map_elem_t mod_passport_lv_Keypad_locals_dict_table[] = {
     {MP_ROM_QSTR(MP_QSTR_set_key_cb), MP_ROM_PTR(&mod_passport_lv_Keypad_set_key_cb_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_key_repeat), MP_ROM_PTR(&mod_passport_lv_Keypad_set_key_repeat_obj)},
     {MP_ROM_QSTR(MP_QSTR_enable_global_nav_keys), MP_ROM_PTR(&mod_passport_lv_Keypad_enable_global_nav_keys_obj)},
+    {MP_ROM_QSTR(MP_QSTR_intercept_all), MP_ROM_PTR(&mod_passport_lv_Keypad_intercept_all_obj)},
     {MP_ROM_QSTR(MP_QSTR_inject), MP_ROM_PTR(&mod_passport_lv_Keypad_inject_obj)},
     {MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&mod_passport_lv_Keypad___del___obj)},
 };

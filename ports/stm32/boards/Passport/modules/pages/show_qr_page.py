@@ -169,17 +169,14 @@ class ShowQRPage(Page):
 
     def on_key(self, key, pressed):
         from common import ui
-        import passport
-        is_sim = passport.IS_SIMULATOR
 
         if pressed:
-            # TODO: Fix this so the keycodes are the same here
-            if key == lv.KEY.RIGHT or (is_sim and key == 114):
+            if key == lv.KEY.RIGHT:
                 if self.qr_size_idx < 2:
                     self.qr_size_idx += 1
                     self.qr_encoder = None
                     ui.set_micron_bar_active_idx(self.qr_size_idx)
-            elif key == lv.KEY.LEFT or (is_sim and key == 108):
+            elif key == lv.KEY.LEFT:
                 if self.qr_size_idx > 0:
                     self.qr_size_idx -= 1
                     self.qr_encoder = None

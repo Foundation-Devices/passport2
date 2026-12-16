@@ -38,5 +38,3 @@ class KeypadWorker:
             key = ord(parts[0])
             # print('Received: {} {}'.format(key, parts[1]))
             common.keypad.keypad.enqueue_keycode(key, 1 if parts[1] == 'd' else 0)
-            if common.keypad.intercept_key_cb is not None:
-                common.keypad.intercept_key_cb(key, True if parts[1] == 'd' else False)

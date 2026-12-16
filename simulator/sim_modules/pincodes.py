@@ -196,11 +196,15 @@ class PinAttempt:
         from common import settings
         from utils import is_all_zero
 
+        # change_pin_task passes the PINs as bytes, set_initial_pin_task as text.
+        def as_bytes(pin):
+            return pin if isinstance(pin, (bytes, bytearray)) else pin.encode()
+
         new_secret = kwargs.get('new_secret', None)
         if new_secret == None:
             curr_pin = settings.current.get('__pin__', '').encode()
-            old_pin = kwargs.get('old_pin', '').encode()
-            new_pin = kwargs.get('new_pin', '').encode()
+            old_pin = as_bytes(kwargs.get('old_pin', ''))
+            new_pin = as_bytes(kwargs.get('new_pin', ''))
 
             # print('PIN_CHANGE: curr_pin={} old_pin={} new_pin={}'.format(curr_pin, old_pin, new_pin))
             if old_pin != curr_pin:
