@@ -1162,6 +1162,9 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
 
 {exp}
 
+{network_title}
+{network}
+
 {addr_title}
 {at}
 
@@ -1173,6 +1176,8 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
             name=escape_text(self.name),
             policy_title=recolor(HIGHLIGHT_TEXT_HEX, 'Policy:'),
             exp=exp,
+            network_title=recolor(HIGHLIGHT_TEXT_HEX, 'Network'),
+            network=self.chain.name,
             addr_title=recolor(HIGHLIGHT_TEXT_HEX, 'Addresses'),
             deriv_title=recolor(HIGHLIGHT_TEXT_HEX, 'Derivation'),
             dsum=dsum,

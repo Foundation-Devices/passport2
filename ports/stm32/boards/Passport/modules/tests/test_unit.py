@@ -240,6 +240,10 @@ def test_multisig_depth_one_xfp(test):
     assert test('multisig_depth_one_xfp.py') == b'OK'
 
 
+def test_multisig_network(test):
+    assert test('multisig_network.py') == b'OK'
+
+
 def test_multisig_missing_xfp(test):
     assert test('multisig_missing_xfp.py') == b'OK'
 
