@@ -100,6 +100,7 @@ class T9:
             self.ready()
 
     def on_key(self, key):
+        '''Returns True if the key was for a character and the text had no room for it.'''
         # print('t9.on_key({})'.format(key))
 
         # Cancel any timer
@@ -172,6 +173,7 @@ class T9:
                 else:
                     # We just canceled the previous timer, but we better signal a ready() to avoid hanging
                     self.ready()
+                    return True
 
             elif self.last_key == key:
                 # print('>>>>>>> CYCLE!!! cursor_pos={}'.format(self.cursor_pos))
@@ -208,6 +210,7 @@ class T9:
                 else:
                     # We just canceled the previous timer, but we better signal a ready() to avoid hanging
                     self.ready()
+                    return True
 
     def advance_cursor(self):
         # if not self.is_maxed_out():

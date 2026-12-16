@@ -220,6 +220,10 @@ def test_scrollbar_fade(test):
     assert test('scrollbar_fade.py') == b'OK'
 
 
+def test_text_input_full(test):
+    assert test('text_input_full.py') == b'OK'
+
+
 def test_lvgl_redraw_heap(test):
     assert test('lvgl_redraw_heap.py') == b'OK'
 
