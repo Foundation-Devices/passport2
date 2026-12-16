@@ -24,6 +24,10 @@ def test_ecdsa_bindings(test):
     assert test('ecdsa_bindings.py') == b'OK'
 
 
+def test_bitcoin_core_export(test):
+    assert test('bitcoin_core_export.py') == b'OK'
+
+
 def test_ext_settings(test):
     assert test('ext_settings.py') == b'OK'
 
