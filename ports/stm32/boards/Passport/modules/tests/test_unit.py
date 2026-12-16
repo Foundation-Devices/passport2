@@ -140,6 +140,10 @@ def test_ui(test):
     assert test('ui.py') == b'OK'
 
 
+def test_battery_level_refresh(test):
+    assert test('battery_level_refresh.py') == b'OK'
+
+
 def test_blockstream(test):
     assert test('blockstream.py') == b'OK'
 
