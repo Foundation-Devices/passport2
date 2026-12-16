@@ -265,11 +265,18 @@ validate_must_fail(MockOutput(output_script(OTHER_TAP_PUBKEY, None),
                               tap_subpaths={OTHER_TAP_PUBKEY: (OTHER_BIP86_SUBPATH, [])}),
                    CHANGE_WRONG_ACCOUNT_TYPE)
 
-# The burn: a P2WPKH output paying the hash of our x-only key, which only a Taproot
-# entry with a BIP84 path describes. No key can spend it.
-validate_must_fail(MockOutput(b'\x00\x14' + hash160(TAP_PUBKEY),
-                              tap_subpaths={TAP_PUBKEY: (BIP84_CHANGE_SUBPATH, [])}),
-                   CHANGE_WRONG_ACCOUNT_TYPE)
+# The burn: an output paying the hash of our x-only key, which only a Taproot entry
+# with that script's change path describes. No key can spend it, whether the hash is
+# paid as P2WPKH, as P2WPKH nested in P2SH, or as P2PKH.
+TAP_PUBKEY_HASH = hash160(TAP_PUBKEY)
+TAP_REDEEM_SCRIPT = b'\x00\x14' + TAP_PUBKEY_HASH
+for script_pubkey, path, redeem_script in (
+        (b'\x00\x14' + TAP_PUBKEY_HASH, BIP84_CHANGE_SUBPATH, None),
+        (b'\xa9\x14' + hash160(TAP_REDEEM_SCRIPT) + b'\x87', BIP49_SUBPATH, TAP_REDEEM_SCRIPT),
+        (b'\x76\xa9\x14' + TAP_PUBKEY_HASH + b'\x88\xac', BIP44_SUBPATH, None)):
+    validate_must_fail(MockOutput(script_pubkey, tap_subpaths={TAP_PUBKEY: (path, [])},
+                                  redeem_script=redeem_script),
+                       CHANGE_WRONG_ACCOUNT_TYPE)
 
 # The reverse: a P2WPKH output paying someone else's key, with our key in the Taproot map.
 validate_must_fail(MockOutput(b'\x00\x14' + hash160(OTHER_PUBKEY),
