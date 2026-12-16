@@ -70,6 +70,8 @@ class TextInputPage(Page):
         if not is_pressed:
             if self.is_showing_symbols:
                 ch = self.symbol_picker.get_selected_symbol()
+                if self.t9.is_maxed_out():
+                    self.input.show_full()
                 self.t9.insert(ch)
                 self.is_showing_symbols = False
                 self.t9.set_mode(self.last_input_mode)
@@ -145,5 +147,6 @@ class TextInputPage(Page):
             elif key == lv.KEY.DOWN:
                 self.symbol_picker.cursor_down()
         else:
-            self.t9.on_key(key)
+            if self.t9.on_key(key):
+                self.input.show_full()
             self.synchronize_with_t9()

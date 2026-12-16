@@ -9,10 +9,12 @@ from styles.style import Stylize
 from views import View
 from utils import InputMode
 from views import Icon, TextArea
-from styles.colors import TEXT_INPUT_BG, TEXT_INPUT_ICON
+from styles.colors import TEXT_INPUT_BG, TEXT_INPUT_FULL, TEXT_INPUT_ICON
 from constants import MENU_ITEM_CORNER_RADIUS
 
 _SIDE_WIDTH = const(18)
+_FULL_HOLD_MS = const(150)
+_FULL_FADE_MS = const(450)
 
 
 class TextInput(View):
@@ -56,7 +58,15 @@ class TextInput(View):
             default.align(lv.ALIGN.CENTER)
             # default.bg_color(GREEN, opa=128)
 
-        self.set_children([self.mode_view, self.text_area, self.filler])
+        # First, so it draws behind the text
+        self.full_view = View()
+        self.full_view.set_size(lv.pct(100), lv.pct(100))
+        self.full_view.add_flag(lv.obj.FLAG.IGNORE_LAYOUT)
+        with Stylize(self.full_view) as default:
+            default.bg_color(TEXT_INPUT_FULL)
+            default.opa(0)
+
+        self.set_children([self.full_view, self.mode_view, self.text_area, self.filler])
 
     def cursor_left(self):
         self.text_area.cursor_left()
@@ -89,6 +99,12 @@ class TextInput(View):
         self.text = text
         if self.is_mounted():
             self.text_area.lvgl_root.set_text(text)
+
+    def show_full(self):
+        # Flash the field, then fade back, when a character doesn't fit.
+        if self.is_mounted():
+            self.full_view.lvgl_root.set_style_opa(lv.OPA.COVER, 0)
+            self.full_view.lvgl_root.fade_out(_FULL_FADE_MS, _FULL_HOLD_MS)
 
     def set_mode(self, mode):
         self.input_mode = mode
