@@ -139,6 +139,8 @@ assert texts[3] == ['{}\n4 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Amou
                     ('ICON_CHECKMARK', HIGHLIGHT_TEXT_HEX, 'Verified'),
                     '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Change Address'), destinations[3])]
 assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in texts[4] and '42 sats' in texts[4]
+# The two outputs that leave the wallet, 1 and 3 sats, plus the fee.
+assert '{}\n46 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in texts[4]
 assert recolor(BLACK_HEX, 'Big Fee') in texts[4]
 assert texts[5] == [recolor(HIGHLIGHT_TEXT_HEX, 'Warning 1/4') + '\n', ('ICON_WARNING', COPPER_HEX, 'Warning'),
                     "{}\n\n{}\n{}\n\nBeware of the path\nm/84'/0'/0'/1/1000".format(
@@ -226,12 +228,15 @@ for label in ('Big Fee', 'Huge Fee', 'Unverified Fee'):
     assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in fee_page and recolor(BLACK_HEX, label) in fee_page
     assert ('42 sats' in fee_page) == fee_transaction.fee_is_verified
     assert ('Unverified' in fee_page) != fee_transaction.fee_is_verified
+    assert ('{}\n43 sats'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Total')) in fee_page) == fee_transaction.fee_is_verified
 
 self_send = render(Transaction(changes=(True, True), self_send=True, warnings=[suspicious]))
 assert len(self_send) == 4
 assert self_send[0].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 1/2'))
 assert self_send[1].startswith(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'))
 assert destinations[0] in self_send[0] and destinations[1] in self_send[1]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee') in self_send[2]
+assert recolor(HIGHLIGHT_TEXT_HEX, 'Total') not in self_send[2]
 assert '{}\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, 'Self-Send 2/2'), reason) in self_send[3][2]
 assert len(render(Transaction(changes=(False,)))) == 3
 assert render(Transaction(changes=(False,)))[1] == 'No change'

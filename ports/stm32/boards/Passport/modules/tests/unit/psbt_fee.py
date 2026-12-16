@@ -307,8 +307,11 @@ class MockFlow:
 review = SignPsbtCommonFlow.render_fee(MockFlow(unverified_fee_psbt))
 assert 'Unverified' in review
 assert '4000 sats' not in review
+assert '5000 sats' not in review
 
 review = SignPsbtCommonFlow.render_fee(MockFlow(verified_fee_psbt))
 assert '4000 sats' in review
+# The total is the 1000 sats sent plus the fee.
+assert '5000 sats' in review
 
 return_value.write(b'OK')
