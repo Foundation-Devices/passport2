@@ -8,7 +8,7 @@ from constants import NUM_BACKUP_PASSWORD_WORDS, TOTAL_BACKUP_CODE_DIGITS
 from flows import FilePickerFlow, Flow
 from pages import (BackupCodePage, ErrorPage, InsertMicroSDPage, LongSuccessPage,
                    PredictiveTextInputPage, QuestionPage, RecoveryModeChooserPage, SuccessPage)
-from utils import get_backup_code_as_password, get_backups_folder_path, spinner_task
+from utils import bind, get_backup_code_as_password, get_backup_picker_path, show_card_missing, spinner_task
 from tasks import verify_backup_task
 from errors import Error
 import microns
@@ -22,10 +22,19 @@ class VerifyBackupFlow(Flow):
         self.backup_password_words = []
         self.backup_password_prefixes = []
         self.decryption_password = None
+        self.return_bool = True
+        bind(self, show_card_missing)
 
     async def choose_file(self):
-        backups_path = get_backups_folder_path()
-        result = await FilePickerFlow(initial_path=backups_path, suffix='.7z', show_folders=True).run()
+        from files import CardMissingError
+
+        try:
+            initial_path = get_backup_picker_path()
+        except CardMissingError:
+            # Retrying comes back here, so the folder is chosen with the card in.
+            self.goto(self.show_card_missing)
+            return
+        result = await FilePickerFlow(initial_path=initial_path, suffix='.7z', show_folders=True).run()
         if result is None:
             # No file chosen, so go back to menu
             self.clear_credentials()

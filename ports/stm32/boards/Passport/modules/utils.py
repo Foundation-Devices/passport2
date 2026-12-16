@@ -1059,6 +1059,12 @@ def get_backups_folder_path():
     return get_folder_path()
 
 
+def get_backup_picker_path():
+    # Backups copied to the card by hand often sit at its root, so the picker starts
+    # there when the root has some; it also lists the backups folder.
+    return CardSlot.get_sd_root() if get_file_list(suffix='.7z') else get_backups_folder_path()
+
+
 def get_folder_path(folder=DIR_BACKUPS):
     return '{}/{}'.format(CardSlot.get_sd_root(), folder)
 
