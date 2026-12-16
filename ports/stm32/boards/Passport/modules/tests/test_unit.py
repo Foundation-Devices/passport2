@@ -64,6 +64,10 @@ def test_bip39_prefix_matching(test):
     assert test('bip39_prefix_matching.py') == b'OK'
 
 
+def test_seed_word_repeats(test):
+    assert test('seed_word_repeats.py') == b'OK'
+
+
 def test_hdnode_blank(test):
     assert test('hdnode_blank.py') == b'OK'
 

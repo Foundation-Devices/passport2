@@ -1596,7 +1596,9 @@ def insufficient_randomness(seed_words):
         if word_frequency[word] > 2:
             return True
 
-    return False
+    # Repeating entropy such as 7f7f...7f repeats a run of words, each only twice.
+    repeats = len(seed_words) - len(word_frequency)
+    return repeats >= max(3, len(seed_words) // 4)
 
 
 def get_multisig_policy():
