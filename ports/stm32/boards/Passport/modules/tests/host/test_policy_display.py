@@ -159,7 +159,7 @@ def test_canonical_full_descriptor_and_short_check_are_available_for_comparison(
     expected = append_checksum('wsh(pk({}/**))'.format(key_info(0)))
     assert policy.full_descriptor() == expected
     assert policy.descriptor_check() == expected[-8:].upper()
-    details = policy.format_details()
+    details = '\n'.join(policy.format_details())
     assert expected in details
     assert 'Internal policy ID' in details
 
@@ -500,4 +500,4 @@ def test_single_key_time_delay_keeps_encoding_in_technical_details():
     assert 'x 512' not in review
     assert 'This key must sign' in review
     assert 'All 1 keys' not in review
-    assert 'older(4194305): 1 x 512 = 512 seconds' in policy.format_details()
+    assert 'older(4194305): 1 x 512 = 512 seconds' in '\n'.join(policy.format_details())

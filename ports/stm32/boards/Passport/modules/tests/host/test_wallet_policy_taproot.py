@@ -437,7 +437,7 @@ def test_unspendable_key_leaves_no_key_path():
     pages = registered.format_review_pages()
     # The two leaves only: the unspendable key can't spend.
     assert '2' in pages[0] and 'ways to spend' in pages[0]
-    details = registered.format_details()
+    details = '\n'.join(registered.format_details())
     assert 'Key 1 - Unspendable' in details
     assert registered.format_signing_pages()
 
