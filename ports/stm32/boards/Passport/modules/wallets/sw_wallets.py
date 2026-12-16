@@ -16,6 +16,7 @@ from .coconut import CoconutWallet
 from .coinbits import CoinbitsWallet
 from .electrum import ElectrumWallet
 from .envoy import EnvoyWallet
+from .extended_public_key import ExtendedPublicKeyWallet
 from .fullynoded import FullyNodedWallet
 from .nunchuk import NunchukWallet
 from .simple_bitcoin_wallet import SimpleBitcoinWallet
@@ -97,4 +98,6 @@ supported_software_wallets = [
     TheyaWallet,
     UnchainedWallet,
     ZeusWallet,
+    # Last: for wallets and tools with no pairing of their own.
+    ExtendedPublicKeyWallet,
 ]

@@ -562,7 +562,9 @@ class ConnectWalletFlow(Flow):
 
     def goto_address_verification_method(self, save_curr=True):
         method = self.sw_wallet.get('address_validation_method', 'scan_rx_address')
-        if method == 'scan_rx_address':
+        if self.is_skip_address_verification_enabled():
+            self.goto(self.complete, save_curr=save_curr)
+        elif method == 'scan_rx_address':
             self.goto(self.scan_rx_address_intro, save_curr=save_curr)
         elif method == 'show_address':
             self.goto(self.show_rx_address_intro, save_curr=save_curr)

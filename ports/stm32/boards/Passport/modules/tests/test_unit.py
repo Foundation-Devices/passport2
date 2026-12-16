@@ -244,6 +244,10 @@ def test_casa_pairing(test):
     assert test('casa_pairing.py') == b'OK'
 
 
+def test_extended_public_key(test):
+    assert test('extended_public_key.py') == b'OK'
+
+
 def test_multisig_backup_records(test):
     assert test('multisig_backup_records.py') == b'OK'
 

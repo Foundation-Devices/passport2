@@ -9,6 +9,7 @@ that heap before LVGL replaces the bootloader splash screen.
 """
 
 import ast
+import re
 from pathlib import Path
 
 
@@ -76,3 +77,45 @@ def test_lazily_imported_wallet_policy_helpers_are_frozen():
     assert "'psbt_display.py'" in manifest
     assert "'tasks/search_for_address_task.py'" in manifest
     assert "'wallets/liana.py'" in manifest
+
+
+def _frozen(manifest):
+    return set(re.findall(r"'([\w/]+\.py)'", (MODULES.parent / manifest).read_text()))
+
+
+def _imported_files(source, files):
+    # The firmware files an import statement in a firmware module can load.
+    tree = ast.parse((MODULES / source).read_text(encoding='utf-8'))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                package = Path(source).parents[node.level - 1].as_posix()
+                parts = [p for p in (package, (node.module or '').replace('.', '/')) if p not in ('', '.')]
+                path = '/'.join(parts)
+            else:
+                path = node.module.replace('.', '/')
+            # `from package import name` loads package/name.py when name is a submodule.
+            paths = [path] + ['{}/{}'.format(path, alias.name) for alias in node.names]
+        elif isinstance(node, ast.Import):
+            paths = [alias.name.replace('.', '/') for alias in node.names]
+        else:
+            continue
+        for path in paths:
+            for candidate in (path + '.py', path + '/__init__.py'):
+                if candidate in files:
+                    yield candidate
+
+
+def test_every_module_a_frozen_module_imports_is_frozen():
+    # The simulator loads modules from source, so a module missing from the manifest
+    # only fails on the device, when it's first imported. Developer builds also freeze
+    # manifest_dev.py.
+    files = {path.relative_to(MODULES).as_posix() for path in MODULES.rglob('*.py')}
+    frozen = _frozen('manifest.py')
+    available = frozen | _frozen('manifest_dev.py')
+    missing = {}
+    for source in sorted(frozen):
+        for imported in _imported_files(source, files):
+            if imported not in available:
+                missing.setdefault(imported, []).append(source)
+    assert missing == {}
