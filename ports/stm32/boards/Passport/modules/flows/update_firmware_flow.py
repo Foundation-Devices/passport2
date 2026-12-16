@@ -15,6 +15,17 @@ from errors import Error
 import passport
 
 
+def is_for_this_model(filename, path):
+    # An update file starts with its model's magic number (fwheader.h), little-endian,
+    # so the other model's update isn't listed.
+    magic = b'PASS' if passport.IS_COLOR else b'SSAP'
+    try:
+        with open('{}/{}'.format(path, filename), 'rb') as fp:
+            return fp.read(len(magic)) == magic
+    except OSError:
+        return False
+
+
 class UpdateFirmwareFlow(Flow):
     def __init__(self, reset_after=True, statusbar=None):
         super().__init__(initial_state=self.choose_file, name='UpdateFirmwareFlow')
@@ -41,6 +52,7 @@ class UpdateFirmwareFlow(Flow):
 
         result = await FilePickerFlow(initial_path=root_path,
                                       suffix='-passport.bin',
+                                      filter_fn=is_for_this_model,
                                       show_folders=True).run()
         if result is None:
             self.set_result(False)
