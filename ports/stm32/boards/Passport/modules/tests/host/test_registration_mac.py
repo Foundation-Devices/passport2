@@ -69,6 +69,10 @@ class Settings:
     def save(self):
         self.saves += 1
 
+    def save_value(self, key, value):
+        self.set(key, value)
+        self.save()
+
     # wallet_policy._preflight() sizes the store it writes to.
     @property
     def temporary_settings(self):

@@ -56,6 +56,14 @@ def PagePlus(color=MICRON_GREY):
     return Icon(icon=lv.ICON_PAGE_PLUS, color=color)
 
 
+def PagePrev(color=MICRON_GREY):
+    return Icon(icon=lv.ICON_PAGE_PREV, color=color)
+
+
+def PageNext(color=MICRON_GREY):
+    return Icon(icon=lv.ICON_PAGE_NEXT, color=color)
+
+
 def PageQRSmall(color=MICRON_GREY):
     return Icon(icon=lv.ICON_PAGE_QR_SM, color=color)
 

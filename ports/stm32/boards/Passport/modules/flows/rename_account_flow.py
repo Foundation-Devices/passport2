@@ -77,7 +77,8 @@ class RenameAccountFlow(Flow):
             await self.wait_to_die()
 
         else:
-            await ErrorPage(text='Account NOT renamed: {}'.format(self.error)).show()
+            from ext_settings import SETTINGS_FULL
+            await ErrorPage(text=SETTINGS_FULL).show()
             self.set_result(False)
 
     async def show_error(self):

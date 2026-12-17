@@ -155,6 +155,14 @@ def test_multisig_save_task(test):
     assert test('multisig_save_task.py') == b'OK'
 
 
+def test_settings_full(test):
+    assert test('settings_full.py') == b'OK'
+
+
+def test_account_limit(test):
+    assert test('account_limit.py') == b'OK'
+
+
 def test_multisig_candidates(test):
     assert test('multisig_candidates.py') == b'OK'
 
@@ -185,6 +193,10 @@ def test_battery_level_refresh(test):
 
 def test_card_header_icons(test):
     assert test('card_header_icons.py') == b'OK'
+
+
+def test_page_dots(test):
+    assert test('page_dots.py') == b'OK'
 
 
 def test_blockstream(test):

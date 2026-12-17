@@ -32,6 +32,10 @@ from public_constants import DEVICE_SETTINGS
 # the settings own outright: a buffer created for the setting and not shared.
 SECRET_VOLATILE_KEYS = ('temporary_seed',)
 
+# Accounts, multisig wallets and wallet policies share the user settings' one record.
+SETTINGS_FULL = 'Settings storage is full, so changes can\'t be saved. ' \
+    'To make room, delete an account, a multisig wallet or a wallet policy.'
+
 
 class SettingsOutOfSpace(RuntimeError):
     pass
@@ -400,6 +404,15 @@ class ExtSettings:
             self.internal_save()
         except MemoryError:
             call_later_ms(250, self.write_out())
+        except SettingsOutOfSpace:
+            # Nothing was written. The next change tries again.
+            self.is_dirty = 0
+            from common import ui
+            from pages import ErrorPage
+
+            page = ui.get_active_page()
+            await ErrorPage(text=SETTINGS_FULL).show()
+            ui.pop_page(page)
 
     def find_spot(self, not_here=0):
         # search for a blank sector to use
@@ -460,7 +473,14 @@ class ExtSettings:
         self.blank()
 
     def internal_save(self):
-        # Make two saves in case one is corrupted
+        # Make two saves in case one is corrupted. The second's revision can be a digit longer,
+        # so check that one fits before writing either.
+        rev = self.current.get('_revision', 1)
+        self.current['_revision'] = rev + 2
+        try:
+            self._serialize_current()
+        finally:
+            self.current['_revision'] = rev
         self.do_save(erase_old_pos=True)
         self.do_save(erase_old_pos=False)
 
@@ -469,13 +489,36 @@ class ExtSettings:
             return
         self.internal_save()
 
+    def save_value(self, kn, v):
+        # Sets kn to v, a new object rather than the held one changed, and saves now. If the
+        # settings no longer fit, kn keeps its value and USER_SETTINGS_FULL is returned.
+        from errors import Error
+
+        had, old, dirty = self.in_current(kn), self.get_from_current(kn, None), self.is_dirty
+        self.set(kn, v)
+        try:
+            self.save()
+        except SettingsOutOfSpace:
+            if had:
+                self.set(kn, old)
+            else:
+                self.remove(kn)
+            # As before the change, so no background save rewrites the same settings.
+            self.is_dirty = dirty
+            return Error.USER_SETTINGS_FULL
+
     def do_save(self, erase_old_pos=True):
         # print('do_save({})'.format(erase_old_pos))
         # render as JSON, encrypt and write it.
-        self.current['_revision'] = self.current.get('_revision', 1) + 1
-        data = self._serialize_current()
-
-        pos = self.find_spot(self.my_pos)
+        rev = self.current.get('_revision', 1)
+        self.current['_revision'] = rev + 1
+        try:
+            data = self._serialize_current()
+            pos = self.find_spot(self.my_pos)
+        except BaseException:
+            # Nothing was written at the new revision.
+            self.current['_revision'] = rev
+            raise
         self.save_impl(pos, data=data, erase_old_pos=erase_old_pos)
 
         # print('save(): pos={}'.format(pos))

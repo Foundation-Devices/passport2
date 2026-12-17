@@ -17,8 +17,8 @@ class NewAccountFlow(Flow):
     def __init__(self):
         initial_state = self.enter_account_num
         xfp = settings.get('xfp')
-        self.accounts = get_accounts_by_xfp(xfp)
-        if len(self.accounts) >= MAX_ACCOUNTS:
+        # Account 0, Primary, shows whether or not it was saved.
+        if len({0} | {account.get('acct_num') for account in get_accounts_by_xfp(xfp)}) >= MAX_ACCOUNTS:
             initial_state = self.show_account_limit_message
 
         super().__init__(initial_state=initial_state, name='NewAccountFlow')
@@ -33,7 +33,8 @@ class NewAccountFlow(Flow):
         self.spinner_page.set_result(error is None)
 
     async def show_account_limit_message(self):
-        await ErrorPage(text='You\'ve reached the limit of {} accounts.'.format(MAX_ACCOUNTS)).show()
+        await ErrorPage(text='You\'ve reached the limit of {} accounts. Delete an account to add another.'.format(
+            MAX_ACCOUNTS)).show()
         self.set_result(False)
 
     async def enter_account_num(self):
@@ -98,7 +99,8 @@ class NewAccountFlow(Flow):
             await AutoBackupFlow().run()
             self.set_result(True)
         else:
-            await ErrorPage(text='New Account not saved: {}'.format(self.error)).show()
+            from ext_settings import SETTINGS_FULL
+            await ErrorPage(text=SETTINGS_FULL).show()
             self.set_result(False)
 
     async def show_error(self):

@@ -71,7 +71,8 @@ class RenameDerivedKeyFlow(Flow):
             await AutoBackupFlow().run()
             self.set_result(True)
         else:
-            self.error = 'Key NOT renamed: {}'.format(error)
+            from ext_settings import SETTINGS_FULL
+            self.error = SETTINGS_FULL
             self.goto(self.show_error)
 
     async def show_error(self):

@@ -150,5 +150,6 @@ It will only be displayed when this same passphrase is applied. Continue?'''
             await AutoBackupFlow().run()
             self.set_result(True)
         else:
-            await ErrorPage(text='New key details not saved: {}'.format(error)).show()
+            from ext_settings import SETTINGS_FULL
+            await ErrorPage(text=SETTINGS_FULL).show()
             self.set_result(False)
