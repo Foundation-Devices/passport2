@@ -258,6 +258,14 @@ class UI():
         # Only add these once there is a seed
         if has_seed():
             import stash
+            import chains
+
+            header_icons = []
+            if chains.current_chain().ctype == 'TBTC':
+                header_icons.append('ICON_TESTNET')
+            if is_passphrase_active():
+                header_icons.append('ICON_PASSPHRASE')
+
             for i in range(len(accounts)):
                 account = accounts[i]
                 # print('account[{}]={}'.format(account, i))
@@ -274,8 +282,8 @@ class UI():
                     'args': {'menu': account_menu, 'is_top_level': True},
                     'account': account
                 }
-                if is_passphrase_active():
-                    account_card['icon'] = 'ICON_PASSPHRASE'
+                if header_icons:
+                    account_card['icon'] = header_icons
 
                 card_descs.append(account_card)
 
@@ -283,10 +291,7 @@ class UI():
 
             for extension in supported_extensions:
                 if is_extension_enabled(extension['name']):
-                    if is_passphrase_active():
-                        extension['card']['icon'] = 'ICON_PASSPHRASE'
-                    else:
-                        extension['card']['icon'] = None
+                    extension['card']['icon'] = header_icons or None
                     card_descs.append(extension['card'])
 
             more_card = {
