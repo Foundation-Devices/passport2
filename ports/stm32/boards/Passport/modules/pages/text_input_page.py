@@ -13,7 +13,10 @@ from t9 import T9
 from keys import KEY_1
 import microns
 import passport
+import common
 from constants import MAX_TEXT_INPUT_LENGTH
+
+HOLD_MS = const(800)
 
 
 class TextInputPage(Page):
@@ -27,7 +30,8 @@ class TextInputPage(Page):
                  card_header=None,
                  statusbar=None,
                  left_micron=microns.Back,
-                 right_micron=microns.Checkmark):
+                 right_micron=microns.Checkmark,
+                 hold_digits=True):
         super().__init__(card_header=card_header,
                          statusbar=statusbar,
                          left_micron=left_micron,
@@ -36,6 +40,9 @@ class TextInputPage(Page):
         self.text = initial_text
         self.is_showing_symbols = False
         self.symbol_picker = None
+        self.hold_digits = hold_digits
+        self.held = None
+        self.hold_timer = None
         self.numeric_only = numeric_only
         if self.numeric_only:
             # Force to numeric input mode
@@ -99,6 +106,7 @@ class TextInputPage(Page):
         self.update_symbol_picker()
 
     def detach(self):
+        self.end_hold()
         self.lvgl_root.remove_event_cb(self.on_key)
         lv.group_remove_obj(self.lvgl_root)
         super().detach()
@@ -123,8 +131,31 @@ class TextInputPage(Page):
         self.input.set_mode(self.t9.mode)
         self.input.set_cursor_pos(self.t9.cursor_pos)
 
+    def end_hold(self):
+        if self.hold_timer is not None:
+            self.hold_timer._del()
+            self.hold_timer = None
+
+    def on_hold(self, _timer):
+        self.end_hold()
+        key, text, cursor_pos = self.held
+        if common.keypad.held_key() != key:
+            return
+        if self.is_showing_symbols:
+            self.left_action(False)
+        if self.t9.hold(key, text, cursor_pos):
+            self.input.show_full()
+        self.synchronize_with_t9()
+
     def on_key(self, event):
         key = event.get_key()
+
+        # A held digit key types its digit. While symbols show, only 1 does: it closes them.
+        self.end_hold()
+        if self.hold_digits and key in T9.numeric_keymap and self.t9.mode != InputMode.NUMERIC and \
+                (key == KEY_1 or not self.is_showing_symbols):
+            self.held = (key, self.t9.get_text(), self.t9.cursor_pos)
+            self.hold_timer = lv.timer_create(self.on_hold, HOLD_MS, None)
 
         if self.t9.mode != InputMode.NUMERIC and key == KEY_1:
             self.is_showing_symbols = not self.is_showing_symbols

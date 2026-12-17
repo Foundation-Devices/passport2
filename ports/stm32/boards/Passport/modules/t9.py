@@ -99,6 +99,19 @@ class T9:
             self.advance_cursor()
             self.ready()
 
+    def hold(self, key, text, cursor_pos):
+        '''Types a held key's digit in place of what its press did, given the text from before it.
+           Returns True if the text had no room for the digit.'''
+        self.cancel_timer()
+        self.last_key = None
+        self.map_pos = 0
+        self.text = list(text)
+        self.cursor_pos = cursor_pos
+        if self.is_maxed_out():
+            self.ready()
+            return True
+        self.insert(T9.numeric_keymap[key])
+
     def on_key(self, key):
         '''Returns True if the key was for a character and the text had no room for it.'''
         # print('t9.on_key({})'.format(key))
