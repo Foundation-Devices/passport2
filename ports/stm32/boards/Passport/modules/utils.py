@@ -919,10 +919,10 @@ def get_accounts_by_xfp(xfp):
     return [acct for acct in accounts if acct.get('xfp', None) == xfp]
 
 
-def get_account_by_name(name, xfp):
-    accounts = get_accounts_by_xfp(xfp)
-    for account in accounts:
-        if account.get('name') == name:
+def get_account_by_name(name, xfp, skip_num=None):
+    # Account 0 is only saved once renamed, so it's added under its default name.
+    for account in get_accounts_by_xfp(xfp) + [get_account_by_number(0, xfp)]:
+        if account.get('name') == name and account.get('acct_num') != skip_num:
             return account
 
     return None

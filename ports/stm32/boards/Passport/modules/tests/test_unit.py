@@ -235,6 +235,10 @@ def test_escaped_names(test):
     assert test('escaped_names.py') == b'OK'
 
 
+def test_account_names(test):
+    assert test('account_names.py') == b'OK'
+
+
 def test_address_layout(test):
     assert test('address_layout.py') == b'OK'
 
@@ -381,6 +385,10 @@ def test_multisig_missing_xfp(test):
 
 def test_multisig_descriptor_import(test):
     assert test('multisig_descriptor_import.py') == b'OK'
+
+
+def test_multisig_import_names(test):
+    assert test('multisig_import_names.py') == b'OK'
 
 
 def test_multisig_details_fragmented_heap(test):

@@ -37,13 +37,16 @@ class RenameAccountFlow(Flow):
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
         if result is not None:
+            result = result.strip()
+            if not result:
+                return
             self.new_account_name = result
 
             # Check for existing account with this name
-            existing_account = get_account_by_name(self.new_account_name, settings.get('xfp'))
+            existing_account = get_account_by_name(result, settings.get('xfp'), self.account.get('acct_num'))
             if existing_account is not None:
-                await ErrorPage(text='Account #{} already exists with the name "{}".'.format(
-                    existing_account.get('acct_num'), self.new_account_name)).show()
+                await ErrorPage(text='Account ##{} already exists with the name "{}".'.format(
+                    existing_account.get('acct_num'), result)).show()
                 return
 
             self.goto(self.do_rename)
