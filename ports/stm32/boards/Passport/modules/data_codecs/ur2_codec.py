@@ -25,6 +25,7 @@ class UR2Decoder(DataDecoder):
     def add_data(self, data):
         data = data.lower()
 
+        # Once parts are in, a refused frame is another QR's: the decoder keeps its parts, so skip it.
         try:
             self.frames = ur.decoder_receive(data)
         except ur.NotMultiPartError as exc:
@@ -35,15 +36,14 @@ class UR2Decoder(DataDecoder):
                     raise exc
                 except ur.OtherError as exc:
                     raise DecodeError(str(exc))
-            else:
-                raise DecodeError("""\
-Received single-part UR when multi-part reception was already in place""")
         except ur.UnsupportedError as exc:
             raise exc
         except ur.TooBigError as exc:
-            raise exc  # Re-raise as ScanQRResult has a method to check it.
+            if ur.decoder_is_empty():
+                raise exc  # Re-raise as ScanQRResult has a method to check it.
         except ur.OtherError as exc:
-            raise DecodeError(str(exc))
+            if ur.decoder_is_empty():
+                raise DecodeError(str(exc))
 
     def estimated_percent_complete(self):
         if self.value is not None:
