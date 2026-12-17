@@ -150,6 +150,7 @@ How would you like to proceed?"
 
             result = await ShowQRPage(qr_type=qr_type,
                                       qr_data=qr_data,
+                                      statusbar={'title': 'SIGNED'},
                                       left_micron=microns.MicroSD,
                                       right_micron=microns.Checkmark).show()
         except MemoryError as e:
@@ -158,6 +159,20 @@ How would you like to proceed?"
 
         if not result:
             self.goto(self.save_to_microsd)
+            return
+
+        if self.written:
+            self.set_result(True)
+            return
+
+        self.goto(self.confirm_finished)
+
+    async def confirm_finished(self):
+        # Unless it was saved to microSD, the signed PSBT is only in memory, and ending the
+        # flow loses it: a checkmark pressed by mistake would mean signing all over again.
+        # Short enough to show under the icon without scrolling.
+        if not await self.show_signed("Did your wallet scan the signed transaction?\n\nPassport won't save it."):
+            self.back()
             return
 
         self.set_result(True)
