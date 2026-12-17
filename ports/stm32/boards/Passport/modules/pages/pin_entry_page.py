@@ -16,7 +16,6 @@ from styles import Stylize
 from t9 import T9
 import microns
 import common
-from common import pa
 
 NUM_ATTEMPTS_LEFT_BRICK_WARNING = 5
 MIN_PIN_LENGTH = 6
@@ -32,7 +31,8 @@ class PINEntryPage(Page):
                  statusbar=None,
                  check_pin_prefix=False,
                  left_micron=microns.Back,
-                 right_micron=microns.Checkmark):
+                 right_micron=microns.Checkmark,
+                 attempts_left=None):
         super().__init__(card_header=card_header,
                          statusbar=statusbar,
                          left_micron=left_micron,
@@ -43,6 +43,7 @@ class PINEntryPage(Page):
         self.title = title
         self.pin = pin
         self.check_pin_prefix = check_pin_prefix
+        self.attempts_left = common.pa.attempts_left if attempts_left is None else attempts_left
         self.security_words_message = security_words_message
         self.security_words = []
 
@@ -86,17 +87,17 @@ class PINEntryPage(Page):
         self.input.set_width(lv.pct(100))
         self.add_child(self.input)
 
-        if pa.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
+        if self.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
             self.show_brick_warning()
 
         self.arrows = [lv.KEY.UP, lv.KEY.DOWN, lv.KEY.RIGHT, lv.KEY.LEFT]
 
     def show_brick_warning(self):
         if not self.brick_warning_shown:
-            if pa.attempts_left == 1:
+            if self.attempts_left == 1:
                 message = 'This is your FINAL attempt before Passport is permanently disabled.'
             else:
-                message = '{} attempts left\nuntil Passport is permanently disabled.'.format(pa.attempts_left)
+                message = '{} attempts left\nuntil Passport is permanently disabled.'.format(self.attempts_left)
             self.update_message(show_security_words=False, title='WARNING', icon='ICON_WARNING',
                                 message=message, color=COPPER)
             self.brick_warning_shown = True
@@ -209,7 +210,7 @@ class PINEntryPage(Page):
                 self.security_words = []
                 self.update_message(show_security_words=False, title=self.security_words_message)
 
-                if pa.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
+                if self.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
                     self.show_brick_warning()
 
                 self.t9.set_max_length(MAX_PIN_LENGTH)
@@ -278,7 +279,7 @@ class PINEntryPage(Page):
 
             self.update_message(show_security_words=True, title=self.security_words_message)
 
-        if not self.displaying_security_words and pa.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
+        if not self.displaying_security_words and self.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
             self.show_brick_warning()
 
     def on_ready(self, prefix):
@@ -302,5 +303,5 @@ class PINEntryPage(Page):
             if len(prefix) < NUM_DIGITS_FOR_SECURITY_WORDS:
                 self.t9.set_max_length(NUM_DIGITS_FOR_SECURITY_WORDS)
 
-        if pa.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
+        if self.attempts_left <= NUM_ATTEMPTS_LEFT_BRICK_WARNING:
             self.show_brick_warning()

@@ -182,7 +182,7 @@ class PinAttempt:
                 if self.attempts_left > MAX_PIN_ATTEMPTS:
                     self.attempts_left = MAX_PIN_ATTEMPTS
                 settings.set('__attempts_left__', self.attempts_left, True)
-                raise RuntimeError()
+                raise BootloaderError(PA_ERROR_CODES[EPIN_AUTH_FAIL], EPIN_AUTH_FAIL)
         else:
             # Reset to 21 when successfully logged in
             self.attempts_left = MAX_PIN_ATTEMPTS

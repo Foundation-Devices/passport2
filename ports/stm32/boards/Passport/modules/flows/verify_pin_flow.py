@@ -11,7 +11,16 @@ class VerifyPINFlow(Flow):
     def __init__(self):
         self.pin = ''
         self.attempts_left = None
-        super().__init__(initial_state=self.enter_pin, name='VerifyPINFlow')
+        super().__init__(initial_state=self.read_attempts, name='VerifyPINFlow')
+
+    async def read_attempts(self):
+        from tasks.verify_pin_task import read_attempts_left
+
+        self.attempts_left = read_attempts_left()
+        if self.attempts_left is None:
+            self.goto(self.show_read_error)
+        else:
+            self.goto(self.enter_pin)
 
     async def enter_pin(self):
         from pages import PINEntryPage
@@ -20,7 +29,8 @@ class VerifyPINFlow(Flow):
             card_header={'title': 'Enter PIN'},
             security_words_message='Recognize these Security Words?',
             left_micron=microns.Back,
-            right_micron=microns.Checkmark).show()
+            right_micron=microns.Checkmark,
+            attempts_left=self.attempts_left).show()
         if not is_done:
             self.set_result(False)
             return
@@ -36,6 +46,8 @@ class VerifyPINFlow(Flow):
         self.pin = ''
         if ok:
             self.set_result(True)
+        elif self.attempts_left is None:
+            self.goto(self.show_read_error)
         elif self.attempts_left == 0:
             self.goto(self.show_bricked_message)
         else:
@@ -50,6 +62,17 @@ class VerifyPINFlow(Flow):
                                  right_micron=microns.Retry).show()
         if result:
             self.goto(self.enter_pin)
+        else:
+            self.set_result(False)
+
+    async def show_read_error(self):
+        from pages import ErrorPage
+
+        result = await ErrorPage(text="Couldn't check how many PIN attempts are left.",
+                                 left_micron=microns.Back,
+                                 right_micron=microns.Retry).show()
+        if result:
+            self.goto(self.read_attempts)
         else:
             self.set_result(False)
 

@@ -4,9 +4,11 @@
 """Host tests: Passport asks for the PIN again before it shows or exports a seed, or shows the backup code."""
 
 import asyncio
+import binascii
 import builtins
-import re
+import hashlib
 import runpy
+import struct
 import sys
 import types
 from pathlib import Path
@@ -16,6 +18,7 @@ import pytest
 
 MODULES = Path(__file__).resolve().parents[2]
 SESSION_ATTEMPTS = 21
+READ_ERROR = "Couldn't check how many PIN attempts are left."
 
 
 class Flow:
@@ -55,14 +58,15 @@ def stub_module(name, default=None, **attrs):
 @pytest.fixture
 def env(monkeypatch):
     """Pages answer from env.answers (True when not scripted) and are logged in env.log."""
-    env = types.SimpleNamespace(log=[], answers={}, texts={}, spinner_calls=[], spinner_results=[],
-                                warnings=[], warning_results=[], resets=[])
+    env = types.SimpleNamespace(log=[], answers={}, texts={}, kwargs={}, spinner_calls=[], spinner_results=[],
+                                warnings=[], warning_results=[], resets=[], attempts_left=SESSION_ATTEMPTS)
 
     def make_page(name):
         class Page:
             def __init__(self, *args, **kwargs):
                 self.text = kwargs.get('text', args[0] if args else None)
                 self.options = kwargs.get('options')
+                env.kwargs.setdefault(name, []).append(kwargs)
 
             async def show(self):
                 env.log.append(name)
@@ -112,6 +116,8 @@ def env(monkeypatch):
         'pages': stub_module('pages', default=make_page),
         'flows': env.flows,
         'tasks': stub_module('tasks', login_task=None, verify_pin_task='verify_pin_task'),
+        'tasks.verify_pin_task': stub_module('tasks.verify_pin_task', read_attempts_left=lambda: (
+            env.attempts_left.pop(0) if isinstance(env.attempts_left, list) else env.attempts_left)),
         'utils': stub_module('utils', spinner_task=spinner_task, is_passphrase_active=lambda: False,
                              B2A=str, stylize_address=str),
         'serializations': stub_module('serializations', sha256=None),
@@ -131,6 +137,7 @@ def env(monkeypatch):
     monkeypatch.setitem(sys.modules, 'flows.login_flow', login_flow)
 
     env.load = lambda path, name: runpy.run_path(str(MODULES / path))[name]
+    env.attempts_shown = lambda: [kwargs['attempts_left'] for kwargs in env.kwargs['PINEntryPage']]
     return env
 
 
@@ -189,6 +196,7 @@ def test_child_key_export_asks_once_per_run(env):
     (1, 'Wrong PIN!\n\nThis is your FINAL attempt before Passport is permanently disabled.'),
 ])
 def test_wrong_pin_says_what_login_says_and_retries(env, attempts_left, text):
+    env.attempts_left = attempts_left + 1
     env.answers['PINEntryPage'] = [('111111', True), ('123456', True)]
     env.spinner_results = [(False, attempts_left, RuntimeError()), (True, SESSION_ATTEMPTS, None)]
     flow = env.load('flows/verify_pin_flow.py', 'VerifyPINFlow')()
@@ -196,16 +204,19 @@ def test_wrong_pin_says_what_login_says_and_retries(env, attempts_left, text):
     assert asyncio.run(flow.run()) is True
     assert env.log == ['PINEntryPage', 'ErrorPage', 'PINEntryPage']
     assert env.texts['ErrorPage'] == [text]
+    assert env.attempts_shown() == [attempts_left + 1, attempts_left]
     assert env.spinner_calls == [('Validating PIN', 'verify_pin_task', ['111111']),
                                  ('Validating PIN', 'verify_pin_task', ['123456'])]
     assert flow.pin == ''
 
 
-@pytest.mark.parametrize('answers,spinner_results,pages', [
-    ({'PINEntryPage': [('', False)]}, [], ['PINEntryPage']),
-    ({'ErrorPage': [False]}, [(False, 20, RuntimeError())], ['PINEntryPage', 'ErrorPage']),
+@pytest.mark.parametrize('reads,answers,spinner_results,pages', [
+    (SESSION_ATTEMPTS, {'PINEntryPage': [('', False)]}, [], ['PINEntryPage']),
+    (SESSION_ATTEMPTS, {'ErrorPage': [False]}, [(False, 20, RuntimeError())], ['PINEntryPage', 'ErrorPage']),
+    ([None], {'ErrorPage': [False]}, [], ['ErrorPage']),
 ])
-def test_back_shows_nothing(env, answers, spinner_results, pages):
+def test_back_shows_nothing(env, reads, answers, spinner_results, pages):
+    env.attempts_left = reads
     env.answers.update(answers)
     env.answers.setdefault('PINEntryPage', [('111111', True)])
     env.spinner_results = spinner_results
@@ -213,6 +224,25 @@ def test_back_shows_nothing(env, answers, spinner_results, pages):
 
     assert asyncio.run(flow.run()) is False
     assert env.log == pages
+
+
+@pytest.mark.parametrize('reads,spinner_results,pages', [
+    # The count can't be read before the first PIN page.
+    ([None, 1], [(True, SESSION_ATTEMPTS, None)], ['ErrorPage', 'PINEntryPage']),
+    # The check failed without a count.
+    ([SESSION_ATTEMPTS, 1], [(False, None, RuntimeError()), (True, SESSION_ATTEMPTS, None)],
+     ['PINEntryPage', 'ErrorPage', 'PINEntryPage']),
+])
+def test_a_missing_count_is_read_again_not_guessed(env, reads, spinner_results, pages):
+    env.attempts_left = reads
+    env.answers['PINEntryPage'] = [('123456', True)] * 2
+    env.spinner_results = spinner_results
+    flow = env.load('flows/verify_pin_flow.py', 'VerifyPINFlow')()
+
+    assert asyncio.run(flow.run()) is True
+    assert env.log == pages
+    assert env.texts['ErrorPage'] == [READ_ERROR]
+    assert env.attempts_shown()[-1] == 1
 
 
 def test_last_attempt_takes_the_login_disabled_path(env):
@@ -232,84 +262,160 @@ def test_last_attempt_takes_the_login_disabled_path(env):
     assert env.resets == [True]
 
 
-class FakeAttempt:
-    """The secure element: PIN 123456, FakeAttempt.left attempts left."""
-    instances = []
-    left = 20
+PIN = b'123456'
+SECRET = bytes(range(72))
+# pins.c's _hmac_attempt() covers magic_value to private_state, the fields before hmac.
+HMAC_AT = struct.calcsize('I32si6I')
+FIELDS = ('magic_value', 'pin', 'pin_len', 'delay_achieved', 'delay_required', 'num_fails', 'attempts_left',
+          'state_flags', 'private_state', 'hmac', 'change_flags', 'old_pin', 'old_pin_len', 'new_pin',
+          'new_pin_len', 'secret', 'cached_main_pin')
 
-    def __init__(self, fail_setup=False):
-        self.attempts_left = 0
-        self.fail_setup = fail_setup
-        FakeAttempt.instances.append(self)
 
-    def setup(self, pin):
-        if self.fail_setup:
-            raise RuntimeError(-106)
-        self.pin = pin
-        self.attempts_left = FakeAttempt.left
+class SecureElement:
+    """The bootloader's PIN calls (pins.c) for PIN 123456: every call but setup refuses an attempt
+    whose HMAC doesn't match its fields."""
 
-    def login(self):
-        if self.pin != '123456':
-            FakeAttempt.left -= 1
-            self.attempts_left = FakeAttempt.left
-            raise RuntimeError(-112)
-        FakeAttempt.left = SESSION_ATTEMPTS
+    def __init__(self, pincodes):
+        self.pc = pincodes
         self.attempts_left = SESSION_ATTEMPTS
-        return True
+        # Calls that fail once with SE_FAIL
+        self.failures = []
+
+    def hmac(self, buf):
+        inner = hashlib.sha256(b'pairing secret' + bytes(buf[:HMAC_AT])).digest()
+        return hashlib.sha256(inner).digest()
+
+    def dispatch(self, cmd, buf, method):
+        pc = self.pc
+        attempt = dict(zip(FIELDS, struct.unpack_from(pc.PIN_ATTEMPT_FMT_V1, buf)))
+        if method in self.failures:
+            self.failures.remove(method)
+            return -106
+        if method != pc.PIN_SETUP and attempt['hmac'] != self.hmac(buf):
+            return -100     # HMAC_FAIL
+        if method == pc.PIN_SETUP:
+            attempt.update(attempts_left=self.attempts_left, state_flags=0)
+        elif method == pc.PIN_ATTEMPT:
+            if attempt['pin'][:attempt['pin_len']] != PIN:
+                # The count comes back unsigned.
+                self.attempts_left -= 1
+                attempt['attempts_left'] = self.attempts_left
+                struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
+                return pc.EPIN_AUTH_FAIL
+            self.attempts_left = SESSION_ATTEMPTS
+            attempt.update(attempts_left=SESSION_ATTEMPTS, state_flags=pc.PA_SUCCESSFUL)
+        elif not attempt['state_flags'] & pc.PA_SUCCESSFUL:
+            return pc.EPIN_WRONG_SUCCESS
+        elif method == pc.PIN_GET_SECRET:
+            attempt['secret'] = SECRET
+        struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
+        buf[HMAC_AT:HMAC_AT + 32] = self.hmac(buf)
+        return 0
 
 
 @pytest.fixture
-def task_env(monkeypatch):
+def se(env, monkeypatch):
+    """The real PinAttempt, re-ask task and spinner results, with a session logged in."""
     async def sleep_ms(ms):
         pass
 
-    env = types.SimpleNamespace(fail_setup=False, results=[],
-                                session=types.SimpleNamespace(attempts_left=SESSION_ATTEMPTS, pin='123456',
-                                                              is_logged_in=True))
-    FakeAttempt.instances = []
-    FakeAttempt.left = 20
-    monkeypatch.setitem(sys.modules, 'common', stub_module('common', pa=env.session))
-    monkeypatch.setitem(sys.modules, 'uasyncio', stub_module('uasyncio', sleep_ms=sleep_ms))
-    monkeypatch.setitem(sys.modules, 'pincodes',
-                        stub_module('pincodes', PinAttempt=lambda: FakeAttempt(env.fail_setup)))
-    task = runpy.run_path(str(MODULES / 'tasks/verify_pin_task.py'))['verify_pin_task']
+    async def spinner_task(text, task, args=()):
+        result = []
 
-    async def on_done(*args):
-        env.results.append(args)
+        async def on_done(*args):
+            result.extend(args)
 
-    env.check = lambda pin: asyncio.run(task(on_done, pin))
+        await task(on_done, *args)
+        env.results.append((result[0], result[1], result[2] is None))
+        return result
+
+    stubs = {
+        'trezorcrypto': stub_module('trezorcrypto'),
+        'ustruct': struct,
+        'ubinascii': binascii,
+        'callgate': stub_module('callgate', get_is_bricked=lambda: False, get_anti_phishing_words=None,
+                                get_supply_chain_validation_words=None),
+        'se_commands': stub_module('se_commands', **runpy.run_path(str(MODULES / 'se_commands.py'))),
+        'uasyncio': stub_module('uasyncio', sleep_ms=sleep_ms),
+    }
+    for name, stub in stubs.items():
+        monkeypatch.setitem(sys.modules, name, stub)
+    pincodes = stub_module('pincodes', **runpy.run_path(str(MODULES / 'pincodes.py')))
+    monkeypatch.setitem(sys.modules, 'pincodes', pincodes)
+
+    env.se = env.common.system = SecureElement(pincodes)
+    env.common.pa = pincodes.PinAttempt()
+    env.common.pa.setup(PIN)
+    assert env.common.pa.login()
+
+    task = stub_module('tasks.verify_pin_task', **runpy.run_path(str(MODULES / 'tasks/verify_pin_task.py')))
+    monkeypatch.setitem(sys.modules, 'tasks.verify_pin_task', task)
+    sys.modules['tasks'].verify_pin_task = task.verify_pin_task
+    sys.modules['utils'].spinner_task = spinner_task
+    env.results = []
+    env.check = lambda pin: asyncio.run(spinner_task('Validating PIN', task.verify_pin_task, [pin]))
+
+    def session():
+        buf = bytearray(pincodes.PIN_ATTEMPT_SIZE_V1)
+        env.common.pa.marshal(buf)
+        return bytes(buf)
+    env.session = session
     return env
 
 
-@pytest.mark.parametrize('pin,fail_setup,ok,attempts_left', [
-    ('123456', False, True, SESSION_ATTEMPTS),
-    ('111111', False, False, 19),
-    # Not 0, which would read as a disabled Passport
-    ('123456', True, False, SESSION_ATTEMPTS),
+@pytest.mark.parametrize('pins,results', [
+    ([b'111111'], [(False, SESSION_ATTEMPTS - 1, False)]),
+    ([b'111111', PIN], [(False, SESSION_ATTEMPTS - 1, False), (True, SESSION_ATTEMPTS, True)]),
+    ([PIN], [(True, SESSION_ATTEMPTS, True)]),
 ])
-def test_task_checks_without_touching_the_login_state(task_env, pin, fail_setup, ok, attempts_left):
-    task_env.fail_setup = fail_setup
-    before = dict(vars(task_env.session))
+def test_the_session_is_left_as_it_was(se, pins, results):
+    before = se.session()
 
-    task_env.check(pin)
+    for pin in pins:
+        se.check(pin)
 
-    assert [(r[0], r[1], r[2] is None) for r in task_env.results] == [(ok, attempts_left, ok)]
-    assert len(FakeAttempt.instances) == 1
-    assert vars(task_env.session) == dict(before, attempts_left=attempts_left)
+    assert se.results == results
+    assert se.session() == before
+    assert se.common.pa.fetch() == SECRET
+    se.common.pa.change(old_pin=PIN, new_pin=b'654321')
 
 
-def test_wrong_pins_bring_the_pin_page_warning(task_env):
-    source = (MODULES / 'pages/pin_entry_page.py').read_text()
-    warn_at = int(re.search(r'^NUM_ATTEMPTS_LEFT_BRICK_WARNING = (\d+)', source, re.M).group(1))
-    FakeAttempt.left = task_env.session.attempts_left = warn_at + 2
+@pytest.mark.parametrize('failing', ['PIN_SETUP', 'PIN_ATTEMPT'])
+def test_a_check_the_secure_element_fails_gives_no_count(se, failing):
+    se.se.failures = [getattr(sys.modules['pincodes'], failing)]
 
-    task_env.check('111111')
-    assert task_env.session.attempts_left == warn_at + 1
-    task_env.check('111111')
-    assert task_env.session.attempts_left == warn_at
+    se.check(PIN)
 
-    task_env.check('123456')
-    assert task_env.session.attempts_left == SESSION_ATTEMPTS
+    # Neither the session's count nor the one setup read: both can be out of date.
+    assert se.results == [(False, None, False)]
+
+
+def test_one_attempt_left_shows_after_a_failed_read(se):
+    # Wrong PINs at earlier re-asks left one attempt; the session still has the count from login.
+    se.se.attempts_left = 1
+    se.se.failures = [sys.modules['pincodes'].PIN_SETUP]
+    se.answers['PINEntryPage'] = [(b'', False)]
+    verify_pin_flow = se.load('flows/verify_pin_flow.py', 'VerifyPINFlow')
+
+    assert asyncio.run(verify_pin_flow().run()) is False
+    assert se.log == ['ErrorPage', 'PINEntryPage']
+    assert se.texts['ErrorPage'] == [READ_ERROR]
+    assert se.attempts_shown() == [1]
+    assert se.common.pa.attempts_left == SESSION_ATTEMPTS
+
+
+def test_after_a_wrong_pin_and_back_the_seed_can_be_read_and_shown(se):
+    se.answers['PINEntryPage'] = [(b'111111', True), (PIN, True)]
+    se.answers['ErrorPage'] = [False]
+    verify_pin_flow = se.load('flows/verify_pin_flow.py', 'VerifyPINFlow')
+
+    assert asyncio.run(verify_pin_flow().run()) is False
+    assert se.common.pa.fetch() == SECRET
+
+    # The next PIN page counts the wrong PIN, which the session doesn't.
+    assert asyncio.run(verify_pin_flow().run()) is True
+    assert se.attempts_shown() == [SESSION_ATTEMPTS, SESSION_ATTEMPTS - 1]
+    assert se.common.pa.fetch() == SECRET
 
 
 BACKUP_CODE = [7] * 20
