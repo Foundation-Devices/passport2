@@ -692,7 +692,9 @@ class MiniscriptPolicy:
                 units = value & 0xffff
                 lines.append('older({}): {} x 512 = {} seconds'.format(value, units, units * 512))
         lines.append('Internal policy ID\n' + self.policy_id)
-        return '\n\n'.join(lines)
+        # Each part is shown as its own label, so no free block has to hold the whole text.
+        # Each but the last ends with the blank line that separates it from the next.
+        return [line + '\n' for line in lines[:-1]] + lines[-1:]
 
     def full_descriptor(self, with_checksum=True):
         descriptor = format_policy_descriptor(self.template, self.keys)

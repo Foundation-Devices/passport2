@@ -119,7 +119,7 @@ async def run_tests():
     assert [(xfp, deriv) for xfp, deriv, _ in wallet.xpubs] == \
         [(xfp_a, 'm/49/0/2'), (xfp_casa, 'm'), (MY_XFP, 'm/49/0/2')], wallet.xpubs
     assert wallet.my_deriv == 'm/49/0/2'
-    assert 'Unknown path' in wallet.format_details()
+    assert 'Unknown path' in '\n'.join(wallet.format_details())
 
     # A PSBT lists Casa's key under its real path. That finds this wallet, and its key
     # must derive from Casa's xpub. Cosigner A's path is still checked.

@@ -295,6 +295,10 @@ def test_multisig_descriptor_import(test):
     assert test('multisig_descriptor_import.py') == b'OK'
 
 
+def test_multisig_details_fragmented_heap(test):
+    assert test('multisig_details_fragmented_heap.py') == b'OK'
+
+
 def test_casa_pairing(test):
     assert test('casa_pairing.py') == b'OK'
 

@@ -1185,42 +1185,32 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
         return msg, is_dup
 
     def format_details(self):
-        import uio
         from utils import xfp2str
         from public_constants import AF_P2SH
 
-        # Show the xpubs; might be 2k or more rendered.
-        msg = uio.StringIO()
-
-        #         if verbose:
-        #             msg.write('''
-        # Policy: {M} of {N}
-
-        # Blockchain: {ctype}
-
-        # Addresses:
-        #   {at}\n\n'''.format(M=self.M, N=self.N, ctype=self.chain_type,
-        #                      at=self.render_addr_fmt(self.addr_fmt)))
-
+        # One text per cosigner, each shown as its own label: a long session can leave no
+        # free block as large as all of them. Joined with newlines, they are the whole text.
+        parts = []
         # Concern: the order of keys here is non-deterministic
         for idx, (xfp, deriv, xpub) in enumerate(self.xpubs):
-            if idx:
-                msg.write('\n----------\n\n')
-
             node = self.chain.deserialize_node(xpub, AF_P2SH)
             if deriv == 'm' and node.depth():
                 # A cosigner imported without its path (see check_xpub()).
                 deriv = 'Unknown path'
-            msg.write('%s:\n  %s\n\n%s\n' % (xfp2str(xfp), deriv, xpub))
+            text = '%s:\n  %s\n\n%s\n' % (xfp2str(xfp), deriv, xpub)
 
             if self.addr_fmt != AF_P2SH:
                 # SLIP-132 format [yz]pubs here when not p2sh mode.
                 # - has same info as proper bitcoin serialization, but looks much different
                 xp = self.chain.serialize_public(node, self.addr_fmt)
 
-                msg.write('\nSLIP-132 equiv:\n%s\n' % xp)
+                text += '\nSLIP-132 equiv:\n%s\n' % xp
 
-        return msg.getvalue()
+            if idx < len(self.xpubs) - 1:
+                text += '\n----------\n'
+            parts.append(text)
+
+        return parts
 
 
 def import_xpub(ln):
