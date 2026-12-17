@@ -38,6 +38,10 @@ def format_psbt_error(message):
             message,
         )
 
+    if lower.startswith('this multisig wallet needs your approval'):
+        # It already says what to do.
+        return message, None
+
     if lower.startswith('my xfp not involved'):
         # Raised only when an input names this Passport's key, so the key is the right one.
         return (

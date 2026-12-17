@@ -159,6 +159,10 @@ def test_registration_review(test):
     assert test('registration_review.py') == b'OK'
 
 
+def test_registration_reimport(test):
+    assert test('registration_reimport.py') == b'OK'
+
+
 def test_ui(test):
     assert test('ui.py') == b'OK'
 

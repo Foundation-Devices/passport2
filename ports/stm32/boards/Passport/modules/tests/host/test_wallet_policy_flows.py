@@ -262,11 +262,19 @@ def test_policy_import_starts_with_wallet_name_prompt(monkeypatch, key_count):
         def __init__(self, initial_state, name):
             self.state = initial_state
 
+        def goto(self, state, save_curr=True):
+            self.state = state
+
     monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(Flow=Flow, SaveToMicroSDFlow=object))
+    monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=None))
+    # A policy that isn't saved yet.
+    monkeypatch.setattr('wallet_policy.WalletPolicyRegistry',
+                        lambda settings: SimpleNamespace(find=lambda policy_id: (None, None)))
     module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
     policy = SimpleNamespace(keys=[SimpleNamespace(fingerprint="00000000")] * key_count, key_names=[''] * key_count,
-                             owned_key_indexes=(0,))
+                             owned_key_indexes=(0,), policy_id='new')
     flow = module.ImportWalletPolicyFlow(policy)
+    asyncio.run(flow.state())
     assert flow.state.__name__ == 'choose_name'
 
 
@@ -282,7 +290,7 @@ def test_policy_import_can_go_back_from_review_without_external_signers(monkeypa
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=object))
     results = []
     flow = SimpleNamespace(policy=SimpleNamespace(format_review_pages=lambda: ['Review']),
-                           external_key_indexes=(), back=lambda: results.append('back'))
+                           external_key_indexes=(), back=lambda: results.append('back') or True)
     asyncio.run(flow_method('wallet_policy_flow.py', 'ImportWalletPolicyFlow', 'show_overview')(flow))
     assert results == ['back']
 
