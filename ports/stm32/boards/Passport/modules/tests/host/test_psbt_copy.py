@@ -6,7 +6,6 @@
 import asyncio
 import base64
 import binascii
-import io
 import runpy
 import sys
 import types
@@ -95,8 +94,6 @@ def task(request, monkeypatch, tmp_path):
         'sffile': types.SimpleNamespace(SFFile=SFFile),
         'utils': types.SimpleNamespace(HexStreamer=BadDecoder, Base64Streamer=BadDecoder,
                                        HexWriter='hex', Base64Writer='base64'),
-        'uio': io,
-        'passport': types.SimpleNamespace(mem=types.SimpleNamespace(tmp_buf=bytearray(16))),
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)

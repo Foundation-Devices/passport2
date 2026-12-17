@@ -13,13 +13,10 @@ from public_constants import MAX_TXN_LEN
 
 
 async def copy_psbt_to_external_flash_task(on_done, on_progress, data, offset):
-    # A PSBT scanned from QR codes.
-    from uio import BytesIO
-    from passport import mem
-
+    # A PSBT scanned from QR codes. Read in place: a large one may not fit on the heap twice.
     async def copy():
-        with BytesIO(data) as fd:
-            return await copy_psbt(fd, len(data), offset, mem.tmp_buf)
+        psbt = memoryview(data)
+        return await copy_psbt(bytes(psbt[0:10]), (psbt,), len(psbt), offset)
 
     await report(on_done, copy)
 
@@ -28,11 +25,21 @@ async def copy_psbt_file_to_external_flash_task(on_done, on_progress, filename, 
     # A PSBT file on microSD.
     from files import CardSlot
 
+    def chunks(fd, buf):
+        while True:
+            n = fd.readinto(buf)
+            if not n:
+                return
+            yield memoryview(buf)[0:n]
+
     async def copy():
         with CardSlot():
             with open(filename, 'rb') as fd:
+                taste = fd.read(10)
+                psbt_len = fd.seek(0, 2)
+                fd.seek(0)
                 # Not mem.tmp_buf: reading the file into it sometimes failed.
-                return await copy_psbt(fd, fd.seek(0, 2), offset, bytearray(1024))
+                return await copy_psbt(taste, chunks(fd, bytearray(1024)), psbt_len, offset)
 
     await report(on_done, copy)
 
@@ -53,8 +60,8 @@ async def report(on_done, copy):
     await on_done(*result)
 
 
-async def copy_psbt(fd, psbt_len, offset, buf):
-    # Copy the PSBT in fd, psbt_len bytes, into external SPI flash through buf.
+async def copy_psbt(taste, chunks, psbt_len, offset):
+    # Copy the PSBT in chunks, psbt_len bytes starting with taste, into external SPI flash.
     # - accepts hex or base64 encoding, but binary prefered
     from sffile import SFFile
     from errors import Error
@@ -64,10 +71,6 @@ async def copy_psbt(fd, psbt_len, offset, buf):
         return (0, None, Error.PSBT_TOO_LARGE)
 
     # determine encoding used, although we prefer binary
-    fd.seek(0)
-    taste = fd.read(10)
-    fd.seek(0)
-
     if taste[0:5] == b'psbt\xff':
         decoder = None
 
@@ -89,21 +92,12 @@ async def copy_psbt(fd, psbt_len, offset, buf):
         # blank flash
         await out.erase()
 
-        while 1:
-            n = fd.readinto(buf)
-            if not n:
-                break
-
-            if n == len(buf):
-                abuf = buf
-            else:
-                abuf = memoryview(buf)[0:n]
-
+        for chunk in chunks:
             if not decoder:
-                out.write(abuf)
-                total += n
+                out.write(chunk)
+                total += len(chunk)
             else:
-                for here in decoder.more(abuf):
+                for here in decoder.more(chunk):
                     out.write(here)
                     total += len(here)
 
