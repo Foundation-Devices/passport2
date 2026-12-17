@@ -599,6 +599,9 @@ $(PY_BUILD)/formatfloat.o: COPT += -Os
 $(PY_BUILD)/parsenum.o: COPT += -Os
 $(PY_BUILD)/mpprint.o: COPT += -Os
 
+# Mostly strings and small arrays, which -O2 aligns to 4 bytes each.
+$(BUILD)/$(BUILD)/frozen_content.o $(PY_BUILD)/qstr.o $(BUILD)/$(LVGL_MPY:.c=.o): COPT += -Os
+
 all: $(TOP)/lib/stm32lib/README.md all_main $(BUILD)/firmware.hex
 
 ifeq ($(MBOOT_ENABLE_PACKING),1)
