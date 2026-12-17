@@ -3,9 +3,11 @@
 #
 # Which sighash types are supported depends on how an input gets signed, and that
 # depends on the output it spends. SIGHASH_DEFAULT only exists for taproot; legacy and
-# segwit v0 inputs can only do SIGHASH_ALL. Digests are checked against straight-line
-# reimplementations of the legacy and BIP-341 preimages, and taproot signatures against
-# a pure Python BIP-340 verifier, so nothing here shares code with what it is checking.
+# segwit v0 inputs can only do SIGHASH_ALL. An input with none of Passport's keys can
+# ask for any defined type, since Passport doesn't sign it. Digests are checked against
+# straight-line reimplementations of the legacy and BIP-341 preimages, and taproot
+# signatures against a pure Python BIP-340 verifier, so nothing here shares code with
+# what it is checking.
 
 from uio import BytesIO
 from ustruct import pack
@@ -13,7 +15,8 @@ from ustruct import pack
 from exceptions import FatalPSBTIssue
 from foundation import secp256k1
 from psbt import _InputTable, psbtInputProxy, psbtObject
-from public_constants import (PSBT_IN_SIGHASH_TYPE, PSBT_IN_TAP_BIP32_DERIVATION,
+from public_constants import (PSBT_IN_BIP32_DERIVATION, PSBT_IN_SIGHASH_TYPE,
+                              PSBT_IN_TAP_BIP32_DERIVATION,
                               PSBT_IN_TAP_INTERNAL_KEY, PSBT_IN_TAP_KEY_SIG,
                               PSBT_IN_TAP_LEAF_SCRIPT, PSBT_IN_TAP_MERKLE_ROOT,
                               PSBT_IN_TAP_SCRIPT_SIG, PSBT_IN_WITNESS_UTXO)
@@ -125,7 +128,10 @@ def psbt_field(key_type, value, key=b''):
 
 
 XONLY = b'\x02' * 32
-TAP_DERIVATION = (PSBT_IN_TAP_BIP32_DERIVATION, b'\x00' + pack('<II', 0x12345678, 1), XONLY)
+OUR_XFP = 0x12345678
+TAP_DERIVATION = (PSBT_IN_TAP_BIP32_DERIVATION, b'\x00' + pack('<II', OUR_XFP, 1), XONLY)
+DERIVATION = (PSBT_IN_BIP32_DERIVATION, pack('<II', OUR_XFP, 1), b'\x02' * 33)
+OTHER_DERIVATION = (PSBT_IN_BIP32_DERIVATION, pack('<II', 0x9abcdef0, 1), b'\x03' * 33)
 # One of each of BIP-371's input fields.
 TAPROOT_FIELDS = [
     TAP_DERIVATION,
@@ -150,7 +156,7 @@ def input_map(taproot, sighash, fields):
 
 def validate(sighash=None, taproot=False, fields=()):
     inp = psbtInputProxy(BytesIO(input_map(taproot, sighash, fields)), 0)
-    inp.validate(0, TXIN, 0)
+    inp.validate(0, TXIN, OUR_XFP)
     return inp.sighash
 
 
@@ -160,14 +166,27 @@ assert validate(taproot=True) == SIGHASH_DEFAULT
 assert validate(taproot=True, fields=[TAP_DERIVATION]) == SIGHASH_DEFAULT
 
 # Explicit SIGHASH_ALL is supported everywhere, including on taproot.
-assert validate(sighash=SIGHASH_ALL) == SIGHASH_ALL
-assert validate(sighash=SIGHASH_ALL, taproot=True) == SIGHASH_ALL
+assert validate(sighash=SIGHASH_ALL, fields=[DERIVATION]) == SIGHASH_ALL
+assert validate(sighash=SIGHASH_ALL, taproot=True, fields=[TAP_DERIVATION]) == SIGHASH_ALL
 
 # SIGHASH_DEFAULT is taproot only: elsewhere zero is not a defined hash type.
-assert validate(sighash=SIGHASH_DEFAULT, taproot=True) == SIGHASH_DEFAULT
+assert validate(sighash=SIGHASH_DEFAULT, taproot=True, fields=[TAP_DERIVATION]) == SIGHASH_DEFAULT
+must_raise(FatalPSBTIssue, lambda: validate(sighash=SIGHASH_DEFAULT, fields=[DERIVATION]))
 must_raise(FatalPSBTIssue, lambda: validate(sighash=SIGHASH_DEFAULT))
 
-for bad in (2, 3, 0x81, 0xffffffff):
+# Passport signs its own inputs with those only, also when other keys share the input.
+for bad in (2, 3, 0x81, 0x83, 0xffffffff):
+    must_raise(FatalPSBTIssue, lambda: validate(sighash=bad, fields=[DERIVATION]))
+    must_raise(FatalPSBTIssue, lambda: validate(sighash=bad, fields=[OTHER_DERIVATION, DERIVATION]))
+    must_raise(FatalPSBTIssue, lambda: validate(sighash=bad, taproot=True, fields=[TAP_DERIVATION]))
+
+# Another wallet's input can ask for any defined type: Passport's signatures commit to it
+# whatever its type. Undefined values are still refused.
+for other in (SIGHASH_ALL, 2, 3, 0x81, 0x82, 0x83):
+    assert validate(sighash=other) == other
+    assert validate(sighash=other, fields=[OTHER_DERIVATION]) == other
+    assert validate(sighash=other, taproot=True) == other
+for bad in (4, 0x80, 0x84, 0x101, 0xffffffff):
     must_raise(FatalPSBTIssue, lambda: validate(sighash=bad))
     must_raise(FatalPSBTIssue, lambda: validate(sighash=bad, taproot=True))
 

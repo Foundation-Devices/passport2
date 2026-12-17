@@ -323,6 +323,14 @@ def test_psbt_other_wallet_taproot_input(test):
     assert test('psbt_other_wallet_taproot_input.py') == b'OK'
 
 
+def test_psbt_other_wallet_sighash(test):
+    assert test('psbt_other_wallet_sighash.py') == b'OK'
+
+
+def test_psbt_other_wallet_sighash_unsigned(test):
+    assert test('psbt_other_wallet_sighash_unsigned.py') == b'OK'
+
+
 def test_multisig_cosigner_cache(test):
     assert test('multisig_cosigner_cache.py') == b'OK'
 
