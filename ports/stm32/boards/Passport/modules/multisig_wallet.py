@@ -210,6 +210,7 @@ class MultisigWallet:
         self.id = id                        # Unique id to associate multisig info with an account
         self.addr_fmt = addr_fmt            # address format for wallet
         self.my_deriv = deriv
+        self.mac = None                     # see registration_mac.py
 
         # calc useful cache value: numeric xfp+subpath, with lookup
         self.xfp_paths = {}
@@ -243,6 +244,8 @@ class MultisigWallet:
             opts['ft'] = self.addr_fmt
         if self.chain_type != 'BTC':
             opts['ch'] = self.chain_type
+        if self.mac:
+            opts['mac'] = self.mac
 
         # Data compression: most legs will all use same derivation.
         # put a int(0) in place and set option 'pp' to be derivation
@@ -283,36 +286,60 @@ class MultisigWallet:
         rv = cls(name, m_of_n, xpubs, id, addr_fmt=opts.get('ft', AF_P2SH),
                  chain_type=opts.get('ch', 'BTC'), deriv=deriv)
         rv.storage_idx = idx
+        rv.mac = opts.get('mac')
 
         return rv
 
+    def mac_fields(self):
+        # What decides the wallet's addresses and signing. Not the name, so a rename
+        # keeps the MAC.
+        fields = ['multisig', self.M, self.N, self.addr_fmt, self.chain_type]
+        for cosigner in self.xpubs:
+            fields.extend(cosigner)
+        return fields
+
     @classmethod
     def iter_wallets(cls, M=None, N=None, not_idx=None, addr_fmt=None):
-        # yield MS wallets we know about, that match at least right M,N if known.
+        # yield MS wallets we know about, that match at least right M,N if known,
+        # and whose MAC matches (see registration_mac.py)
+        from registration_mac import VERIFIED
+        for ms, state in cls.list_states(M, N, not_idx, addr_fmt):
+            if state == VERIFIED:
+                yield ms
+
+    @classmethod
+    def list_states(cls, M=None, N=None, not_idx=None, addr_fmt=None):
+        # Each matching wallet with its registration_mac state, used or not.
         # - this is only place we should be searching this list, please!!
         from common import settings
+        from registration_mac import RegistrationKey
         lst = settings.get('multisig', [])
+        found = []
 
-        for idx, rec in enumerate(lst):
-            if idx == not_idx:
-                # ignore one by index
-                continue
-
-            if M or N:
-                # peek at M/N
-                has_m, has_n = tuple(rec[1])
-                if M is not None and has_m != M:
-                    continue
-                if N is not None and has_n != N:
+        with RegistrationKey() as key:
+            for idx, rec in enumerate(lst):
+                if idx == not_idx:
+                    # ignore one by index
                     continue
 
-            if addr_fmt is not None:
-                opts = rec[3]
-                af = opts.get('ft', AF_P2SH)
-                if af != addr_fmt:
-                    continue
+                if M or N:
+                    # peek at M/N
+                    has_m, has_n = tuple(rec[1])
+                    if M is not None and has_m != M:
+                        continue
+                    if N is not None and has_n != N:
+                        continue
 
-            yield cls.deserialize(rec, idx)
+                if addr_fmt is not None:
+                    opts = rec[3]
+                    af = opts.get('ft', AF_P2SH)
+                    if af != addr_fmt:
+                        continue
+
+                ms = cls.deserialize(rec, idx)
+                found.append((ms, key.state(ms)))
+
+        return found
 
     def get_xfp_paths(self):
         # return list of lists [xfp, *deriv]
@@ -405,15 +432,24 @@ class MultisigWallet:
 
     @classmethod
     def get_by_idx(cls, nth):
-        # instance from index number (used in menu)
+        # instance from index number (used in menu), if its MAC matches
+        from registration_mac import VERIFIED
+        ms, state = cls.get_state_by_idx(nth)
+        return ms if state == VERIFIED else None
+
+    @classmethod
+    def get_state_by_idx(cls, nth):
         from common import settings
+        from registration_mac import RegistrationKey
         lst = settings.get('multisig', [])
         try:
             obj = lst[nth]
         except IndexError:
-            return None
+            return None, None
 
-        return cls.deserialize(obj, nth)
+        ms = cls.deserialize(obj, nth)
+        with RegistrationKey() as key:
+            return ms, key.state(ms)
 
     @classmethod
     def get_by_id(cls, id):
@@ -425,7 +461,7 @@ class MultisigWallet:
 
         for idx, v in enumerate(lst):
             if v[4] == id:
-                return cls.deserialize(v, idx)
+                return cls.get_by_idx(idx)
 
         return None
 

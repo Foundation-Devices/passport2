@@ -143,6 +143,14 @@ def test_multisig_candidates(test):
     assert test('multisig_candidates.py') == b'OK'
 
 
+def test_registration_mac(test):
+    assert test('registration_mac.py') == b'OK'
+
+
+def test_registration_review(test):
+    assert test('registration_review.py') == b'OK'
+
+
 def test_ui(test):
     assert test('ui.py') == b'OK'
 

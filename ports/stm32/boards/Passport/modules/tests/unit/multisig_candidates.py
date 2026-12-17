@@ -8,6 +8,7 @@ import common
 
 from multisig_wallet import MultisigWallet
 from public_constants import AF_P2WSH
+from registration_mac import RegistrationKey
 
 DERIVATION = "m/48'/0'/0'/2'"
 A, B, C = 0x11111111, 0x22222222, 0x33333333
@@ -18,16 +19,24 @@ def wallet(name, m, xfps):
     return MultisigWallet(name, (m, len(xfps)), keys, 1, addr_fmt=AF_P2WSH, deriv=DERIVATION)
 
 
+class Seed:
+    # The Secure Element's secret, which keys each registration's MAC.
+    def fetch(self):
+        return bytearray(range(1, 73))
+
+
 class MockSettings:
     def __init__(self, wallets):
-        self.records = [w.serialize() for w in wallets]
+        with RegistrationKey() as key:
+            self.records = [key.sign(w) for w in wallets]
 
     def get(self, key, default=None):
         return self.records if key == 'multisig' else default
 
 
-original_settings = common.settings
+original_settings, original_pa = common.settings, common.pa
 try:
+    common.pa = Seed()
     common.settings = MockSettings([wallet('Vault', 2, [A, B, C])])
 
     # A 2-of-2 over two of the vault's cosigners is a new wallet, not a
@@ -47,6 +56,6 @@ try:
     vault_paths = wallet('Vault', 2, [A, B, C]).get_xfp_paths()
     assert [w.name for w in MultisigWallet.find_candidates(vault_paths)] == ['Vault']
 finally:
-    common.settings = original_settings
+    common.settings, common.pa = original_settings, original_pa
 
 return_value.write(b'OK')

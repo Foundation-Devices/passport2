@@ -430,6 +430,14 @@ def test_relative_timelock_rejects_values_that_consensus_would_mask():
             (KEY_INFO, KEY_INFO.replace(XPUB[-1], '1')), (0,))
 
 
+@pytest.fixture
+def seed(monkeypatch):
+    # The registry adds each policy's MAC with a key from the seed.
+    monkeypatch.setitem(sys.modules, 'common', types.SimpleNamespace(
+        pa=types.SimpleNamespace(fetch=lambda: bytearray(range(1, 73)))))
+
+
+@pytest.mark.usefixtures('seed')
 def test_registry_validates_records_and_quarantines_corruption():
     settings = MockSettings()
     registry = WalletPolicyRegistry(settings)
@@ -451,6 +459,7 @@ def test_registry_validates_records_and_quarantines_corruption():
     assert registry.get(policy.policy_id) is None
 
 
+@pytest.mark.usefixtures('seed')
 def test_registry_preserves_settings_headroom():
     settings = MockSettings(maximum=900)
     registry = WalletPolicyRegistry(settings)

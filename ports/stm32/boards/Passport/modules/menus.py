@@ -359,27 +359,38 @@ def multisig_item_menu():
     ]
 
 
+def unverified_multisig_item_menu():
+    from flows import ReviewMultisigWalletFlow, DeleteMultisigFlow
+
+    return [
+        {'icon': 'ICON_TWO_KEYS', 'label': 'Check Wallet', 'flow': ReviewMultisigWalletFlow, 'exit_on_success': True},
+        {'icon': 'ICON_CANCEL', 'label': 'Delete', 'flow': DeleteMultisigFlow, 'exit_on_success': True},
+    ]
+
+
 def multisig_menu():
     from multisig_wallet import MultisigWallet
     from pages import MultisigPolicySettingPage, ErrorPage
     from flows import ImportMultisigWalletFromMicroSDFlow, ImportMultisigWalletFromQRFlow
+    from registration_mac import VERIFIED
     from utils import escape_text
     from common import settings
 
     xfp = settings.get('xfp')
-    multisigs = MultisigWallet.get_by_xfp(xfp)
+    # Also the wallets held back or refused by their MAC, to check or delete them.
+    multisigs = [(ms, state) for ms, state in MultisigWallet.list_states() if xfp in ms.xfp_paths]
 
     if len(multisigs) == 0:
         items = [{'icon': 'ICON_TWO_KEYS', 'label': '(None setup yet)', 'page': ErrorPage,
                   'args': {'text': "You haven't imported any multisig wallets yet."}}]
     else:
         items = []
-        for ms in multisigs:
+        for ms, state in multisigs:
             nice_name = '%d/%d: %s' % (ms.M, ms.N, escape_text(ms.name))
             items.append({
                 'icon': 'ICON_TWO_KEYS',
                 'label': nice_name,
-                'submenu': multisig_item_menu,
+                'submenu': multisig_item_menu if state == VERIFIED else unverified_multisig_item_menu,
                 # Adding this below causes the header to stick around after it shoudl be gone
                 # Probably need MenuFlow() to pop it off after
                 # 'args': {'card_header': {'title': nice_name}, 'context': ms.storage_idx}
@@ -418,23 +429,34 @@ def wallet_policy_item_menu():
     ]
 
 
+def unverified_wallet_policy_item_menu():
+    from flows.wallet_policy_flow import DeleteWalletPolicyFlow, ReviewWalletPolicyFlow
+
+    return [
+        {'icon': 'ICON_TWO_KEYS', 'label': 'Check Wallet', 'flow': ReviewWalletPolicyFlow, 'exit_on_success': True},
+        {'icon': 'ICON_CANCEL', 'label': 'Delete', 'flow': DeleteWalletPolicyFlow, 'exit_on_success': True},
+    ]
+
+
 def wallet_policy_menu():
     from common import settings
     from flows.wallet_policy_flow import (ImportWalletPolicyFromMicroSDFlow,
                                           ImportWalletPolicyFromQRFlow)
     from pages import ErrorPage
+    from registration_mac import VERIFIED
     from utils import escape_text, xfp2str
     from wallet_policy import WalletPolicyRegistry
 
     fingerprint = xfp2str(settings.get('xfp')).lower()
-    policies = list(WalletPolicyRegistry(settings).iter_policies(fingerprint))
+    # Also the policies held back or refused by their MAC, to check or delete them.
+    policies = WalletPolicyRegistry(settings).list_states(fingerprint)
     if policies:
         items = []
-        for policy in policies:
+        for policy, state in policies:
             items.append({
                 'icon': 'ICON_TWO_KEYS',
                 'label': escape_text(policy.name),
-                'submenu': wallet_policy_item_menu,
+                'submenu': wallet_policy_item_menu if state == VERIFIED else unverified_wallet_policy_item_menu,
                 'args': {'context': policy.policy_id},
             })
     else:

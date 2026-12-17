@@ -160,6 +160,7 @@ def test_nested_optional_timelock_does_not_hide_immediate_authorization():
 
 @pytest.fixture
 def multi_policy_input(monkeypatch, psbt_module):
+    from registration_mac import RegistrationKey
     from wallet_policy import MiniscriptPolicy
 
     class Node:
@@ -182,12 +183,14 @@ def multi_policy_input(monkeypatch, psbt_module):
     policy = MiniscriptPolicy('Registered multi', 'BTC',
                               'wsh(multi(2,@0/**,@1/**))', test_keys(2), (0,))
     derived, paths, _ = policy._derive_with_paths(0, 7, chain)
-    settings = {'wallet_policies': [policy.serialize()]}
-    monkeypatch.setitem(sys.modules, 'common', types.SimpleNamespace(settings=settings))
+    settings = {}
+    seed = types.SimpleNamespace(fetch=lambda: bytearray(range(1, 73)))
+    monkeypatch.setitem(sys.modules, 'common', types.SimpleNamespace(settings=settings, pa=seed))
     xfp = int.from_bytes(bytes.fromhex(policy.keys[0].fingerprint), 'little')
 
     def make_input(registered=True, include_global_xpubs=True):
-        settings['wallet_policies'] = [policy.serialize()] if registered else []
+        with RegistrationKey() as key:
+            settings['wallet_policies'] = [key.sign(policy)] if registered else []
         inp = psbt_module.psbtInputProxy(io.BytesIO(b'\x00'), 0)
         inp.fd = io.BytesIO(derived.witness_script)
         inp.witness_script = (0, len(derived.witness_script))
@@ -195,6 +198,7 @@ def multi_policy_input(monkeypatch, psbt_module):
         inp.sighash = 1
         psbt = object.__new__(psbt_module.psbtObject)
         psbt.inputs = [inp]
+        psbt.policies = None
         psbt.my_xfp = xfp
         psbt.active_policy = None
         psbt.active_multisig = None

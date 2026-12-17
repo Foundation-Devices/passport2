@@ -1521,9 +1521,12 @@ class psbtInputProxy(psbtProxy):
         from common import settings
         if not settings.get('wallet_policies', []):
             return False, None
-        from wallet_policy import WalletPolicyRegistry
+        if psbt.policies is None:
+            # Read once: each read checks the policies' MACs with the seed.
+            from wallet_policy import WalletPolicyRegistry
+            psbt.policies = list(WalletPolicyRegistry(settings).iter_policies(xfp2str(my_xfp).lower()))
         matches = []
-        for policy in WalletPolicyRegistry(settings).iter_policies(xfp2str(my_xfp).lower()):
+        for policy in psbt.policies:
             if policy.context != context:
                 continue
             try:
@@ -1964,6 +1967,8 @@ class psbtObject(psbtProxy):
         # - we are only supporting a single multisig wallet during signing
         self.active_multisig = None
         self.active_policy = None
+        # The registered wallet policies, once an input needs them.
+        self.policies = None
 
         self.warnings = []
 

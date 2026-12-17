@@ -116,6 +116,19 @@ async def restore_backup_task(on_done, decryption_password, backup_file_path):
             vals['setting.multisig'] = validate_backup_multisig_records(
                 vals['setting.multisig'], node.my_fingerprint(), derive_backup_node)
 
+        # A backup is trusted like the seed in it, so its registrations get their MAC
+        # from the restored seed (see registration_mac.py).
+        from registration_mac import RegistrationKey
+        with RegistrationKey(raw) as key:
+            if 'setting.multisig' in vals:
+                from multisig_wallet import MultisigWallet
+                vals['setting.multisig'] = [key.sign(MultisigWallet.deserialize(record))
+                                            for record in vals['setting.multisig']]
+            if policy_records:
+                from wallet_policy import MiniscriptPolicy
+                vals['setting.wallet_policies'] = [key.sign(MiniscriptPolicy.deserialize(record))
+                                                   for record in vals['setting.wallet_policies']]
+
     except Exception as e:
         await on_done(Error.CORRUPT_BACKUP_FILE)
         return

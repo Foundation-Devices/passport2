@@ -36,10 +36,20 @@ class MockSettings:
                 raise error
 
 
+class Seed:
+    # The Secure Element's secret, which keys each registration's MAC.
+    def fetch(self):
+        return bytearray(range(1, 73))
+
+
 class MockWallet:
     def __init__(self, storage_idx=-1, name='wallet'):
         self.storage_idx = storage_idx
         self.name = name
+        self.mac = None
+
+    def mac_fields(self):
+        return [self.name]
 
     def serialize(self):
         return {'name': self.name}
@@ -58,7 +68,8 @@ async def save(settings, ms):
 
 
 async def run_tests():
-    original_settings = common.settings
+    original_settings, original_pa = common.settings, common.pa
+    common.pa = Seed()
     try:
         # A successful save reports no error and leaves the appended wallet in place.
         settings = MockSettings([dict(entry) for entry in EXISTING])
@@ -103,7 +114,7 @@ async def run_tests():
 
         return_value.write(b'OK')
     finally:
-        common.settings = original_settings
+        common.settings, common.pa = original_settings, original_pa
 
 
 asyncio.run(run_tests())

@@ -12,6 +12,7 @@ import history
 import stash
 from exceptions import FatalPSBTIssue, FraudulentChangeOutput
 from psbt import psbtObject
+from registration_mac import RegistrationKey
 from tasks.sign_psbt_task import sign_psbt_task
 from wallet_policy import MiniscriptPolicy
 
@@ -29,6 +30,21 @@ class MemorySettings:
 
 if common.settings is None:
     common.settings = MemorySettings()
+
+
+class Seed:
+    # The Secure Element's secret, which keys each registration's MAC.
+    def fetch(self):
+        return bytearray(range(1, 73))
+
+
+common.pa = Seed()
+
+
+def registered(policy):
+    # The record an import saves.
+    with RegistrationKey() as key:
+        return key.sign(policy)
 
 
 class WatchOnlyNode:
@@ -104,7 +120,7 @@ async def run_test():
         (OWNED_KEY, FOREIGN_KEY), (0,))
     common.settings.set('chain', 'BTC')
     common.settings.set('xfp', 53912651)
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
 
     parsed = psbtObject.read_psbt(BytesIO(a2b_base64(PSBT_BASE64)))
     await parsed.validate()
@@ -228,7 +244,7 @@ async def run_single_sig_beside_policy_test():
         (OWNED_KEY, FOREIGN_KEY), (0,))
     common.settings.set('chain', 'BTC')
     common.settings.set('xfp', 53912651)
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     history.verify_amount = lambda *args: None
 
     for encoded, single_sig in ((SINGLE_SIG_FIRST_PSBT_BASE64, 0), (SINGLE_SIG_LAST_PSBT_BASE64, 1)):
@@ -295,7 +311,7 @@ async def run_liana_multipath_change_test():
     my_xfp = int.from_bytes(unhexlify('9f141cf0'), 'little')
     common.settings.set('chain', 'TBTC')
     common.settings.set('xfp', my_xfp)
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
 
     parsed = psbtObject.read_psbt(BytesIO(a2b_base64(LIANA_PSBT_BASE64)))
     await parsed.validate()
@@ -398,7 +414,7 @@ async def run_liana_recovery_signing_test():
         'Liana Recovery', 'TBTC', LIANA_RECOVERY_DESCRIPTOR, (0,))
     common.settings.set('chain', 'TBTC')
     common.settings.set('xfp', int.from_bytes(LIANA_RECOVERY_XFP, 'little'))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     history.verify_amount = lambda *args: None
 
     results = []

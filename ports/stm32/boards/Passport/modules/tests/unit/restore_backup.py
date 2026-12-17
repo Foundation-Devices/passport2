@@ -56,8 +56,11 @@ import ujson
 import backup_reader as reader_module
 from multisig_wallet import MultisigWallet
 from public_constants import AF_P2SH, AF_P2WSH
+from registration_mac import VERIFIED, RegistrationKey
 from tasks.restore_backup_task import restore_backup_task
 from ubinascii import hexlify as b2a_hex
+from utils import xfp2str
+from wallet_policy import MiniscriptPolicy
 
 
 ATTACKER_XFP = 0x11111111
@@ -110,6 +113,13 @@ string_m[1] = ['1', 2]
 string_format = ujson.loads(ujson.dumps(valid_multisig))
 string_format[3]['ft'] = 'p2wsh'
 
+policy_node = expected_node.clone()
+for element in (0x80000000 | 84, 0x80000000, 0x80000000):
+    policy_node.derive(element)
+policy = MiniscriptPolicy('Single', 'BTC', 'wsh(pk(@0/**))', (
+    "[%s/84'/0'/0']%s" % (xfp2str(expected_xfp).lower(), chains.get_chain('BTC').serialize_public(policy_node)),),
+    (0,))
+
 BACKUP_LINES = (
     '# Passport backup file! DO NOT CHANGE.',
     'raw_secret = "%s"' % b2a_hex(secret).decode(),
@@ -122,6 +132,7 @@ BACKUP_LINES = (
     'setting.backup_quiz = true',
     'setting.multisig = %s' % ujson.dumps(
         [valid_multisig, string_m, impostor_multisig, string_format, second_multisig]),
+    'setting.wallet_policies = %s' % ujson.dumps([policy.serialize()]),
 )
 BACKUP_CONTENTS = ('\n'.join(BACKUP_LINES) + '\n').encode()
 
@@ -250,6 +261,15 @@ assert 'bip39_passphrase' not in stored.persisted
 # The multisig records that belong to the restored seed are restored. The one
 # whose key does not derive from it and the two with mistyped fields are
 # dropped, and the seed is still restored.
-assert stored.persisted['multisig'] == [valid_multisig, second_multisig]
+restored = [MultisigWallet.deserialize(record) for record in stored.persisted['multisig']]
+restored_policies = [MiniscriptPolicy.deserialize(record) for record in stored.persisted['wallet_policies']]
+
+# They're restored with a MAC from the restored seed, so they're used without a review.
+with RegistrationKey(secret) as key:
+    assert [key.state(item) for item in restored + restored_policies] == [VERIFIED] * 3
+for item in restored:
+    item.mac = None
+assert [ujson.loads(ujson.dumps(ms.serialize())) for ms in restored] == [valid_multisig, second_multisig]
+assert [item.policy_id for item in restored_policies] == [policy.policy_id]
 
 return_value.write(b'OK')

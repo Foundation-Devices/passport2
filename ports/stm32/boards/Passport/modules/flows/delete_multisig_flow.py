@@ -13,7 +13,8 @@ class DeleteMultisigFlow(Flow):
         self.storage_idx = context
         self.error = None
 
-        self.ms = MultisigWallet.get_by_idx(self.storage_idx)
+        # Also one held back or refused by its MAC.
+        self.ms, _ = MultisigWallet.get_state_by_idx(self.storage_idx)
 
         if self.ms is not None:
             initial_state = self.confirm_delete
