@@ -163,7 +163,9 @@ e.g. "stm32f769xx.h" or "stm32f429xx.h"*/
  *-----------*/
 
 /*Enable the log module*/
+#ifndef LV_USE_LOG
 #define LV_USE_LOG      1
+#endif
 #if LV_USE_LOG
 
 /*How important log should be added:

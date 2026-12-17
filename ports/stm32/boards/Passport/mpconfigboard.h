@@ -20,6 +20,10 @@
 // Nothing in Passport imports these modules.
 #define MICROPY_PY_UZLIB (0)
 #define MICROPY_PY_UTIMEQ (0)
+// Passport runs only its frozen bytecode, so it needs no native code and no .mpy loader.
+#define MICROPY_EMIT_THUMB (0)
+#define MICROPY_EMIT_INLINE_THUMB (0)
+#define MICROPY_PERSISTENT_CODE_LOAD (0)
 
 #ifndef MICROPY_PY_MACHINE
 #define MICROPY_PY_MACHINE          (1)
