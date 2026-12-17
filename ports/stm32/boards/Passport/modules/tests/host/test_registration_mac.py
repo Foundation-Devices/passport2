@@ -26,6 +26,7 @@ if str(MODULES) not in sys.path:
 import registration_mac  # noqa: E402
 from registration_mac import HELD, REFUSED, VERIFIED, RegistrationKey  # noqa: E402
 from test_wallet_policy import KEY_INFO, RECOVERY_KEY_INFO, XPUB  # noqa: E402
+from test_wallet_policy_flows import flow_method  # noqa: E402
 from wallet_policy import MiniscriptPolicy, WalletPolicyRegistry  # noqa: E402
 
 # Seeds as SecretStash encodes 12 words: the main one, a temporary one.
@@ -271,6 +272,66 @@ def test_keeping_a_held_wallet_adds_its_mac_in_place(env):
     assert used(env) == USED
 
 
+class Page:
+    def __init__(self, text=None, **_kwargs):
+        Page.shown.append(text)
+
+    async def show(self):
+        return True
+
+
+async def spinner_task(_text, task, args):
+    results = []
+
+    async def on_done(*result):
+        results.append(result)
+
+    await task(on_done, *args)
+    return results[0]
+
+
+def import_again(env, wallet):
+    # ImportMultisigWalletFlow's first page, then the save once the user accepts it.
+    states = []
+    show_overview = flow_method('import_multisig_wallet_flow.py', 'ImportMultisigWalletFlow', 'show_overview')
+    show_overview.__globals__.update(LongTextPage=Page, ErrorPage=Page)
+    Page.shown = []
+    # Its duplicate check needs the chain modules. The simulator test runs it.
+    wallet.format_overview = lambda: ('', False)
+    flow = types.SimpleNamespace(ms=wallet, goto=states.append, refuse='refuse', show_details='details')
+    asyncio.run(show_overview(flow))
+    if states == ['details']:
+        assert run_task('save_multisig_wallet_task.py', wallet) is None
+    return states
+
+
+@pytest.mark.parametrize('saved', ['held', 'refused', 'other'])
+def test_importing_a_saved_wallet_again(env, saved):
+    record = import_wallet(env)[0]
+    if saved == 'refused':
+        # The wallet as the coordinator has it, but its MAC doesn't match.
+        record[3]['mac'] = '00' * 32
+    else:
+        del record[3]['mac']
+    before = json.loads(json.dumps(env.common.settings.current['multisig']))
+    # As a PSBT proposes it: its own name, no ID, and the cosigners in another order.
+    xpubs = make_wallet(env).xpubs[::-1]
+    if saved == 'other':
+        xpubs[0] = (ATTACKER_XFP, DERIVATION, 'xpub-attacker')
+    states = import_again(env, env.MultisigWallet('PSBT-2-of-2', (2, 2), xpubs, -1, addr_fmt=AF_P2WSH))
+    found = [(ms.name, ms.id, ms.my_deriv, state) for ms, state in env.MultisigWallet.list_states()]
+    if saved == 'held':
+        # Approved in place: one wallet, under its own name and ID.
+        assert states == ['details']
+        assert found == [('Vault', 'id-1', DERIVATION, VERIFIED)]
+    elif saved == 'refused':
+        assert states == ['refuse']
+        assert env.common.settings.current['multisig'] == before
+    else:
+        assert states == ['details']
+        assert found == [('Vault', 'id-1', DERIVATION, HELD), ('PSBT-2-of-2', -1, None, VERIFIED)]
+
+
 def test_rename_keeps_the_mac_valid(env):
     import_wallet(env)
     ms = env.MultisigWallet.get_by_idx(0)
@@ -372,6 +433,47 @@ def test_a_policy_without_a_mac_is_held_back_until_kept(env):
     policy_registry(env).approve(held)
     assert len(env.common.settings.current['wallet_policies']) == 1
     assert policy_used(env, policy.policy_id) == ('Recovery', ['Recovery'], ['Recovery'])
+
+
+def import_policy_again(env, monkeypatch, policy):
+    # ImportWalletPolicyFlow's save, once the user confirms the import.
+    class AutoBackupFlow:
+        async def run(self):
+            return True
+
+    tasks = types.ModuleType('tasks.wallet_policy_task')
+    tasks.__dict__.update(runpy.run_path(str(MODULES / 'tasks' / 'wallet_policy_task.py')))
+    monkeypatch.setitem(sys.modules, 'tasks.wallet_policy_task', tasks)
+    monkeypatch.setitem(sys.modules, 'pages', types.SimpleNamespace(ErrorPage=Page, SuccessPage=Page))
+    monkeypatch.setitem(sys.modules, 'flows', types.SimpleNamespace(AutoBackupFlow=AutoBackupFlow))
+    monkeypatch.setattr(sys.modules['utils'], 'spinner_task', spinner_task, raising=False)
+    Page.shown = []
+    states = []
+    flow = types.SimpleNamespace(policy=policy, goto=states.append, set_result=states.append, refuse='refuse',
+                                 choose_next_action='next')
+    asyncio.run(flow_method('wallet_policy_flow.py', 'ImportWalletPolicyFlow', 'save_policy')(flow))
+    return Page.shown, states
+
+
+@pytest.mark.parametrize('state', [HELD, REFUSED, VERIFIED], ids=['held', 'refused', 'verified'])
+def test_importing_a_saved_policy_again(env, monkeypatch, state):
+    policy_registry(env).save(make_policy())
+    record = env.common.settings.current['wallet_policies'][0]
+    if state == HELD:
+        del record['mac']
+    elif state == REFUSED:
+        record['mac'] = '00' * 32
+    before = [dict(record)]
+    shown, states = import_policy_again(env, monkeypatch, make_policy('Family'))
+    if state == HELD:
+        # Approved in place, under its own name.
+        assert (shown, states) == (['Wallet policy registered'], ['next'])
+        assert [(policy.name, found) for policy, found in policy_registry(env).list_states()] == \
+            [('Recovery', VERIFIED)]
+    else:
+        assert (shown, states) == (([], ['refuse']) if state == REFUSED else
+                                   (['This wallet policy is already registered.'], [False]))
+        assert env.common.settings.current['wallet_policies'] == before
 
 
 def test_policy_renames_keep_the_mac_valid(env):

@@ -533,6 +533,15 @@ class MultisigWallet:
 
         return None, diffs, len(similar)
 
+    def find_unverified(self):
+        # A saved copy of this wallet, under any name or cosigner order, whose MAC doesn't
+        # match, and its registration_mac state.
+        from registration_mac import VERIFIED
+        for ms, state in self.list_states(self.M, self.N, addr_fmt=self.addr_fmt):
+            if state != VERIFIED and ms.chain_type == self.chain_type and sorted(ms.xpubs) == sorted(self.xpubs):
+                return ms, state
+        return None, None
+
     def xpubs_with_xfp(self, xfp):
         # return set of indexes of xpubs with indicated xfp
         return set(xp_idx for xp_idx, (wxfp, _, _) in enumerate(self.xpubs)
@@ -1067,13 +1076,10 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
         # - xpubs_list is a list of (xfp+path, binary BIP32 xpub)
         # - already know not in our records.
         from common import settings
+        from registration_mac import HELD
 
         trust_mode = cls.get_trust_policy()
         # print('import_from_psbt(): trust_mode = {}'.format(trust_mode))
-
-        if trust_mode == MUSIG_REQUIRE:
-            # already checked for existing import and wasn't found, so fail
-            raise FatalPSBTIssue("XPUBs in PSBT do not match any existing wallet as required by multisig policy")
 
         # build up an in-memory version of the wallet.
         #  - capture address format based on path used for my leg (if standards compliant)
@@ -1099,6 +1105,13 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
 
         name = 'PSBT-%d-of-%d' % (M, N)
         ms = cls(name, (M, N), xpubs, -1, chain_type=expect_chain, addr_fmt=addr_fmt or AF_P2SH)
+
+        if trust_mode == MUSIG_REQUIRE:
+            # Not a wallet in use, so fail, saying so if it's saved but awaits approval.
+            if ms.find_unverified()[1] == HELD:
+                raise FatalPSBTIssue('This multisig wallet needs your approval. Open the wallet and select '
+                                     'Check Wallet, then try again.')
+            raise FatalPSBTIssue("XPUBs in PSBT do not match any existing wallet as required by multisig policy")
 
         # may just keep just in-memory version, no approval required, if we are
         # trusting PSBT's today, otherwise caller will need to handle UX w.r.t new wallet

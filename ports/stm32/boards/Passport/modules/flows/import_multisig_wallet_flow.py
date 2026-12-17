@@ -8,11 +8,25 @@ from pages import LongTextPage, ErrorPage
 
 
 class ImportMultisigWalletFlow(Flow):
+    question = 'Import new multisig wallet?'
+
     def __init__(self, ms):
         super().__init__(initial_state=self.show_overview, name='ImportMultisigWalletFlow')
         self.ms = ms
 
     async def show_overview(self):
+        from registration_mac import HELD, REFUSED
+
+        saved, state = self.ms.find_unverified()
+        if state == REFUSED:
+            self.goto(self.refuse)
+            return
+        if state == HELD:
+            # This import is the user's check, as at start-up: saving approves the saved copy.
+            ms = self.ms
+            ms.storage_idx, ms.name, ms.id, ms.my_deriv = saved.storage_idx, saved.name, saved.id, saved.my_deriv
+            self.question = 'Approve this saved multisig wallet?'
+
         msg, is_dup = self.ms.format_overview()
 
         if is_dup:
@@ -40,7 +54,7 @@ class ImportMultisigWalletFlow(Flow):
     async def confirm_import(self):
         from pages import QuestionPage
 
-        result = await QuestionPage('Import new multisig wallet?').show()
+        result = await QuestionPage(self.question).show()
 
         if not result:
             self.set_result(False)
@@ -63,6 +77,11 @@ class ImportMultisigWalletFlow(Flow):
         else:
             await ErrorPage(text='Unable to save multisig config.').show()
             self.set_result(False)
+
+    async def refuse(self):
+        await ErrorPage(text="This multisig wallet can't be verified. Delete it and import it again from "
+                             "your coordinator.").show()
+        self.set_result(False)
 
 
 class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
@@ -104,8 +123,3 @@ class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
         await super().import_wallet()
         if self.result:
             await InfoPage(text='Make a new microSD backup so it includes this wallet.').show()
-
-    async def refuse(self):
-        await ErrorPage(text="This multisig wallet can't be verified. Delete it and import it again from "
-                             "your coordinator.").show()
-        self.set_result(False)

@@ -61,6 +61,11 @@ def test_a_check_failure_explains_itself_and_keeps_the_message_as_details(techni
     assert format_psbt_error(technical) == (friendly, technical)
 
 
+def test_a_held_back_multisig_wallet_only_says_how_to_approve_it():
+    message = 'This multisig wallet needs your approval. Open the wallet and select Check Wallet, then try again.'
+    assert format_psbt_error(message) == (message, None)
+
+
 def test_running_out_of_memory_suggests_fewer_coins_with_the_memory_error_as_details():
     assert TOO_LARGE == 'This transaction is too large. Try spending fewer coins using coin control.'
     assert format_psbt_error('Transaction is too complex: memory allocation failed, allocating 4096 bytes') == (

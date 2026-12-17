@@ -50,7 +50,20 @@ class ImportWalletPolicyFlow(Flow):
             index for index in range(len(policy.keys))
             if index not in policy.owned_key_indexes and policy.keys[index].fingerprint is not None)
         self.key_name_position = 0
-        super().__init__(initial_state=self.choose_name, name='ImportWalletPolicyFlow')
+        super().__init__(initial_state=self.check_saved, name='ImportWalletPolicyFlow')
+
+    async def check_saved(self):
+        from common import settings
+        from registration_mac import HELD
+        from wallet_policy import WalletPolicyRegistry
+
+        saved, state = WalletPolicyRegistry(settings).find(self.policy.policy_id)
+        if state == HELD and saved.mac_fields() == self.policy.mac_fields():
+            # Importing it again approves the saved policy, so it's reviewed under its own names.
+            self.policy = saved
+            self.goto(self.show_overview, save_curr=False)
+        else:
+            self.goto(self.choose_name, save_curr=False)
 
     async def choose_name(self):
         import microns
@@ -125,7 +138,8 @@ class ImportWalletPolicyFlow(Flow):
         else:
             if self.external_key_indexes:
                 self.key_name_position = len(self.external_key_indexes) - 1
-            self.back()
+            if not self.back():
+                self.set_result(False)
 
     async def choose_technical_details(self):
         import microns
@@ -173,16 +187,24 @@ class ImportWalletPolicyFlow(Flow):
         from common import settings
         from errors import Error
         from pages import ErrorPage, SuccessPage
-        from tasks.wallet_policy_task import save_wallet_policy_task
+        from registration_mac import HELD, VERIFIED
+        from tasks.wallet_policy_task import approve_wallet_policy_task, save_wallet_policy_task
         from utils import spinner_task
         from wallet_policy import WalletPolicyRegistry
 
-        if WalletPolicyRegistry(settings).get(self.policy.policy_id):
+        saved, state = WalletPolicyRegistry(settings).find(self.policy.policy_id)
+        task = save_wallet_policy_task
+        if state == VERIFIED:
             await ErrorPage('This wallet policy is already registered.').show()
             self.set_result(False)
             return
-        error, = await spinner_task(
-            'Saving wallet policy', save_wallet_policy_task, args=[self.policy])
+        if saved:
+            if state != HELD or saved.mac_fields() != self.policy.mac_fields():
+                self.goto(self.refuse)
+                return
+            # This import is the user's check, as at start-up: approve the saved copy in place.
+            self.policy, task = saved, approve_wallet_policy_task
+        error, = await spinner_task('Saving wallet policy', task, args=[self.policy])
         if error is Error.USER_SETTINGS_FULL:
             await ErrorPage('Not enough settings space to save this wallet policy.').show()
             self.set_result(False)
@@ -280,6 +302,12 @@ class ImportWalletPolicyFlow(Flow):
         await ErrorPage(self.error).show()
         self.set_result(False)
 
+    async def refuse(self):
+        from pages import ErrorPage
+        await ErrorPage("This wallet policy can't be verified. Delete it and import it again from "
+                        "your coordinator.").show()
+        self.set_result(False)
+
 
 class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
     # A policy saved before Passport checked MACs is used again once the user keeps it.
@@ -322,12 +350,6 @@ class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
         else:
             await InfoPage(text='Make a new microSD backup so it includes this wallet policy.').show()
         self.set_result(error is None)
-
-    async def refuse(self):
-        from pages import ErrorPage
-        await ErrorPage("This wallet policy can't be verified. Delete it and import it again from "
-                        "your coordinator.").show()
-        self.set_result(False)
 
 
 class ImportWalletPolicyFromQRFlow(Flow):
