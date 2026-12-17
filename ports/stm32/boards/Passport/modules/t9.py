@@ -144,6 +144,8 @@ class T9:
             chars = keymap[key]
 
             if self.last_key is None:
+                # A new letter starts its key's cycle again, after Delete too
+                self.map_pos = 0
                 if not self.is_maxed_out():
                     ch = chars[0]
                     if self.numeric_only:
