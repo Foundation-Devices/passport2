@@ -755,6 +755,11 @@ int pin_change(pinAttempt_t* args) {
             }
 
             updates_for_good_login(new_digest);
+
+            // Python can't change fields under the HMAC: the session gets its new PIN here.
+            memset(args->pin, 0, MAX_PIN_LEN);
+            memcpy(args->pin, args->new_pin, args->new_pin_len);
+            args->pin_len = args->new_pin_len;
         }
     }
 

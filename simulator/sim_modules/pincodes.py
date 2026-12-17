@@ -216,6 +216,7 @@ class PinAttempt:
                 settings.set('__pin__', '', True)
             else:
                 settings.set('__pin__', new_pin.decode(), True)
+            self.pin = settings.current['__pin__']
 
             # We have to save because the caller tries to reset before the normal save timeout expires
             settings.save(True)

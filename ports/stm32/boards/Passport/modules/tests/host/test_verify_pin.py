@@ -272,11 +272,12 @@ FIELDS = ('magic_value', 'pin', 'pin_len', 'delay_achieved', 'delay_required', '
 
 
 class SecureElement:
-    """The bootloader's PIN calls (pins.c) for PIN 123456: every call but setup refuses an attempt
-    whose HMAC doesn't match its fields."""
+    """The bootloader's PIN calls (pins.c), starting with PIN 123456: every call but setup refuses an
+    attempt whose HMAC doesn't match its fields."""
 
     def __init__(self, pincodes):
         self.pc = pincodes
+        self.pin = PIN
         self.attempts_left = SESSION_ATTEMPTS
         # Calls that fail once with SE_FAIL
         self.failures = []
@@ -296,7 +297,7 @@ class SecureElement:
         if method == pc.PIN_SETUP:
             attempt.update(attempts_left=self.attempts_left, state_flags=0)
         elif method == pc.PIN_ATTEMPT:
-            if attempt['pin'][:attempt['pin_len']] != PIN:
+            if attempt['pin'][:attempt['pin_len']] != self.pin:
                 # The count comes back unsigned.
                 self.attempts_left -= 1
                 attempt['attempts_left'] = self.attempts_left
@@ -308,6 +309,11 @@ class SecureElement:
             return pc.EPIN_WRONG_SUCCESS
         elif method == pc.PIN_GET_SECRET:
             attempt['secret'] = SECRET
+        elif method == pc.PIN_CHANGE and attempt['change_flags'] & pc.CHANGE_WALLET_PIN:
+            if attempt['old_pin'][:attempt['old_pin_len']] != self.pin:
+                return pc.EPIN_OLD_AUTH_FAIL
+            self.pin = attempt['new_pin'][:attempt['new_pin_len']]
+            attempt.update(pin=attempt['new_pin'], pin_len=attempt['new_pin_len'])
         struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
         buf[HMAC_AT:HMAC_AT + 32] = self.hmac(buf)
         return 0
@@ -378,6 +384,15 @@ def test_the_session_is_left_as_it_was(se, pins, results):
     assert se.session() == before
     assert se.common.pa.fetch() == SECRET
     se.common.pa.change(old_pin=PIN, new_pin=b'654321')
+
+
+def test_the_pin_can_be_changed_twice(se):
+    se.common.pa.change(old_pin=PIN, new_pin=b'654321')
+    se.common.pa.change(old_pin=b'654321', new_pin=b'112233')
+
+    assert se.common.pa.fetch() == SECRET
+    se.check(b'112233')
+    assert se.results == [(True, SESSION_ATTEMPTS, True)]
 
 
 @pytest.mark.parametrize('failing', ['PIN_SETUP', 'PIN_ATTEMPT'])
