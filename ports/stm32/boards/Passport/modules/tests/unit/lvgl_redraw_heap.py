@@ -20,6 +20,9 @@ class UI:
     def set_right_micron(self, micron):
         pass
 
+    def set_more_below(self, more_below):
+        pass
+
 
 class Keypad:
     def set_active_page(self, page):

@@ -325,6 +325,9 @@ class ReviewUI:
     def set_right_micron(self, micron):
         self.right_micron = micron
 
+    def set_more_below(self, more_below):
+        pass
+
 
 class Keypad:
     def set_active_page(self, page):

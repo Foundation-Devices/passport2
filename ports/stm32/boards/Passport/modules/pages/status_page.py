@@ -67,6 +67,7 @@ class StatusPage(Page):
             default.pad_row(0)
             default.flex_align(main=lv.FLEX_ALIGN.START, cross=lv.FLEX_ALIGN.CENTER, track=lv.FLEX_ALIGN.CENTER)
         self.set_children([self.container])
+        self.scroll_view = self.container
 
         with Stylize(self.container, selector=lv.PART.SCROLLBAR) as scrollbar:
             scrollbar.pad(right=0)
