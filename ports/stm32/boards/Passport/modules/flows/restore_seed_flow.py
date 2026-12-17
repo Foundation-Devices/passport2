@@ -85,6 +85,8 @@ class RestoreSeedFlow(Flow):
                    {'label': '24 Words', 'value': 24},
                    {'label': 'Compact SeedQR', 'value': QRType.COMPACT_SEED_QR},
                    {'label': 'SeedQR', 'value': QRType.SEED_QR}]
+        if self.temporary:
+            options.append({'label': 'microSD Backup', 'value': 'backup'})
 
         choice = await ChooserPage(card_header={'title': 'Seed Format'}, options=options,
                                    left_micron=microns.Back).show()
@@ -92,6 +94,20 @@ class RestoreSeedFlow(Flow):
         if choice is None:
             if not self.back():
                 self.set_result(False)
+            return
+
+        if choice == 'backup':
+            from flows import RestoreBackupFlow
+            from pages import InfoPage
+
+            if not await RestoreBackupFlow(temporary=True).run():
+                self.set_result(False)
+                return
+
+            await SuccessPage(text='Temporary seed applied').show()
+            if settings.get('xfp') == settings.current.get('xfp'):
+                await InfoPage('This is the same seed as your main wallet').show()
+            await self.finish()
             return
 
         self.seed_format = choice
@@ -229,8 +245,6 @@ class RestoreSeedFlow(Flow):
         text = '{} seed'.format('Applying' if self.temporary else 'Saving')
         (error,) = await spinner_task(text, save_seed_task, args=[entropy])
         if error is None:
-            import common
-
             text = 'New seed imported and {}'.format('applied' if self.temporary else 'saved')
             await SuccessPage(text=text).show()
 
@@ -240,16 +254,20 @@ class RestoreSeedFlow(Flow):
             elif self.autobackup:
                 await AutoBackupFlow(offer=True).run()
 
-            if self.refresh_cards_when_done:
-                common.ui.full_cards_refresh()
-
-                await self.wait_to_die()
-            else:
-                self.set_result(True)
+            await self.finish()
         else:
             text = 'Unable to {} seed'.format('apply' if self.temporary else 'save')
             await ErrorPage(text).show()
             self.set_result(False)
+
+    async def finish(self):
+        if self.refresh_cards_when_done:
+            import common
+            common.ui.full_cards_refresh()
+
+            await self.wait_to_die()
+        else:
+            self.set_result(True)
 
     def set_result(self, result, forget_state=True):
         if not result:

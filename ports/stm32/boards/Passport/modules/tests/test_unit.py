@@ -419,6 +419,10 @@ def test_restore_backup(test):
     assert test('restore_backup.py') == b'OK'
 
 
+def test_temporary_seed_from_backup(test):
+    assert test('temporary_seed_from_backup.py') == b'OK'
+
+
 def test_backup_buffers(test):
     assert test('backup_buffers.py') == b'OK'
 

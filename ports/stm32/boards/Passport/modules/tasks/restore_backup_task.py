@@ -33,13 +33,10 @@ def restore_settings_from_backup(vals, settings):
         settings.set(setting_key, vals[k])
 
 
-async def restore_backup_task(on_done, decryption_password, backup_file_path):
-    from common import pa, settings
-
+def read_backup_secret(decryption_password, backup_file_path):
     contents, error = read_backup_file(decryption_password, backup_file_path)
     if error is not None:
-        await on_done(error)
-        return
+        return None, error
 
     vals = {}
     for line in contents.decode().split('\n'):
@@ -57,14 +54,10 @@ async def restore_backup_task(on_done, decryption_password, backup_file_path):
             # print("Unable to decode line: %r" % line)
             # Keep going to give user the best chance to restore
             pass
+    stash.blank_object(contents)
 
-    # Now restore the secret
     try:
         chain = chains.get_chain(vals.get('chain', 'BTC'))
-
-        if 'raw_secret' not in vals:
-            await on_done(Error.CORRUPT_BACKUP_FILE)
-            return
 
         raw = bytearray(SE_SECRET_LEN)
         rs = vals.pop('raw_secret')
@@ -74,18 +67,41 @@ async def restore_backup_task(on_done, decryption_password, backup_file_path):
         raw[0:len(x)] = x
 
         # Check that we can decode this right (might be different firmware)
-        opmode, bits, node = stash.SecretStash.decode(raw)
-        if not node:
-            await on_done(Error.CORRUPT_BACKUP_FILE)
-            return
+        _opmode, bits, node = stash.SecretStash.decode(raw)
+        stash.blank_object(bits)
 
-        # Cerify against xprv value (if we have it)
-        if 'xprv' in vals:
-            check_xprv = chain.serialize_private(node)
-            if check_xprv != vals['xprv']:
-                await on_done(Error.CORRUPT_BACKUP_FILE)
-                return
+        # Verify against the xprv value (if we have it)
+        if node and ('xprv' not in vals or chain.serialize_private(node) == vals['xprv']):
+            return (raw, chain, node, vals), None
+    except Exception:
+        pass
+    return None, Error.CORRUPT_BACKUP_FILE
 
+
+async def apply_temporary_seed_from_backup_task(on_done, decryption_password, backup_file_path):
+    from common import settings
+
+    backup, error = read_backup_secret(decryption_password, backup_file_path)
+    if error is None:
+        raw, _chain, node, _vals = backup
+        stash.blank_object(node)
+        settings.set_volatile('temporary_seed', raw)
+        with stash.SensitiveValues() as sv:
+            sv.capture_xpub(save=True)
+
+    await on_done(error)
+
+
+async def restore_backup_task(on_done, decryption_password, backup_file_path):
+    from common import pa, settings
+
+    backup, error = read_backup_secret(decryption_password, backup_file_path)
+    if error is not None:
+        await on_done(error)
+        return
+    raw, chain, node, vals = backup
+
+    try:
         def derive_backup_node(path):
             child = node.clone()
             for element in path:
