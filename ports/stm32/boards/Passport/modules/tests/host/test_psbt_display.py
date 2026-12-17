@@ -37,6 +37,10 @@ CHECK_FAILED = ("Passport couldn't check this transaction, so it's not safe to s
     ('Unknown multisig wallet',
      "This transaction uses a multisig wallet that isn't on Passport yet. "
      'Export the wallet from your software wallet, import it on Passport, then try again.'),
+    # Under Require Existing.
+    ('XPUBs in PSBT do not match any existing wallet as required by multisig policy',
+     "This transaction uses a multisig wallet that isn't on Passport yet. "
+     'Export the wallet from your software wallet, import it on Passport, then try again.'),
     ('My XFP not involved',
      "This transaction lists a multisig wallet that doesn't include this Passport. "
      "Check your software wallet's setup, then export the transaction again."),
@@ -61,8 +65,11 @@ def test_a_check_failure_explains_itself_and_keeps_the_message_as_details(techni
     assert format_psbt_error(technical) == (friendly, technical)
 
 
-def test_a_held_back_multisig_wallet_only_says_how_to_approve_it():
-    message = 'This multisig wallet needs your approval. Open the wallet and select Check Wallet, then try again.'
+@pytest.mark.parametrize('message', [
+    'This multisig wallet needs your approval. Open the wallet and select Check Wallet, then try again.',
+    "This multisig wallet can't be verified. Delete it and import it again from your coordinator.",
+], ids=['held', 'refused'])
+def test_a_held_back_or_refused_multisig_wallet_only_says_what_to_do(message):
     assert format_psbt_error(message) == (message, None)
 
 

@@ -79,8 +79,8 @@ class ImportMultisigWalletFlow(Flow):
             self.set_result(False)
 
     async def refuse(self):
-        await ErrorPage(text="This multisig wallet can't be verified. Delete it and import it again from "
-                             "your coordinator.").show()
+        from multisig_wallet import CANT_VERIFY
+        await ErrorPage(text=CANT_VERIFY).show()
         self.set_result(False)
 
 

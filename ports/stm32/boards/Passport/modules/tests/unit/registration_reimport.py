@@ -240,10 +240,10 @@ async def run_tests():
         assert common.settings.get('multisig') == [record]
         assert MultisigWallet.list_states()[0][1] == REFUSED
 
-    # Require Existing says a held-back wallet needs approval. A refused or unknown
-    # one fails as before.
+    # Require Existing says a held-back wallet needs approval, and a refused one
+    # can't be verified. An unknown one fails as before.
     common.settings.set('multisig_policy', MUSIG_REQUIRE)
-    assert require_existing_error() == NOT_EXISTING
+    assert require_existing_error() == REFUSED_MULTISIG
     save_vault(None)
     assert require_existing_error() == NEEDS_APPROVAL
     common.settings.set('multisig', [])

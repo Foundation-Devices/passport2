@@ -34,6 +34,9 @@ _MAX_COSIGNER_NODES = const(48)
 # wallets use it, besides one branch per cosigner.
 BIP45_SHARED_COSIGNER = 0x7fffffff
 
+# For a saved wallet whose MAC doesn't match (registration_mac.REFUSED).
+CANT_VERIFY = "This multisig wallet can't be verified. Delete it and import it again from your coordinator."
+
 # The descriptors that describe a multisig wallet, and its address format. sh(wsh(
 # goes first, as sh( would match it too. Only sortedmulti: Passport sorts the keys
 # in each script (BIP67).
@@ -1076,7 +1079,7 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
         # - xpubs_list is a list of (xfp+path, binary BIP32 xpub)
         # - already know not in our records.
         from common import settings
-        from registration_mac import HELD
+        from registration_mac import HELD, REFUSED
 
         trust_mode = cls.get_trust_policy()
         # print('import_from_psbt(): trust_mode = {}'.format(trust_mode))
@@ -1107,10 +1110,13 @@ configured derivation path length = (%d).' % (xfp2str(xfp), p_len, depth)
         ms = cls(name, (M, N), xpubs, -1, chain_type=expect_chain, addr_fmt=addr_fmt or AF_P2SH)
 
         if trust_mode == MUSIG_REQUIRE:
-            # Not a wallet in use, so fail, saying so if it's saved but awaits approval.
-            if ms.find_unverified()[1] == HELD:
+            # Not a wallet in use, so fail, saying why if it's saved.
+            state = ms.find_unverified()[1]
+            if state == HELD:
                 raise FatalPSBTIssue('This multisig wallet needs your approval. Open the wallet and select '
                                      'Check Wallet, then try again.')
+            if state == REFUSED:
+                raise FatalPSBTIssue(CANT_VERIFY)
             raise FatalPSBTIssue("XPUBs in PSBT do not match any existing wallet as required by multisig policy")
 
         # may just keep just in-memory version, no approval required, if we are
