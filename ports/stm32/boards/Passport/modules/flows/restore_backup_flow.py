@@ -17,7 +17,7 @@ from pages import (
     SuccessPage,
     YesNoChooserPage
 )
-from utils import spinner_task, get_backup_code_as_password, bind, show_card_missing
+from utils import spinner_task, get_backup_code_as_password, bind, show_card_missing, InputMode
 from tasks import get_backup_code_task
 from errors import Error
 import common
@@ -32,6 +32,7 @@ class RestoreBackupFlow(Flow):
         self.backup_code = [None] * TOTAL_BACKUP_CODE_DIGITS
         self.backup_password_words = []
         self.backup_password_prefixes = []
+        self.input_mode = InputMode.NUMERIC
         self.full_backup = full_backup
         self.autobackup = autobackup
         if not temporary:
@@ -108,9 +109,10 @@ class RestoreBackupFlow(Flow):
             word_list='bytewords',
             total_words=NUM_BACKUP_PASSWORD_WORDS,
             initial_words=self.backup_password_words,
-            initial_prefixes=self.backup_password_prefixes).show()
+            initial_prefixes=self.backup_password_prefixes,
+            initial_mode=self.input_mode).show()
 
-        (backup_password_words, self.backup_password_prefixes, _) = result
+        (backup_password_words, self.backup_password_prefixes, _, self.input_mode) = result
         if backup_password_words is None:
             cancel = await QuestionPage(text='Cancel password entry? ' +
                                         'All progress will be lost.').show()

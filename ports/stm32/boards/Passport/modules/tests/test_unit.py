@@ -64,6 +64,10 @@ def test_backup_password_entry(test):
     assert test('backup_password_entry.py') == b'OK'
 
 
+def test_predictive_text_letters(test):
+    assert test('predictive_text_letters.py') == b'OK'
+
+
 def test_pin_entry_brick_warning(test):
     assert test('pin_entry_brick_warning.py') == b'OK'
 

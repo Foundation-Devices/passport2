@@ -10,12 +10,17 @@ from pages import Page
 from utils import InputMode, set_list
 from views import TextInput, Label, View, ListItem, TextInput
 from styles import Stylize
-from keys import KEY_0, KEY_9
+from keys import KEY_0, KEY_1, KEY_aA1
+from t9 import T9
 import microns
 from predictive_utils import get_words_matching_prefix, word_to_keypad_numbers
 import passport
 
 RANDOM_WORD_STRING = "Generate Final Word"
+LETTERS_HINT = 'Letters work too. Aa1 switches between letters and numbers.'
+
+# Once per boot, not per page
+hint_shown = False
 
 
 class PredictiveTextInputPage(Page):
@@ -33,7 +38,8 @@ class PredictiveTextInputPage(Page):
                  initial_prefixes=None,
                  left_micron=microns.Back,
                  right_micron=microns.Forward,
-                 start_index=None):
+                 start_index=None,
+                 initial_mode=InputMode.NUMERIC):
         super().__init__(card_header=card_header,
                          statusbar=statusbar,
                          right_micron=right_micron,
@@ -59,9 +65,9 @@ class PredictiveTextInputPage(Page):
                 default.text_align(lv.TEXT_ALIGN.CENTER)
             self.add_child(self.title_view)
 
-        self.initial_prefix = self.prefixes[self.word_idx] if len(self.prefixes) > self.word_idx else ''
+        self.t9 = T9(text=self.get_prefix(), mode=initial_mode)
 
-        self.input = TextInput(text=self.initial_prefix, input_mode=InputMode.NUMERIC)
+        self.input = TextInput(text=self.t9.get_text(), input_mode=initial_mode)
         self.input.set_width(lv.pct(100))
         with Stylize(self.input) as default:
             default.flex_align(main=lv.FLEX_ALIGN.CENTER, cross=lv.FLEX_ALIGN.CENTER, track=lv.FLEX_ALIGN.CENTER)
@@ -87,12 +93,23 @@ class PredictiveTextInputPage(Page):
     def update_title(self):
         self.title_view.set_text(self.get_title())
 
-    def update_predictions(self):
-        if self.is_mounted():
-            prefix = self.input.get_text()
-        else:
-            prefix = self.initial_prefix
+    def get_prefix(self):
+        return self.prefixes[self.word_idx] if self.word_idx < len(self.prefixes) else ''
 
+    def show_word(self, word_idx):
+        self.word_idx = word_idx
+        self.t9 = T9(text=self.get_prefix(), mode=self.t9.mode)
+        self.sync_input()
+        self.update_title()
+        self.update_predictions()
+
+    def sync_input(self):
+        self.input.set_text(self.t9.get_text())
+        self.input.set_mode(self.t9.mode)
+        self.input.set_cursor_pos(self.t9.cursor_pos)
+
+    def update_predictions(self):
+        prefix = self.t9.get_text()
         if len(prefix) > 0:
             # print('Lookup words for {}'.format(prefix))
             set_list(self.prefixes, self.word_idx, prefix)
@@ -171,45 +188,32 @@ class PredictiveTextInputPage(Page):
             if len(self.selected_words) == self.total_words:
                 self.selected_words = self.selected_words[:-1]
 
-            self.set_result((self.selected_words, self.prefixes, True))
+            self.set_result((self.selected_words, self.prefixes, True, self.t9.mode))
             return
 
-        set_list(self.selected_words, self.word_idx, self.predictions[self.prediction_idx])
+        word = self.predictions[self.prediction_idx]
+        set_list(self.selected_words, self.word_idx, word)
 
         # Fill out the prefix to the full length of the selected word so the prediction
         # list has a single item in it.
-        set_list(self.prefixes, self.word_idx, str(
-            word_to_keypad_numbers(self.predictions[self.prediction_idx])))
+        if self.t9.mode == InputMode.NUMERIC:
+            word = str(word_to_keypad_numbers(word))
+        set_list(self.prefixes, self.word_idx, word)
         # print('selected_words={}'.format(self.selected_words))
         if len(self.selected_words) == self.total_words and self.word_idx == self.total_words - 1:
             # print('Returning selected_words and prefixes!')
             # Last value is "get random last word"
-            self.set_result((self.selected_words, self.prefixes, False))
+            self.set_result((self.selected_words, self.prefixes, False, self.t9.mode))
             return
         else:
-            # Reset (or lookup the prediction prefix and go to the next word index
-            self.word_idx += 1
-            prefix_text = ''
-            if self.word_idx < len(self.prefixes):
-                prefix_text = self.prefixes[self.word_idx]
-            self.input.set_text(prefix_text)
-
-            self.update_title()
-            self.update_predictions()
+            self.show_word(self.word_idx + 1)
 
     def left_action(self, is_pressed):
         if not is_pressed:
             if self.word_idx > 0:
-                self.word_idx -= 1
-                prefix_text = ''
-                if len(self.prefixes) >= self.word_idx:
-                    prefix_text = self.prefixes[self.word_idx]
-                self.input.set_text(prefix_text)
-
-                self.update_title()
-                self.update_predictions()
+                self.show_word(self.word_idx - 1)
             else:
-                self.set_result((None, self.prefixes, False))
+                self.set_result((None, self.prefixes, False, self.t9.mode))
 
     def attach(self, group):
         super().attach(group)
@@ -222,13 +226,10 @@ class PredictiveTextInputPage(Page):
         super().detach()
 
     def on_key(self, event):
-        # print('KEY!')
+        global hint_shown
+
         key = event.get_key()
-        if key == lv.KEY.RIGHT:
-            self.input.cursor_right()
-        elif key == lv.KEY.LEFT:
-            self.input.cursor_left()
-        elif key == lv.KEY.UP:
+        if key == lv.KEY.UP:
             if self.prediction_idx > 0:
                 self.prediction_idx -= 1
                 self.update_highlighted()
@@ -236,9 +237,13 @@ class PredictiveTextInputPage(Page):
             if self.prediction_idx < len(self.predictions) - 1:
                 self.prediction_idx += 1
                 self.update_highlighted()
-        elif key == lv.KEY.BACKSPACE:
-            self.input.del_char()
-            self.update_predictions()
-        elif key >= KEY_0 and key <= KEY_9:
-            self.input.add_char(chr(key))
-            self.update_predictions()
+        # Words have no spaces or symbols
+        elif self.t9.mode == InputMode.NUMERIC or key not in (KEY_0, KEY_1):
+            if key == KEY_aA1 and not hint_shown:
+                hint_shown = True
+                self.title_view.set_text(LETTERS_HINT)
+            prefix = self.t9.get_text()
+            self.t9.on_key(key)
+            self.sync_input()
+            if self.t9.get_text() != prefix:
+                self.update_predictions()

@@ -50,7 +50,7 @@ def get_words_matching_prefix(prefix, max=5, word_list='bip39'):
     from foundation import bip39
 
     # This actually handles bytewords too, depsite the name :(
-    matches = bip39.get_words_matching_prefix(prefix, max, word_list)
+    matches = bip39.get_words_matching_prefix(prefix.lower(), max, word_list)
     words = matches.split(',')
 
     # Python split() is brain-damaged - returns an array with a single empty string

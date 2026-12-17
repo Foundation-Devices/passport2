@@ -8,7 +8,8 @@ from constants import NUM_BACKUP_PASSWORD_WORDS, TOTAL_BACKUP_CODE_DIGITS
 from flows import FilePickerFlow, Flow
 from pages import (BackupCodePage, ErrorPage, InsertMicroSDPage, LongSuccessPage,
                    PredictiveTextInputPage, QuestionPage, RecoveryModeChooserPage, SuccessPage)
-from utils import bind, get_backup_code_as_password, get_backup_picker_path, show_card_missing, spinner_task
+from utils import (InputMode, bind, get_backup_code_as_password, get_backup_picker_path, show_card_missing,
+                   spinner_task)
 from tasks import verify_backup_task
 from errors import Error
 import microns
@@ -21,6 +22,7 @@ class VerifyBackupFlow(Flow):
         self.backup_code = [None] * TOTAL_BACKUP_CODE_DIGITS
         self.backup_password_words = []
         self.backup_password_prefixes = []
+        self.input_mode = InputMode.NUMERIC
         self.decryption_password = None
         self.return_bool = True
         bind(self, show_card_missing)
@@ -63,9 +65,10 @@ class VerifyBackupFlow(Flow):
             word_list='bytewords',
             total_words=NUM_BACKUP_PASSWORD_WORDS,
             initial_words=self.backup_password_words,
-            initial_prefixes=self.backup_password_prefixes).show()
+            initial_prefixes=self.backup_password_prefixes,
+            initial_mode=self.input_mode).show()
 
-        (words, self.backup_password_prefixes, _) = result
+        (words, self.backup_password_prefixes, _, self.input_mode) = result
         if words is None:
             cancel = await QuestionPage(text='Cancel password entry? All progress will be lost.').show()
             if cancel:

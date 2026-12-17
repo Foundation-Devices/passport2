@@ -7,7 +7,7 @@
 from flows import Flow, RandomFinalWordFlow
 import microns
 from pages import ErrorPage, PredictiveTextInputPage, SuccessPage, QuestionPage
-from utils import spinner_task, insufficient_randomness
+from utils import spinner_task, insufficient_randomness, InputMode
 from tasks import save_seed_task
 from public_constants import SEED_LENGTHS
 import lvgl as lv
@@ -30,6 +30,7 @@ class RestoreSeedFlow(Flow):
         self.index = 0
         self.seed_words = []
         self.prefixes = []
+        self.input_mode = InputMode.NUMERIC
         self.full_backup = full_backup
         self.autobackup = autobackup
         self.temporary = temporary
@@ -174,9 +175,10 @@ class RestoreSeedFlow(Flow):
             total_words=self.seed_length,
             initial_words=self.seed_words,
             initial_prefixes=self.prefixes,
-            start_index=self.index).show()
+            start_index=self.index,
+            initial_mode=self.input_mode).show()
 
-        seed_words, self.prefixes, self.get_last_word = result
+        seed_words, self.prefixes, self.get_last_word, self.input_mode = result
 
         if seed_words is None:
             cancel = await QuestionPage(

@@ -144,6 +144,7 @@ def load(monkeypatch, same_seed=False, card_in=True):
     utils.bind = bind
     utils.show_card_missing = show_card_missing
     utils.start_task = None
+    utils.InputMode = types.SimpleNamespace(NUMERIC=2)
 
     constants = types.ModuleType('constants')
     constants.TOTAL_BACKUP_CODE_DIGITS = 20

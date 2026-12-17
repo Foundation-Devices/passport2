@@ -139,6 +139,7 @@ def load_flow(monkeypatch, is_color, spinner_error=None, picker_path='/backups')
     utils = types.ModuleType('utils')
     utils.get_backup_code_as_password = lambda digits: ''.join(str(digit) for digit in digits)
     utils.get_backups_folder_path = lambda: '/backups'
+    utils.InputMode = types.SimpleNamespace(NUMERIC=2)
     Card.picker_path = picker_path
 
     def get_backup_picker_path():
@@ -343,7 +344,7 @@ def test_both_credentials_verify_and_clear_on_both_screens(monkeypatch, is_color
     words = ['able', 'acid', 'also', 'apex', 'aqua', 'arch']
     RecoveryModeChooserPage.result = (
         RecoveryMode.BACKUP_PASSWORD_6_WORDS if legacy else RecoveryMode.BACKUP_CODE_20_DIGITS)
-    PredictiveTextInputPage.result = (words, ['a'] * 6, None)
+    PredictiveTextInputPage.result = (words, ['a'] * 6, None, 2)
     BackupCodePage.result = [1] * 20
     for _ in range(4):
         run(flow.state())
@@ -360,13 +361,16 @@ def test_legacy_retry_returns_to_password_entry(monkeypatch):
     FilePickerFlow.result = ('backup.7z', '/backups/backup.7z', False)
     RecoveryModeChooserPage.result = RecoveryMode.BACKUP_PASSWORD_6_WORDS
     words = ['able'] * 6
-    PredictiveTextInputPage.result = (words, ['a'] * 6, None)
+    PredictiveTextInputPage.result = (words, ['a'] * 6, None, 1)
     ErrorPage.result = True
     for _ in range(4):
         run(flow.state())
     assert flow.state == flow.enter_backup_password
     assert flow.backup_password_words == words
     assert flow.decryption_password is None
+    # The words come back in the input mode they were entered in.
+    run(flow.state())
+    assert PredictiveTextInputPage.shown[-1]['initial_mode'] == 1
 
 
 @pytest.mark.parametrize('cancel', [True, False])
@@ -375,7 +379,7 @@ def test_legacy_entry_cancellation(monkeypatch, cancel):
     flow.state = flow.enter_backup_password
     flow.prev_states = [flow.choose_file, flow.select_recovery_mode]
     flow.backup_password_words = ['able'] * 6
-    PredictiveTextInputPage.result = (None, ['a'] * 6, None)
+    PredictiveTextInputPage.result = (None, ['a'] * 6, None, 2)
     QuestionPage.result = cancel
     run(flow.state())
     assert flow.state == (flow.select_recovery_mode if cancel else flow.enter_backup_password)
