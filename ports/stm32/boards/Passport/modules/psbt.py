@@ -28,6 +28,7 @@ from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, IncorrectActiveK
                         CHANGE_WRONG_ACCOUNT_TYPE)
 from serializations import ser_compact_size, deser_compact_size, hash160, deser_compact_size_bytes
 from serializations import CTxIn, CTxInWitness, CTxOut, SIGHASH_ALL, VALID_SIGHASHES, SIGHASH_DEFAULT
+from serializations import SIGHASH_NONE, SIGHASH_SINGLE, SIGHASH_ANYONECANPAY
 from serializations import ser_push_data, uint256_from_bytes
 from serializations import ser_string
 from ubinascii import hexlify as b2a_hex
@@ -1184,6 +1185,11 @@ class _InputTable:
         _set_uint(buf, off + _REC_SIG, 3, ref)
 
 
+# Defined, but Passport doesn't sign with them.
+_OTHER_SIGHASHES = [SIGHASH_NONE, SIGHASH_SINGLE, SIGHASH_ALL | SIGHASH_ANYONECANPAY,
+                    SIGHASH_NONE | SIGHASH_ANYONECANPAY, SIGHASH_SINGLE | SIGHASH_ANYONECANPAY]
+
+
 class psbtInputProxy(psbtProxy):
     part_sig = _NO_ENTRIES
     tap_subpaths = _NO_ENTRIES
@@ -1347,7 +1353,11 @@ class psbtInputProxy(psbtProxy):
         # SIGHASH_DEFAULT only exists for taproot (BIP-341); elsewhere zero is not a
         # defined hash type, so the signers below have nothing to do with it.
         # - someday we will expand to other types, but not yet
-        supported = VALID_SIGHASHES if self.is_taproot else (SIGHASH_ALL,)
+        supported = VALID_SIGHASHES if self.is_taproot else [SIGHASH_ALL]
+        if not self.num_our_keys:
+            # Not Passport's to sign. Its signatures on the other inputs commit to
+            # this one whatever its type, so any defined type will do.
+            supported = supported + _OTHER_SIGHASHES
 
         if self.sighash not in supported:
             raise FatalPSBTIssue('Input #%d: unsupported sighash type %d' % (idx, self.sighash))
