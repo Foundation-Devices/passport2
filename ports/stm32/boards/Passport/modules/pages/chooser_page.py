@@ -151,14 +151,12 @@ class ChooserPage(Page):
             # Reset the current scroll to have a clear reference
             sc.scroll_by(0, sc.get_scroll_y(), lv.ANIM.OFF)
 
-            selected_y = selected.get_y2()
-            selected_h = selected.get_height()
+            selected_y2 = selected.get_y2()
             scroll_container_h = sc.get_content_height()
 
             # Scroll to the selected item if it's outside the visible area
-            if selected_y + selected_h > scroll_container_h:
-                scroll_y = selected_y - scroll_container_h + selected_h
-                sc.scroll_by(0, -scroll_y, lv.ANIM.OFF)
+            if selected_y2 > scroll_container_h:
+                sc.scroll_by(0, scroll_container_h - selected_y2, lv.ANIM.OFF)
 
     def get_selected_option_index_by_value(self, value):
         for index in range(len(self.options)):

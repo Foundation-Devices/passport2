@@ -259,6 +259,10 @@ def test_chooser_page_margins(test):
     assert test('chooser_page_margins.py') == b'OK'
 
 
+def test_chooser_page_scroll(test):
+    assert test('chooser_page_scroll.py') == b'OK'
+
+
 def test_scrollbar_fade(test):
     assert test('scrollbar_fade.py') == b'OK'
 
