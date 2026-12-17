@@ -21,7 +21,7 @@ if not hasattr(builtins, 'const'):
 sys.modules.setdefault('public_constants', types.SimpleNamespace(
     AF_P2SH=8, AF_P2WSH=14, AF_P2WSH_P2SH=26))
 
-from embit import bip32  # noqa: E402
+from embit import bip32, ec  # noqa: E402
 from embit.descriptor import Descriptor  # noqa: E402
 from embit.networks import NETWORKS  # noqa: E402
 from embit.script import Script  # noqa: E402
@@ -43,6 +43,8 @@ def account(seed_byte):
 
 
 A, B, C, D = (account(seed) for seed in (0x11, 0x22, 0x33, 0x44))
+ABANDON = ("[73c5da0a/48'/1'/0'/2']tpubDFH9dgzveyD8zTbPUFuLrGmCydNvxehyNdUXKJAQN8x4aZ4j6UZqG"
+           'fnqFrD4NqyaTVGKbvEW54tsvPTK2UoSbCC1PJY8iCNiwTL3RWZEheQ')
 # Liana's unspendable internal key, from its tests: an xpub of BIP341's point H,
 # without an origin.
 NUMS = ('tpubD6NzVbkrYhZ4YdBUPkUhDYj6Sd1QK8vgiCf5RwHnAnSNK5ozemAZzPTYZbgQq4diod7oxFJJY'
@@ -209,6 +211,31 @@ def test_internal_key_without_origin_must_be_nums():
     registered = MiniscriptPolicy('Liana', 'TBTC', 'tr(@0/<0;1>/*,pk(@1/<0;1>/*))',
                                   (bare_b, A), (1,))
     with pytest.raises(PolicyParseError, match='unspendable NUMS key'):
+        registered.validate_extended_keys(Chain())
+
+
+def negation(key_info, fingerprint):
+    # The key's point negated, under another fingerprint and chain code. The holder
+    # of the key's private key holds this one's too.
+    origin, xpub = key_info[1:].split(']')
+    key = bip32.HDKey.from_string(xpub)
+    sec = key.key.sec()
+    negated = bip32.HDKey(ec.PublicKey.parse(bytes([sec[0] ^ 1]) + sec[1:]),
+                          hashlib.sha256(sec).digest(), version=key.version, depth=key.depth,
+                          fingerprint=key.fingerprint, child_number=key.child_number)
+    return '[{}{}]{}'.format(fingerprint, origin[8:], negated.to_base58())
+
+
+@pytest.mark.parametrize('template', [
+    'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*))',
+    'tr(@0/<0;1>/*,multi_a(2,@1/<0;1>/*,@2/<0;1>/*))',
+])
+def test_a_cosigner_and_its_negation_are_one_key(template):
+    assert MiniscriptPolicy('Vault', 'TBTC', template, (ABANDON, A, B), (0,)) \
+        .validate_extended_keys(Chain())
+    registered = MiniscriptPolicy('Vault', 'TBTC', template,
+                                  (ABANDON, A, negation(A, 'deadbeef')), (0,))
+    with pytest.raises(PolicyParseError, match='duplicate public keys'):
         registered.validate_extended_keys(Chain())
 
 
