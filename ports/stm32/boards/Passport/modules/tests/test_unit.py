@@ -177,6 +177,14 @@ def test_seedqr_scan(test, entropy):
     assert test('seedqr_scan.py', ENTROPY=entropy) == b'OK'
 
 
+def test_seedqr_zoom(test):
+    assert test('seedqr_zoom.py') == b'OK'
+
+
+def test_seedqr_zoom_page(test):
+    assert test('seedqr_zoom_page.py') == b'OK'
+
+
 def test_multisig_save_task(test):
     assert test('multisig_save_task.py') == b'OK'
 

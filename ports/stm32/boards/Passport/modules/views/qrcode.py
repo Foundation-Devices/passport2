@@ -85,6 +85,7 @@ class QRCode(View):
 
         super().__init__()
         self.res = None
+        self.num_modules = 0
 
     def create_lvgl_root(self, lvgl_parent):
         return lv.qrcode(lvgl_parent)
@@ -107,6 +108,7 @@ class QRCode(View):
         import gc
         super().unmount()
         self.res = None
+        self.num_modules = 0
         gc.collect()
 
     def reset_sizing(self):
@@ -140,9 +142,17 @@ class QRCode(View):
         if last_version > min_version:
             min_version = last_version
 
+        self.num_modules = 0
         ret = self.lvgl_root.update(encoded_data, len(encoded_data), min_version)
         if ret is lv.RES.INV:
             raise QRCodeException()
+        self.num_modules = mem.qrcode_modules_buffer[0]
+
+    def is_dark(self, x, y):
+        # lv.qrcode leaves the code it drew in qrcodegen's format: the size, then one bit
+        # per module, row by row, lowest bit first.
+        i = y * self.num_modules + x
+        return mem.qrcode_modules_buffer[1 + (i >> 3)] >> (i & 7) & 1
 
 
 class QRCodeException(Exception):
