@@ -31,14 +31,16 @@ def format_psbt_error(message):
             message,
         )
 
-    if lower.startswith('unknown multisig wallet'):
+    if (lower.startswith('unknown multisig wallet') or
+            'do not match any existing wallet' in lower):
         return (
             "This transaction uses a multisig wallet that isn't on Passport yet. Export the wallet from your "
             'software wallet, import it on Passport, then try again.',
             message,
         )
 
-    if lower.startswith('this multisig wallet needs your approval'):
+    if (lower.startswith('this multisig wallet needs your approval') or
+            lower.startswith("this multisig wallet can't be verified")):
         # It already says what to do.
         return message, None
 

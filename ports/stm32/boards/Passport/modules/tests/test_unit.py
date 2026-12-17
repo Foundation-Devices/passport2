@@ -163,6 +163,10 @@ def test_registration_reimport(test):
     assert test('registration_reimport.py') == b'OK'
 
 
+def test_psbt_require_existing(test):
+    assert test('psbt_require_existing.py') == b'OK'
+
+
 def test_ui(test):
     assert test('ui.py') == b'OK'
 
