@@ -25,16 +25,19 @@ from files import CardMissingError
 
 
 class RestoreBackupFlow(Flow):
-    def __init__(self, refresh_cards_when_done=False, autobackup=True, full_backup=False):
-        super().__init__(initial_state=self.check_if_erased, name='RestoreBackupFlow')
+    def __init__(self, refresh_cards_when_done=False, autobackup=True, full_backup=False, temporary=False):
+        super().__init__(initial_state=self.choose_file if temporary else self.check_if_erased,
+                         name='RestoreBackupFlow')
         self.refresh_cards_when_done = refresh_cards_when_done
         self.backup_code = [None] * TOTAL_BACKUP_CODE_DIGITS
         self.backup_password_words = []
         self.backup_password_prefixes = []
         self.full_backup = full_backup
         self.autobackup = autobackup
-        self.statusbar = {'title': 'RESTORE BACKUP', 'icon': 'ICON_SEED'}
+        if not temporary:
+            self.statusbar = {'title': 'RESTORE BACKUP', 'icon': 'ICON_SEED'}
         self.return_bool = True
+        self.temporary = temporary
 
         bind(self, show_card_missing)
 
@@ -86,9 +89,19 @@ class RestoreBackupFlow(Flow):
             self.back()
         else:
             if result == RecoveryMode.BACKUP_CODE_20_DIGITS:
-                self.goto(self.enter_backup_code)
+                self.goto(self.explain_backup_code)
             else:
                 self.goto(self.enter_backup_password)
+
+    async def explain_backup_code(self):
+        from pages import InfoPage
+
+        # The code page has no room for this line.
+        if await InfoPage('Enter the backup code from the Passport that created this backup.',
+                          left_micron=microns.Back).show():
+            self.goto(self.enter_backup_code)
+        else:
+            self.back()
 
     async def enter_backup_password(self):
         result = await PredictiveTextInputPage(
@@ -121,21 +134,29 @@ class RestoreBackupFlow(Flow):
             self.back()
 
     async def do_restore(self):
-        from tasks.restore_backup_task import restore_backup_task
+        from tasks.restore_backup_task import restore_backup_task, apply_temporary_seed_from_backup_task
         from utils import start_task
         from flows import AutoBackupFlow, BackupFlow
         from pages import InfoPage
         from common import settings
 
+        text, task = 'Restoring Backup', restore_backup_task
+        if self.temporary:
+            text, task = 'Applying seed', apply_temporary_seed_from_backup_task
+
         # TODO: Change from spinner to ProgressPage and pass on_progress instead of None below.
         (error,) = await spinner_task(
-            'Restoring Backup',
-            restore_backup_task,
+            text,
+            task,
             args=[self.decryption_password,
                   self.backup_file_path])
-        (new_backup_code, error_2) = await spinner_task('Restoring Backup', get_backup_code_task)
 
         if error is None:
+            if self.temporary:
+                self.set_result(True)
+                return
+
+            (new_backup_code, error_2) = await spinner_task('Restoring Backup', get_backup_code_task)
             await SuccessPage(text='Restore Complete!').show()
             self.set_result(True)
 
