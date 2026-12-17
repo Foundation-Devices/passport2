@@ -1522,6 +1522,14 @@ def escape_text(text):
     return text.replace("#", "##")
 
 
+def with_technical_details(friendly, technical):
+    # An ErrorPage shows a list page by page: what to do, then what went wrong.
+    technical = str(technical or '')
+    if not technical:
+        return escape_text(friendly)
+    return [escape_text(friendly), 'Technical details\n\n{}'.format(escape_text(technical))]
+
+
 def message_review_warning(message):
     if message and message[-1] in ' \r\n\t':
         # TODO: localize

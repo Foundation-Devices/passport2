@@ -4,6 +4,10 @@
 """User-facing PSBT messages kept separate from parser diagnostics."""
 
 
+# Shown when Passport runs out of memory for a transaction.
+TOO_LARGE = 'This transaction is too large. Try spending fewer coins using coin control.'
+
+
 def format_psbt_error(message):
     """Return a friendly explanation and, when useful, the original detail."""
     message = str(message or 'Unknown PSBT error')
@@ -12,28 +16,40 @@ def format_psbt_error(message):
     if ('missing redeem/witness script' in lower or
             'need witness script' in lower):
         if 'output' in lower:
-            friendly = (
-                'This PSBT is missing information Passport needs to verify a change output.\n\n'
-                'Re-export it from your wallet coordinator with the complete witness or redeem script.'
-            )
+            friendly = ('This transaction is missing details Passport needs to check your change. '
+                        'Export it again from your software wallet.')
         else:
-            friendly = (
-                'This PSBT is missing information Passport needs to verify how an input can be spent.\n\n'
-                'Re-export it from your wallet coordinator with the complete witness or redeem script.'
-            )
+            friendly = ('This transaction is missing details Passport needs to check the coins being spent. '
+                        'Export it again from your software wallet.')
         return friendly, message
 
-    if 'unknown registered wallet policy' in lower:
+    if ('unknown registered wallet policy' in lower or
+            'without a registered wallet policy' in lower):
         return (
-            'Passport cannot match this transaction to a registered wallet policy.\n\n'
-            'Register the exact policy used by your wallet coordinator, then try again.',
+            "This transaction uses a wallet policy that isn't on Passport yet. Export the policy from your "
+            'software wallet, import it on Passport, then try again.',
+            message,
+        )
+
+    if lower.startswith('unknown multisig wallet'):
+        return (
+            "This transaction uses a multisig wallet that isn't on Passport yet. Export the wallet from your "
+            'software wallet, import it on Passport, then try again.',
+            message,
+        )
+
+    if lower.startswith('my xfp not involved'):
+        # Raised only when an input names this Passport's key, so the key is the right one.
+        return (
+            "This transaction lists a multisig wallet that doesn't include this Passport. Check your "
+            "software wallet's setup, then export the transaction again.",
             message,
         )
 
     if 'wallet policy change output does not match' in lower:
         return (
-            'A change output does not match the registered wallet policy.\n\n'
-            'Do not sign. Check the wallet in your coordinator and create the transaction again.',
+            "The change in this transaction doesn't go back to your wallet. Don't sign it. Check your "
+            "software wallet's setup, then create the transaction again.",
             message,
         )
 
@@ -42,9 +58,9 @@ def format_psbt_error(message):
             'registered policy belongs to another seed' in lower or
             'matches multiple wallet policies' in lower):
         return (
-            'This transaction does not match the registered wallet policy and Passport key.\n\n'
-            'Do not sign. Check the policy in your wallet coordinator and on Passport, then '
-            'create the transaction again.',
+            "This transaction doesn't match the wallet policy or key on this Passport. Don't sign it. Make "
+            'sure the policy is the same in your software wallet and on Passport, then create the '
+            'transaction again.',
             message,
         )
 
@@ -52,46 +68,51 @@ def format_psbt_error(message):
             'mix registered wallet policy' in lower or
             'mix legacy multisig and registered wallet policy' in lower):
         return (
-            'This transaction combines inputs from incompatible wallet configurations.\n\n'
-            'Create a transaction using one registered wallet policy and try again.',
+            'This transaction spends coins from more than one wallet. Create a new transaction that spends '
+            'from one wallet only, then try again.',
             message,
         )
+
+    if lower.startswith('transaction is already fully signed'):
+        return 'This transaction is already fully signed. Check its status in your software wallet.', message
 
     if lower.startswith('invalid psbt:'):
         return (
-            'Passport could not read this PSBT.\n\n'
-            'Create a new PSBT in your wallet coordinator and try again.',
+            "Passport couldn't read this transaction. Create a new one in your software wallet and try again.",
             message,
         )
 
-    return message, None
+    if lower.startswith('transaction is too complex'):
+        # Validation adds the memory error after a colon.
+        return TOO_LARGE, message.split(':', 1)[1].strip() if ':' in message else None
+
+    return (
+        "Passport couldn't check this transaction, so it's not safe to sign. Create a new one in your "
+        'software wallet and try again.',
+        message,
+    )
 
 
 def format_signed_psbt_message(updated_path, finalized_path=None, txid=None):
     """Explain exactly what Passport produced and what the user should do next."""
     lines = [
-        'Passport signature added',
-        '',
-        'Updated PSBT',
+        'Signed file',
         str(updated_path),
         '',
+        'Next step',
     ]
     if finalized_path:
         lines.extend([
-            'Next step',
-            'Return the updated PSBT to your wallet coordinator to finalize and broadcast.',
+            'Open this file in your software wallet to send the transaction.',
             '',
-            'Passport also saved a finalized transaction that is ready to broadcast.',
+            'Passport also saved a ready-to-send copy:',
             str(finalized_path),
         ])
         if txid:
             lines.extend(['', 'Transaction ID', str(txid)])
     else:
-        lines.extend([
-            'Next step',
-            'Return the updated PSBT to your wallet coordinator to collect any remaining signatures, '
-            'finalize, and broadcast.',
-        ])
+        lines.append('Open this file in your software wallet to add any remaining signatures and send the '
+                     'transaction.')
     return '\n'.join(lines)
 
 

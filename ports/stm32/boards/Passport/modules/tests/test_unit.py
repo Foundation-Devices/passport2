@@ -167,6 +167,10 @@ def test_sign_psbt_flows(test):
     assert test('sign_psbt_flows.py') == b'OK'
 
 
+def test_sign_psbt_scan_save(test):
+    assert test('sign_psbt_scan_save.py') == b'OK'
+
+
 def test_load_transaction_flow(test):
     assert test('load_transaction_flow.py') == b'OK'
 

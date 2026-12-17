@@ -8,6 +8,8 @@ import gc
 
 
 class SignPsbtQRFlow(SignPsbtFlow):
+    TOO_LARGE_FOR_QR = 'This transaction is too large to show as a QR code.'
+
     def __init__(self):
         from tasks import copy_psbt_to_external_flash_task
 
@@ -33,8 +35,11 @@ class SignPsbtQRFlow(SignPsbtFlow):
                                   ur_types=[ur.Value.PSBT, ur.Value.BYTES],
                                   data_description='a PSBT file',
                                   max_frames=self.max_frames,
-                                  failure_message="Unable to Scan QR code, \
-try signing using the microSD card.\n\n{}").run()
+                                  failure_message="Couldn't read this QR code. Try again, or sign with a microSD card.",
+                                  wrong_type_message="This QR code isn't a transaction. "
+                                                     'Scan the transaction QR code from your software wallet.',
+                                  empty_message='This QR code is empty. '
+                                                'Scan the transaction QR code from your software wallet.').run()
         if result is None:
             # User canceled the scan
             self.set_result(False)
@@ -145,7 +150,7 @@ How would you like to proceed?"
                 fits = fits_in_ur(payload)
 
             if not fits:
-                await self.offer_microsd('PSBT is too large to show as QR codes.')
+                await self.offer_microsd(self.TOO_LARGE_FOR_QR)
                 return
 
             result = await ShowQRPage(qr_type=qr_type,
@@ -154,7 +159,9 @@ How would you like to proceed?"
                                       left_micron=microns.MicroSD,
                                       right_micron=microns.Checkmark).show()
         except MemoryError as e:
-            await self.offer_microsd('Transaction is too complex: {}'.format(e))
+            from psbt_display import TOO_LARGE
+            from utils import with_technical_details
+            await self.offer_microsd(with_technical_details(TOO_LARGE, e))
             return
 
         if not result:
@@ -198,7 +205,9 @@ How would you like to proceed?"
                                                     success_text="PSBT",
                                                     path=get_folder_path(DIR_TRANSACTIONS),
                                                     automatic=False,
-                                                    auto_prompt=True).run()
+                                                    auto_prompt=True,
+                                                    progress_text=self.SAVING,
+                                                    failure_text=self.SAVE_FAILED).run()
         except MemoryError as e:
             result = await ErrorPage(text='Transaction is too large to switch to microSD. '
                                           'Finish signing via QR or start over with microSD.',

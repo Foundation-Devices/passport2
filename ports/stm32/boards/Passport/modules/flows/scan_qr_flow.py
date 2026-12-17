@@ -17,7 +17,9 @@ class ScanQRFlow(Flow):
                  explicit_type=None,
                  data_description=None,
                  max_frames=None,
-                 failure_message=None):
+                 failure_message=None,
+                 wrong_type_message=None,
+                 empty_message=None):
         """
         Initialize the scan QR flow.
 
@@ -25,6 +27,9 @@ class ScanQRFlow(Flow):
         automatically close when nothing is scanned.
         :param qr_types: List of supported QR types.
         :param ur_types: List of supported UR types.
+        :param failure_message: Shown when the scan fails, with the error as technical details.
+        :param wrong_type_message: Shown for a UR of another type.
+        :param empty_message: Shown for a code with no data.
         :raises ValueError: qr_types is provided but empty.
         :raises ValueError: data_description is not provided.
         """
@@ -41,7 +46,9 @@ class ScanQRFlow(Flow):
         self.data_description = data_description
         self.data = None
         self.max_frames = max_frames
-        self.failure_message = failure_message or 'Unable to scan QR code.\n\n{}'
+        self.failure_message = failure_message
+        self.wrong_type_message = wrong_type_message
+        self.empty_message = empty_message
 
         if len(self.qr_types) == 0:
             raise ValueError('At least one QR type must be provided')
@@ -75,7 +82,11 @@ Check for updates to Passport and your software wallet.""").show()
             return
 
         if result.is_failure():
-            await LongErrorPage(text=self.failure_message.format(result.error)).show()
+            if self.failure_message is None:
+                await LongErrorPage(text='Unable to scan QR code.\n\n{}'.format(result.error)).show()
+            else:
+                from utils import with_technical_details
+                await ErrorPage(text=with_technical_details(self.failure_message, result.error)).show()
             self.set_result(None)
             return
 
@@ -98,17 +109,19 @@ Check for updates to Passport and your software wallet.""").show()
             return
 
         if self.data.ur_type() not in self.ur_types and self.data.ur_type() != self.explicit_type:
-            await ErrorPage(text='Scan failed.\n'
-                                 'This type of UR is not expected in this context. '
-                                 '{}.'.format(self.data_description)).show()
+            await ErrorPage(text=self.wrong_type_message or
+                            'Scan failed.\n'
+                            'This type of UR is not expected in this context. '
+                            '{}.'.format(self.data_description)).show()
 
             self.set_result(None)
             return
 
         if self.data is None:
-            await ErrorPage(text='Scan failed.\n'
-                                 'No data found in this UR code. Expected '
-                                 '{}.'.format(self.data_description)).show()
+            await ErrorPage(text=self.empty_message or
+                            'Scan failed.\n'
+                            'No data found in this UR code. Expected '
+                            '{}.'.format(self.data_description)).show()
             self.set_result(None)
 
         self.set_result(self.data)
@@ -122,9 +135,10 @@ Check for updates to Passport and your software wallet.""").show()
             return
 
         if self.data is None:
-            await ErrorPage(text='Scan failed.\n'
-                                 'No data found in this QR code. Expected '
-                                 '{}.'.format(self.data_description)).show()
+            await ErrorPage(text=self.empty_message or
+                            'Scan failed.\n'
+                            'No data found in this QR code. Expected '
+                            '{}.'.format(self.data_description)).show()
             self.set_result(None)
 
         self.set_result(self.data)

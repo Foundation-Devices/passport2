@@ -77,7 +77,7 @@ class SignPsbtCommonFlow(Flow):
         from flows import ImportMultisigWalletFlow
 
         while True:
-            (self.psbt, error_msg, error) = await spinner_task('Validating transaction', validate_psbt_task,
+            (self.psbt, error_msg, error) = await spinner_task('Checking transaction', validate_psbt_task,
                                                                args=[self.psbt_len, self.psbt], show_progress=True)
             # print('psbt={} error_msg={} error={}'.format(self.psbt, error_msg, error))
             if error is not None:
@@ -100,11 +100,13 @@ class SignPsbtCommonFlow(Flow):
     async def show_psbt_error(self, error_msg, error):
         from errors import Error
         from pages import ErrorPage
-        text = self.psbt_error_text(error_msg)
         card_header = None
         if error == Error.PSBT_INCORRECT_ACTIVE_KEY:
-            text = '{}\n\n{}'.format(text, incorrect_key_advice())
+            # Its message already says what's wrong, and the advice what to do.
+            text = '{}\n\n{}'.format(escape_text(error_msg), incorrect_key_advice())
             card_header = {'title': 'Incorrect Active Key'}
+        else:
+            text = self.psbt_error_text(error_msg)
         await ErrorPage(text=text, card_header=card_header).show()
 
     async def verify_change(self):
@@ -114,7 +116,7 @@ class SignPsbtCommonFlow(Flow):
         # Prove ownership before presenting an output as change.
         if any(output.is_change for output in self.psbt.outputs):
             gc.collect()
-            (error_msg, error) = await spinner_task('Verifying change',
+            (error_msg, error) = await spinner_task('Checking change address',
                                                     double_check_psbt_change_task, args=[self.psbt])
             gc.collect()
             if error is not None:
@@ -158,7 +160,8 @@ class SignPsbtCommonFlow(Flow):
                     return
 
         except MemoryError:
-            await ErrorPage(text='Transaction is too complex.').show()
+            from psbt_display import TOO_LARGE
+            await ErrorPage(text=TOO_LARGE).show()
             self.set_result(None)
 
         except Exception as error:
@@ -297,7 +300,7 @@ class SignPsbtCommonFlow(Flow):
             else:
                 self.back()
         else:
-            (error_msg, error) = await spinner_task('Signing Transaction',
+            (error_msg, error) = await spinner_task('Signing transaction',
                                                     sign_psbt_task, args=[self.psbt], show_progress=True)
             gc.collect()
             if error is not None:
@@ -349,10 +352,8 @@ class SignPsbtCommonFlow(Flow):
         # Validation and signing errors name an input or output as "Input #3", which
         # LVGL would read as a colour tag, as in invalid_psbt_text() below.
         from psbt_display import format_psbt_error
-        friendly, technical = format_psbt_error(error_msg)
-        if not technical:
-            return escape_text(friendly)
-        return [escape_text(friendly), 'Technical details\n\n{}'.format(escape_text(technical))]
+        from utils import with_technical_details
+        return with_technical_details(*format_psbt_error(error_msg))
 
     def invalid_psbt_text(self, exc):
         # Labels render with LVGL recolor on, so a literal '#' in the text opens

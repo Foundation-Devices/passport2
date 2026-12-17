@@ -54,7 +54,7 @@ class ImportMultisigWalletFlow(Flow):
         from tasks import save_multisig_wallet_task
 
         # User confirmed the import, so save
-        (error,) = await spinner_task('Saving multisig', save_multisig_wallet_task, args=[self.ms])
+        (error,) = await spinner_task('Saving multisig wallet', save_multisig_wallet_task, args=[self.ms])
         if not error:
             self.set_result(True)
         elif error is Error.USER_SETTINGS_FULL:

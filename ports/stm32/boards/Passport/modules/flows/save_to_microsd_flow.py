@@ -16,7 +16,9 @@ class SaveToMicroSDFlow(Flow):
                  mode='',
                  automatic=False,
                  auto_prompt=None,
-                 show_progress=False):  # write_fn reports progress (see progress.py)
+                 show_progress=False,  # write_fn reports progress (see progress.py)
+                 progress_text=None,  # Shown while writing, instead of "Writing <success_text>"
+                 failure_text=None):  # Shown on a write error, with the error and file name as details
         import microns
         from utils import bind, show_card_missing
 
@@ -27,6 +29,8 @@ class SaveToMicroSDFlow(Flow):
         self.path = path
         self.mode = mode
         self.show_progress = show_progress
+        self.progress_text = progress_text or 'Writing {}'.format(success_text)
+        self.failure_text = failure_text
         self.out_full = None
         # If auto_prompt isn't specified, use automatic value
         auto_prompt = auto_prompt or automatic
@@ -73,7 +77,7 @@ class SaveToMicroSDFlow(Flow):
                 with CardSlot() as card:
                     ensure_folder_exists(self.path)
                     self.out_full, _ = card.pick_filename(self.filename, path)
-                    error = await spinner_task("Writing {}".format(self.success_text),
+                    error = await spinner_task(self.progress_text,
                                                custom_microsd_write_task,
                                                args=[self.out_full, self.write_fn],
                                                show_progress=self.show_progress)
@@ -89,9 +93,17 @@ class SaveToMicroSDFlow(Flow):
                 return
 
             except Exception as e:
-                await ErrorPage(text='Failed to write file: {}'.format(e),
-                                right_micron=self.show_check) \
-                    .show(auto_close_timeout=self.auto_timeout)
+                if self.failure_text:
+                    import microns
+                    from utils import with_technical_details
+
+                    # It has a details page, so it waits for the user.
+                    text = with_technical_details(self.failure_text, '{}\n{}'.format(e, self.filename))
+                    await ErrorPage(text=text, right_micron=microns.Checkmark).show()
+                else:
+                    await ErrorPage(text='Failed to write file: {}'.format(e),
+                                    right_micron=self.show_check) \
+                        .show(auto_close_timeout=self.auto_timeout)
                 self.set_result(None)
                 return
 

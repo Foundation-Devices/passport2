@@ -255,7 +255,7 @@ async def run_tests():
 
     # Refusals.
     assert await load('QR Code', b'not a psbt') is False, events
-    assert events[2:] == [('error', 'Invalid PSBT (copying QR)')], events
+    assert events[2:] == [('error', "Couldn't read this transaction. Scan it again.")], events
 
     assert await load('QR Code', Error.QR_TOO_LARGE) is False, events
     assert events[2:] == [('error', 'QR code is too large to load.')], events
