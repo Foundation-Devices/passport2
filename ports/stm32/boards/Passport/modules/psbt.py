@@ -1600,6 +1600,16 @@ class psbtInputProxy(psbtProxy):
         pubkey, ref = next(iter(self.part_sig.items()))
         return pubkey, self.get(ref)
 
+    def signed_only_by(self, my_xfp):
+        # Whether every signature this input came with is by a key with our fingerprint.
+        # A Taproot key path one is by the key whose derivation has no leaf hashes.
+        mine = (my_xfp, swab32(my_xfp))
+        if self.is_taproot:
+            return any(path and path[0] in mine and not hashes
+                       for path, hashes in self.tap_subpaths.values())
+        return bool(self.part_sig) and all(
+            pubkey in self.subpaths and self.subpaths[pubkey][0] in mine for pubkey in self.part_sig)
+
     def determine_my_signing_key(self, my_idx, utxo, my_xfp, psbt):
         # See what it takes to sign this particular input
         # - type of script
@@ -1628,6 +1638,8 @@ class psbtInputProxy(psbtProxy):
 
         which_key = None
         matched_policy = False
+        # Either byte order of the fingerprint makes a path ours, as in parse_subpaths().
+        mine = (my_xfp, swab32(my_xfp))
 
         if flags & _F_MULTISIG:
             # Assume we'll be signing with any key we know
@@ -1639,7 +1651,7 @@ class psbtInputProxy(psbtProxy):
                     # pubkey has already signed, so ignore
                     continue
 
-                if path[0] == my_xfp or path[0] == swab32(my_xfp):
+                if path[0] in mine:
                     # slight chance of dup xfps, so handle
                     if not which_key:
                         which_key = set()
@@ -1647,9 +1659,10 @@ class psbtInputProxy(psbtProxy):
                     which_key.add(pubkey)
 
         elif 'pkh' in addr_type:
-            # p2pkh, p2wpkh and p2sh-p2wpkh: input is hash160 of a single public key
-            for pubkey in self.subpaths:
-                if hash160(pubkey) == addr_or_pubkey:
+            # p2pkh, p2wpkh and p2sh-p2wpkh: input is hash160 of a single public key.
+            # Another wallet's input can carry that key's derivation with its own fingerprint.
+            for pubkey, path in self.subpaths.items():
+                if path[0] in mine and hash160(pubkey) == addr_or_pubkey:
                     which_key = pubkey
                     break
 
@@ -1657,7 +1670,8 @@ class psbtInputProxy(psbtProxy):
             # input is single public key (less common)
             assert len(addr_or_pubkey) == 33
 
-            if addr_or_pubkey in self.subpaths:
+            path = self.subpaths.get(addr_or_pubkey)
+            if path and path[0] in mine:
                 which_key = addr_or_pubkey
 
         elif addr_type == 'p2tr':
@@ -2474,6 +2488,10 @@ class psbtObject(psbtProxy):
         relies_on_taproot = False
         # Whether we sign an input that no registered policy describes.
         signs_outside_policy = False
+        # Whether we sign any input at all.
+        signs_any = False
+        # The inputs given fully signed, only by keys of ours.
+        signed_by_us = set()
         # One bit per digest of each outpoint seen so far, in a table of fixed size: a
         # set grows by reallocating, and the heap may have no free block big enough
         # for it. A digest already marked is checked exactly against earlier inputs.
@@ -2500,6 +2518,8 @@ class psbtObject(psbtProxy):
             inp = self.inputs[i]
             if inp.fully_signed:
                 self.presigned_inputs.add(i)
+                if inp.signed_only_by(self.my_xfp):
+                    signed_by_us.add(i)
 
             if not inp.has_utxo():
                 # maybe they didn't provide the UTXO
@@ -2521,6 +2541,8 @@ class psbtObject(psbtProxy):
             # - also validates redeem_script when present
             # - also finds appropriate multisig wallet to be used
             inp.determine_my_signing_key(i, utxo, self.my_xfp, self)
+            if inp.required_key:
+                signs_any = True
             if inp.required_key and not inp.tap_subpaths:
                 signs_one_amount = True
             if inp.required_key and inp.policy_spend_plan is None:
@@ -2628,14 +2650,17 @@ class psbtObject(psbtProxy):
         progress.count(self.num_inputs)
         for inp in self.inputs:
             progress.step()
-            if inp.required_key is None and not inp.fully_signed:
+            # Only an input with a key of ours: other wallets' inputs have none to sign either.
+            if inp.required_key is None and not inp.fully_signed and inp.num_our_keys:
                 no_keys = True
                 break
 
         gc.collect()
 
-        if no_keys:
-            # This is seen when you re-sign same signed file by accident (multisig)
+        if (no_keys or signed_by_us) and not signs_any:
+            # This is seen when you re-sign same signed file by accident: in a multisig
+            # input, or in a payjoin, where our inputs come fully signed by us. Only when
+            # we have nothing left to sign: another input of ours still needs us.
             # - case of len(no_keys)==num_inputs is handled by consider_keys
             self.warnings.append(
                 ('Already Signed',
@@ -2643,11 +2668,13 @@ class psbtObject(psbtProxy):
 
             gc.collect()
 
-        if self.presigned_inputs:
+        # Our own signatures aren't other parties'.
+        by_others = self.presigned_inputs - signed_by_us
+        if by_others:
             # this isn't really even an issue for some complex usage cases
             self.warnings.append(('Partially Signed Already',
                                   'Some input(s) provided were already signed by other parties: ' +
-                                  seq_to_str(self.presigned_inputs)))
+                                  seq_to_str(by_others)))
             gc.collect()
 
     def consider_timelocks(self):

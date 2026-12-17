@@ -307,6 +307,14 @@ def test_psbt_given_signatures(test):
     assert test('psbt_given_signatures.py') == b'OK'
 
 
+# One command per case: the simulator fixture gives a command 5 seconds.
+@pytest.mark.parametrize('case', ('p2wpkh', 'p2pkh', 'p2sh-p2wpkh', 'p2tr', 'signed', 'no-derivation',
+                                  'changed-xfp', 'changed-xfp-only', 'multisig-signed', 'rescan-p2wpkh',
+                                  'first-p2tr', 'rescan-p2tr', 'multisig-first', 'multisig-rescan'))
+def test_psbt_other_wallet_single_key(test, case):
+    assert test('psbt_other_wallet_single_key.py', CASE=case) == b'OK'
+
+
 def test_psbt_other_wallet_taproot_input(test):
     assert test('psbt_other_wallet_taproot_input.py') == b'OK'
 
