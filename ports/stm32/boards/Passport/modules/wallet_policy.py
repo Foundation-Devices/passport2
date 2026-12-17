@@ -573,7 +573,7 @@ class MiniscriptPolicy:
         if getattr(chain, 'ctype', None) != self.network:
             raise PolicyMismatchError('Policy network does not match the active network')
         from public_constants import AF_P2SH
-        public_keys = set()
+        x_coordinates = set()
         for key in self.keys:
             try:
                 node = chain.deserialize_node(key.xpub, AF_P2SH)
@@ -586,9 +586,10 @@ class MiniscriptPolicy:
                     raise PolicyParseError('A key without its origin must be the unspendable NUMS key')
             elif node.depth() != len(key.path):
                 raise PolicyParseError('Extended key depth does not match its origin path')
-            if public_key in public_keys:
+            # A key and its negation share one private key: compare x-coordinates.
+            if public_key[1:] in x_coordinates:
                 raise PolicyParseError('Extended public keys resolve to duplicate public keys')
-            public_keys.add(public_key)
+            x_coordinates.add(public_key[1:])
         return True
 
     def verify_owned_key(self, chain, derive_node):
@@ -778,7 +779,7 @@ class MiniscriptPolicy:
             if self.context != 'wsh':
                 public_key = public_key[1:]
             if derived is not None:
-                if public_key in derived.values():
+                if public_key[-32:] in (known[-32:] for known in derived.values()):
                     raise PolicyMismatchError('Policy derives a repeated public key')
                 derived[(key_index, branch)] = public_key
             return public_key

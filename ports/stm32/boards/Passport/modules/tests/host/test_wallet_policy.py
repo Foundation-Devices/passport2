@@ -367,6 +367,22 @@ def test_policy_derivation_and_exact_script_matching():
                              lambda *_: PUBKEY)
 
 
+def test_derivation_refuses_a_key_and_its_negation():
+    class NegatingChain(DerivationChain):
+        @staticmethod
+        def deserialize_node(xpub, address_format):
+            node = MockNode(XPUB, 3)
+            if xpub != XPUB:
+                derived = node.public_key
+                node.public_key = lambda: bytes([derived()[0] ^ 1]) + derived()[1:]
+            return node
+
+    policy = MiniscriptPolicy('Vault', 'BTC', 'wsh(multi(2,@0/**,@1/**))',
+                              (KEY_INFO, RECOVERY_KEY_INFO), (0,))
+    with pytest.raises(PolicyMismatchError, match='repeated public key'):
+        policy._derive_with_paths(0, 7, NegatingChain())
+
+
 def test_psbt_derivations_produce_immutable_spend_plan():
     policy = make_policy()
     chain = DerivationChain()
