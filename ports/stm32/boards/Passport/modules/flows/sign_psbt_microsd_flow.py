@@ -7,6 +7,9 @@ from flows.sign_psbt_flow import SignPsbtFlow
 
 
 class SignPsbtMicroSDFlow(SignPsbtFlow):
+    TOO_LARGE_FOR_QR = ('This transaction is too large to show as a QR code. '
+                        'Use the file saved on your microSD card.')
+
     def __init__(self):
         from tasks import copy_psbt_file_to_external_flash_task
 
@@ -29,7 +32,6 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
 
     async def return_psbt(self):
         from files import securely_blank_file
-        from pages import ErrorPage
         from flows import SaveToMicroSDFlow
         from flows.sign_psbt_flow import signed_psbt_filename
 
@@ -48,10 +50,11 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
                                            path=orig_path,
                                            automatic=False,
                                            auto_prompt=True,
-                                           show_progress=True).run()
+                                           show_progress=True,
+                                           progress_text=self.SAVING,
+                                           failure_text=self.SAVE_FAILED).run()
         if not result_1:
-            # Fall through
-            await ErrorPage(text='Unable to save {} to microSD'.format(target_fname)).show()
+            # SaveToMicroSDFlow has shown why, and this state runs again.
             return
 
         if is_comp:
@@ -62,10 +65,10 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
                                                path=orig_path,
                                                automatic=False,
                                                auto_prompt=True,
-                                               show_progress=True).run()
+                                               show_progress=True,
+                                               progress_text=self.SAVING,
+                                               failure_text=self.SAVE_FAILED).run()
             if not result_2:
-                await ErrorPage(text='Unable to save {} to microSD'.format(target2_fname)).show()
-                # Fall through
                 return
 
         securely_blank_file(self.file_path)
@@ -112,7 +115,7 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
         signed_bytes = await self.serialize_for_qr(lambda fd: fd)
         if signed_bytes is not None and not fits_in_ur(signed_bytes):
             # It fit its buffer, but the encoder takes less.
-            await ErrorPage(text='PSBT is too large to show as QR codes.').show()
+            await ErrorPage(text=self.TOO_LARGE_FOR_QR).show()
             signed_bytes = None
         shown = False
         if signed_bytes is not None:
@@ -122,7 +125,9 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
                                          statusbar={'title': 'SIGNED'},
                                          right_micron=microns.Checkmark).show()
             except MemoryError as e:
-                await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()
+                from psbt_display import TOO_LARGE
+                from utils import with_technical_details
+                await ErrorPage(text=with_technical_details(TOO_LARGE, e)).show()
 
         if shown:
             self.set_result(self.psbt)

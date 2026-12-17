@@ -19,14 +19,17 @@ async def copy_psbt_to_flash(medium, copy_task, psbt_input):
     gc.collect()  # Try to avoid excessive fragmentation
 
     (psbt_len, output_encoder, error) = await spinner_task(
-        'Parsing transaction', copy_task, args=[None, psbt_input, TXN_INPUT_OFFSET])
+        'Reading transaction', copy_task, args=[None, psbt_input, TXN_INPUT_OFFSET])
     if error is None:
         return (psbt_len, output_encoder)
 
     if error == Error.PSBT_TOO_LARGE:
-        await ErrorPage(text='PSBT too large').show()
+        await ErrorPage(text='This transaction is too large for Passport to sign.').show()
+    elif medium == 'microSD':
+        # Also when the card was taken out during the copy.
+        await ErrorPage(text="Couldn't read this transaction. Keep the microSD card inserted and try again.").show()
     else:
-        await ErrorPage(text='Invalid PSBT (copying {})'.format(medium)).show()
+        await ErrorPage(text="Couldn't read this transaction. Scan it again.").show()
     return None
 
 
@@ -41,7 +44,12 @@ def signed_psbt_filename(base, is_complete):
 class SignPsbtFlow(Flow):
     # The PSBT arrives by QR code or microSD and goes back the same way. In between,
     # it's copied to flash and signed there. Subclasses get it into self.psbt_input,
-    # go to copy_to_flash, and return the signed PSBT in their return_psbt state.
+    # go to copy_to_flash, and return the signed PSBT in their return_psbt state. Their
+    # TOO_LARGE_FOR_QR says what to do when it's too large to show as QR codes.
+    SAVING = 'Saving transaction to microSD'
+    SAVE_FAILED = ("Couldn't save the transaction to microSD. "
+                   'Check the card is inserted and has space, then try again.')
+
     def __init__(self, initial_state, name, medium, copy_task):
         super().__init__(initial_state=initial_state, name=name)
         self.medium = medium
@@ -89,10 +97,12 @@ class SignPsbtFlow(Flow):
                     bfd.seek(0)
                     return bfd.getvalue()
         except MemoryError as e:
-            await ErrorPage(text='Transaction is too complex: {}'.format(e)).show()
+            from psbt_display import TOO_LARGE
+            from utils import with_technical_details
+            await ErrorPage(text=with_technical_details(TOO_LARGE, e)).show()
         except OSError:
             # FixedBytesIO is full.
-            await ErrorPage(text='PSBT is too large to show as QR codes.').show()
+            await ErrorPage(text=self.TOO_LARGE_FOR_QR).show()
         return None
 
     async def show_signed(self, msg):

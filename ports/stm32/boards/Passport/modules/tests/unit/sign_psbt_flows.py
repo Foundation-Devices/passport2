@@ -33,12 +33,15 @@ class MockPsbt:
         return self.complete
 
     def serialize(self, fd):
+        if Scenario.out_of_memory:
+            raise MemoryError('memory allocation failed')
         fd.write(SIGNED)
         fd.write(bytes(Scenario.padding))
 
 
 class Scenario:
     copy_error = None
+    out_of_memory = False
     complete = False
     # Zeros written after the signed PSBT, to make it larger.
     padding = 0
@@ -83,8 +86,12 @@ class MockFilePickerFlow:
 
 
 class MockSaveToMicroSDFlow:
-    def __init__(self, filename, path=None, **kwargs):
+    # What each save shows while it writes and when it fails.
+    texts = []
+
+    def __init__(self, filename, path=None, progress_text=None, failure_text=None, **kwargs):
         events.append(('save', filename, path))
+        self.texts.append((progress_text, failure_text))
 
     async def run(self):
         return '/sd/saved'
@@ -191,6 +198,7 @@ async def run_tests():
 
         # QR codes: the scanned data is copied, signed, shown as QR codes, and saved
         # to microSD as well when the user asks.
+        MockSaveToMicroSDFlow.texts.clear()
         from ubinascii import hexlify
         folder = mock_get_folder_path(DIR_TRANSACTIONS)
         for complete, filename in ((False, 'QR-part.psbt'), (True, 'QR-signed.psbt')):
@@ -220,6 +228,9 @@ async def run_tests():
             ('blank', '/sd/transactions/tx-part.psbt'),
             ('success', 'Signature added', microns.ScanQR),
         ], events
+        saving = ('Saving transaction to microSD',
+                  "Couldn't save the transaction to microSD. Check the card is inserted and has space, then try again.")
+        assert MockSaveToMicroSDFlow.texts == [saving] * 3, MockSaveToMicroSDFlow.texts
 
         # From the success page, the signed PSBT is shown as a psbt UR. Going back from
         # it returns to the success page.
@@ -250,7 +261,8 @@ async def run_tests():
 
         # One byte more, which still fits the buffer QR codes are shown from, and larger
         # than that buffer: microSD signing goes back to the success page.
-        too_large = ('error', 'PSBT is too large to show as QR codes.')
+        too_large = ('error', 'This transaction is too large to show as a QR code. '
+                              'Use the file saved on your microSD card.')
         for padding in (Scenario.padding + 1, len(mem.psbt_output)):
             Scenario.padding = padding
             events.clear()
@@ -261,20 +273,32 @@ async def run_tests():
         # QR signing ends.
         events.clear()
         assert await flows.SignPsbtQRFlow().run() is False
-        assert events[2:] == [too_large], events
+        assert events[2:] == [('error', 'This transaction is too large to show as a QR code.')], events
         Scenario.padding = 0
 
-        # A PSBT that can't be copied ends either flow with an error naming its source.
+        # Out of memory, the memory error is under Technical details.
+        Scenario.out_of_memory = True
+        events.clear()
+        assert await flows.SignPsbtQRFlow().run() is False
+        assert events[2:] == [('error', ['This transaction is too large. Try spending fewer coins using coin control.',
+                                         'Technical details\n\nmemory allocation failed'])], events
+        Scenario.out_of_memory = False
+
+        # A PSBT that can't be copied ends either flow with an error that fits its source.
+        # From microSD, the card may have been taken out.
         Scenario.copy_error = Error.PSBT_INVALID
-        for flow_class, medium in ((flows.SignPsbtQRFlow, 'QR'), (flows.SignPsbtMicroSDFlow, 'microSD')):
+        for flow_class, text in (
+                (flows.SignPsbtQRFlow, "Couldn't read this transaction. Scan it again."),
+                (flows.SignPsbtMicroSDFlow,
+                 "Couldn't read this transaction. Keep the microSD card inserted and try again.")):
             events.clear()
             assert await flow_class().run() is False
-            assert events[1:] == [('error', 'Invalid PSBT (copying {})'.format(medium))], events
+            assert events[1:] == [('error', text)], events
 
         Scenario.copy_error = Error.PSBT_TOO_LARGE
         events.clear()
         assert await flows.SignPsbtQRFlow().run() is False
-        assert events[1:] == [('error', 'PSBT too large')], events
+        assert events[1:] == [('error', 'This transaction is too large for Passport to sign.')], events
 
         # The signed PSBT and the final transaction get the time of the PSBT they came
         # from, set before the file is created and kept until it's closed.
@@ -303,6 +327,7 @@ async def run_tests():
         for module, name, original in originals:
             setattr(module, name, original)
         Scenario.copy_error = None
+        Scenario.out_of_memory = False
         Scenario.padding = 0
         Scenario.success = []
         for path in (PICKED, WRITTEN):

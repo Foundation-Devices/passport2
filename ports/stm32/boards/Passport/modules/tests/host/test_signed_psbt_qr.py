@@ -18,7 +18,10 @@ import pytest
 
 MODULES = Path(__file__).resolve().parents[2]
 SIGNED = b'psbt\xff' + bytes(range(64))
-TOO_LARGE = ('error', 'PSBT is too large to show as QR codes.')
+TOO_LARGE = ('error', 'This transaction is too large to show as a QR code.')
+# Signed from microSD, the signed file is on the card already.
+TOO_LARGE_ON_MICROSD = ('error', 'This transaction is too large to show as a QR code. '
+                                 'Use the file saved on your microSD card.')
 # The page after signing, by its first line: once the PSBT is saved to microSD, and before
 # QR signing ends without saving it.
 SAVED = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Updated PSBT')
@@ -286,7 +289,7 @@ def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
 
     assert isinstance(result, SignedPsbt)
     assert signing.saved.read_bytes() == SIGNED
-    assert signing.events[-3:] == [SAVED, TOO_LARGE, SAVED]
+    assert signing.events[-3:] == [SAVED, TOO_LARGE_ON_MICROSD, SAVED]
 
 
 def test_qr_signing_reports_a_psbt_too_large_for_qr_codes(signing):

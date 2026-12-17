@@ -142,15 +142,21 @@ injected = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(amount_he
 assert '#' not in injected.replace('##', '')
 
 # Validation and signing errors take show_psbt_error() instead, and are escaped
-# there too: "Input #0:" lost its index on the device.
+# there too: "Input #0:" lost its index on the device. An error gets a friendly page,
+# and the original message under Technical details.
+check_failed = ("Passport couldn't check this transaction, so it's not safe to sign. "
+                'Create a new one in your software wallet and try again.')
 mismatch = "Input #0: its scripts don't match its UTXO"
 rendered = SignPsbtCommonFlow.psbt_error_text(MockFlow(), mismatch)
-assert rendered == "Input ##0: its scripts don't match its UTXO"
-# A known error gets a friendly page, and the original message under Technical details.
+assert rendered == [check_failed, "Technical details\n\nInput ##0: its scripts don't match its UTXO"], rendered
 policy = 'Input #2 does not match the registered policy'
 friendly, details = SignPsbtCommonFlow.psbt_error_text(MockFlow(), policy)
 assert details == 'Technical details\n\nInput ##2 does not match the registered policy'
 assert '#' not in (friendly + details).replace('##', '')
-assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), plain) == plain
+# Signing's own messages: an unexpected failure, and running out of memory.
+assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Invalid PSBT.') == [
+    check_failed, 'Technical details\n\nInvalid PSBT.']
+too_large = 'This transaction is too large. Try spending fewer coins using coin control.'
+assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Transaction is too complex.') == too_large
 
 return_value.write(b'OK')
