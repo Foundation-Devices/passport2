@@ -20,10 +20,7 @@ from uio import StringIO
 from utils import xfp2str
 
 
-def ms_has_master_xfp(xpubs):
-    from common import settings
-    master_xfp = settings.get('xfp', None)
-
+def ms_has_master_xfp(xpubs, master_xfp):
     for xpub in xpubs:
         xfp = xpub[0]
         # print('ms_has_master_xfp: xfp={} master_xfp={}'.format(xfp, master_xfp))
@@ -70,7 +67,8 @@ def render_backup_contents():
             ADD('bip32_master_key', b2a_hex(sv.raw))
 
         ADD('chain', chain.ctype)
-        ADD('xfp', xfp2str(sv.get_xfp()))
+        xfp = sv.get_xfp()
+        ADD('xfp', xfp2str(xfp))
         ADD('xprv', chain.serialize_private(sv.node))
         ADD('xpub', chain.serialize_public(sv.node))
 
@@ -115,14 +113,14 @@ def render_backup_contents():
             # Only backup multisig entries that have the master XFP - plausible deniability in your backups
             # "Passphrase wallets? I don't have any passphrase wallets!"
             from multisig_wallet import MultisigWallet
-            v = [ms.serialize() for ms in MultisigWallet.iter_wallets() if ms_has_master_xfp(ms.xpubs)]
+            v = [ms.serialize() for ms in MultisigWallet.iter_wallets() if ms_has_master_xfp(ms.xpubs, xfp)]
         elif k == 'wallet_policies':
             # As with legacy multisig, exclude policies belonging to a
             # passphrase wallet from the base wallet's plausible-deniability
             # backup.
             from wallet_policy import WalletPolicyRegistry
             v = [policy.serialize() for policy in
-                 WalletPolicyRegistry(settings).iter_policies(xfp2str(settings.get('xfp')).lower())]
+                 WalletPolicyRegistry(settings).iter_policies(xfp2str(xfp).lower())]
 
         ADD('setting.' + k, v)
 
