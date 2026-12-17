@@ -199,6 +199,10 @@ def test_load_transaction_flow(test):
     assert test('load_transaction_flow.py') == b'OK'
 
 
+def test_psbt_copy_fragmented_heap(test):
+    assert test('psbt_copy_fragmented_heap.py') == b'OK'
+
+
 def test_transaction_review(test):
     assert test('transaction_review.py') == b'OK'
 
