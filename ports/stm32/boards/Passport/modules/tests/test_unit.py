@@ -259,6 +259,10 @@ def test_psbt_given_signatures(test):
     assert test('psbt_given_signatures.py') == b'OK'
 
 
+def test_psbt_other_wallet_taproot_input(test):
+    assert test('psbt_other_wallet_taproot_input.py') == b'OK'
+
+
 def test_multisig_cosigner_cache(test):
     assert test('multisig_cosigner_cache.py') == b'OK'
 

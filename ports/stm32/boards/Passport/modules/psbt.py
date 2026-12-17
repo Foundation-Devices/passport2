@@ -1679,7 +1679,7 @@ class psbtInputProxy(psbtProxy):
                 if plan is not None:
                     self.policy_spend_plan = plan
                     which_key = set(xonly for _, xonly, _ in plan.targets)
-                elif script_path and not matched_policy:
+                elif script_path and not matched_policy and self.num_our_keys:
                     raise FatalPSBTIssue(
                         'Taproot script-path signing is not supported without a registered wallet policy')
 
