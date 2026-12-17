@@ -32,6 +32,10 @@ def test_ext_settings(test):
     assert test('ext_settings.py') == b'OK'
 
 
+def test_ext_settings_load(test):
+    assert test('ext_settings_load.py') == b'OK'
+
+
 def test_flash_cache_key(test):
     assert test('flash_cache_key.py') == b'OK'
 

@@ -21,7 +21,6 @@ import ujson
 import trezorcrypto
 import ustruct
 import gc
-from uio import BytesIO
 from sffile import SFFile
 from utils import to_str, call_later_ms
 from constants import SPI_FLASH_SECTOR_SIZE
@@ -191,10 +190,8 @@ class ExtSettings:
                     # TODO: Probably want to erase this sector
                     continue
 
-                # loads() can't work from a byte array, and converting to
-                # bytes here would copy it; better to use file emulation.
-                fd = BytesIO(mem.ext_settings_buf)
-                d = ujson.load(fd)
+                # loads() parses the buffer in place; BytesIO() would copy it onto the heap.
+                d = ujson.loads(mem.ext_settings_buf)
             except BaseException:
                 # One in 65k or so chance to come here w/ garbage decoded, so
                 # not an error.
