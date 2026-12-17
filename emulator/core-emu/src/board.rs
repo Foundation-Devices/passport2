@@ -276,7 +276,7 @@ impl Board {
         let millivolts = |mv: u64| (mv * full / 3000) as u32;
         match (adc, channel) {
             // avalanche noise, from its amplifier (channel 10: PD8, 11: PD9) and its bias (PD10);
-            // no test of its statistics in the firmware. Off, the output stays low.
+            // the firmware only tests that it isn't stuck. Off, the output stays low.
             (ADC_BOARD, 10 | 11) => {
                 let [amplifier_2, amplifier_1, bias] = self.noise_enables;
                 let amplifier = if channel == 10 { amplifier_2 } else { amplifier_1 };

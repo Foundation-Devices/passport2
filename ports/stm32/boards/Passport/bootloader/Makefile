@@ -151,6 +151,7 @@ SOURCES += factory-test.c
 SOURCES += stm32h7xx_hal_adc.c
 SOURCES += stm32h7xx_hal_adc_ex.c
 SOURCES += ../noise.c
+SOURCES += ../noise-health.c
 SOURCES += ../adc.c
 SOURCES += bq27520.c
 endif

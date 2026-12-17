@@ -103,6 +103,13 @@ jobs:
       - run: |
           python3 -m pytest -q ports/stm32/boards/Passport/modules/tests/host
 
+  noise-health-tests-pass:
+    name: noise health tests pass?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: make -C ports/stm32/boards/Passport/tests/noise-health test
+
   is-foundation-header-up-to-date:
     name: Is foundation.h header file up to date?
     needs: [rust-code-compiles]

@@ -11,8 +11,8 @@ const ERROR_CODE_FATAL: u32 = 1;
 
 /// Passport cryptographically secure random number generator.
 ///
-/// Uses the board's avalanche noise source, the MCU RNG and the
-/// hardware RNG.
+/// Uses the MCU RNG and the secure element's RNG. Not the avalanche noise
+/// source: signing must go on when that source fails its health tests.
 #[derive(Debug, Clone, Copy)]
 pub struct PassportRng;
 
@@ -40,16 +40,18 @@ impl RngCore for PassportRng {
             (dest.as_mut_ptr() as *mut c_void, dest.len())
         };
 
-        unsafe { noise_enable() };
-        let succeed =
-            unsafe { noise_get_random_bytes(NOISE_ALL, buf, buf_len) };
+        let succeed = unsafe {
+            noise_get_random_bytes(
+                NOISE_MCU_RNG_SOURCE | NOISE_SE_RNG_SOURCE,
+                buf,
+                buf_len,
+            )
+        };
         if !succeed {
-            unsafe { noise_disable() };
             return Err(Error::from(
                 NonZeroU32::new(ERROR_CODE_FATAL).unwrap(),
             ));
         }
-        unsafe { noise_disable() };
 
         if dest.len() < MIN_LEN {
             dest.copy_from_slice(&tmp[..dest.len()]);
@@ -61,15 +63,10 @@ impl RngCore for PassportRng {
 
 impl CryptoRng for PassportRng {}
 
-const NOISE_AVALANCHE_SOURCE: u8 = 1 << 0;
 const NOISE_MCU_RNG_SOURCE: u8 = 1 << 1;
 const NOISE_SE_RNG_SOURCE: u8 = 1 << 2;
-const NOISE_ALL: u8 =
-    NOISE_AVALANCHE_SOURCE | NOISE_MCU_RNG_SOURCE | NOISE_SE_RNG_SOURCE;
 
 extern "C" {
-    fn noise_enable();
-    fn noise_disable();
     fn noise_get_random_bytes(
         sources: u8,
         buf: *mut c_void,
