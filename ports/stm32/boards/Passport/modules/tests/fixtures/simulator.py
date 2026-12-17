@@ -137,12 +137,15 @@ def simulator(simulatordir):
         connection.close()
 
 
-# Execute a file in the simulator using the Unix Micro-Python built-in `exec()` function.
+# Execute a file in the simulator using the Unix Micro-Python built-in `exec()` function,
+# with values, a dict, set as globals of the file first.
 @pytest.fixture
 def exec_file(simulator):
-    def doit(filename):
+    def doit(filename, values=None):
         from pathlib import Path
-        cmd, return_value = simulator.exec(Path(filename).read_text())
+        # On the file's first line, so a traceback gives the file's own line numbers.
+        prelude = ''.join('{} = {!r}; '.format(name, value) for name, value in (values or {}).items())
+        cmd, return_value = simulator.exec(prelude + Path(filename).read_text())
         if cmd == 'excp':
             pytest.fail('Remote test failed with exception:\n{}'.format(return_value.decode('utf-8', 'strict')))
         elif cmd == 'resp':

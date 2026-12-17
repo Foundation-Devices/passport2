@@ -10,8 +10,8 @@ from fixtures.simulator import *
 
 @pytest.fixture
 def test(exec_file):
-    def doit(file):
-        return exec_file('unit/' + file)
+    def doit(file, **values):
+        return exec_file('unit/' + file, values)
 
     return doit
 
@@ -64,8 +64,11 @@ def test_passphrase_length(test):
     assert test('passphrase_length.py') == b'OK'
 
 
-def test_text_input_delete(test):
-    assert test('text_input_delete.py') == b'OK'
+# One key at a time, then keys faster than the field scrolls. Each speed is its own
+# command, since the simulator fixture gives a command 5 seconds.
+@pytest.mark.parametrize('gap', (500, 50, 150))
+def test_text_input_delete(test, gap):
+    assert test('text_input_delete.py', GAP=gap) == b'OK'
 
 
 def test_crypto_api_surface(test):
