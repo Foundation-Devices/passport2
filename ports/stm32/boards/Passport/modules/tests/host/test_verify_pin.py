@@ -119,7 +119,7 @@ def env(monkeypatch):
         'tasks.verify_pin_task': stub_module('tasks.verify_pin_task', read_attempts_left=lambda: (
             env.attempts_left.pop(0) if isinstance(env.attempts_left, list) else env.attempts_left)),
         'utils': stub_module('utils', spinner_task=spinner_task, is_passphrase_active=lambda: False,
-                             B2A=str, stylize_address=str),
+                             escape_text=str, B2A=str, stylize_address=str),
         'serializations': stub_module('serializations', sha256=None),
         'common': env.common,
         'machine': stub_module('machine', reset=lambda: env.resets.append(True)),

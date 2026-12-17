@@ -232,9 +232,9 @@ class ViewSeedWordsFlow(Flow):
 
     async def show_passphrase(self):
         import stash
-        from utils import is_passphrase_active
+        from utils import escape_text, is_passphrase_active
         from pages import InfoPage
 
         if is_passphrase_active() and not self.external_key:
-            await InfoPage(text='Passphrase: {}'.format(stash.get_passphrase())).show()
+            await InfoPage(text='Passphrase: {}'.format(escape_text(stash.get_passphrase()))).show()
         self.set_result(True)

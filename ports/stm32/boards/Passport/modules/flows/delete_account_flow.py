@@ -7,7 +7,7 @@ import lvgl as lv
 from flows import Flow
 from pages import ErrorPage, SuccessPage, QuestionPage, ErrorPage
 from tasks import delete_account_task
-from utils import spinner_task
+from utils import escape_text, spinner_task
 
 
 class DeleteAccountFlow(Flow):
@@ -34,7 +34,7 @@ class DeleteAccountFlow(Flow):
 
     async def confirm_delete(self):
         result = await QuestionPage(text='Delete this account?\n\n{}\n(##{})'.format(
-            self.account.get('name'), self.account.get('acct_num'))).show()
+            escape_text(self.account.get('name')), self.account.get('acct_num'))).show()
         if result:
             self.goto(self.do_delete)
         else:

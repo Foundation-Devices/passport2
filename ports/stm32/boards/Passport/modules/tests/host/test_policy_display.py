@@ -160,7 +160,8 @@ def test_canonical_full_descriptor_and_short_check_are_available_for_comparison(
     assert policy.full_descriptor() == expected
     assert policy.descriptor_check() == expected[-8:].upper()
     details = '\n'.join(policy.format_details())
-    assert expected in details
+    # Escaped for the recoloured label, which draws '##' as the checksum's '#'.
+    assert expected.replace('#', '##') in details
     assert 'Internal policy ID' in details
 
 

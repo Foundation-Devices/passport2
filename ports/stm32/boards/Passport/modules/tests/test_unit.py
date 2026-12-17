@@ -207,6 +207,18 @@ def test_recolor_wrap(test):
     assert test('recolor_wrap.py') == b'OK'
 
 
+def test_policy_details_checksum(test):
+    assert test('policy_details_checksum.py') == b'OK'
+
+
+def test_passphrase_page(test):
+    assert test('passphrase_page.py') == b'OK'
+
+
+def test_escaped_names(test):
+    assert test('escaped_names.py') == b'OK'
+
+
 def test_address_layout(test):
     assert test('address_layout.py') == b'OK'
 
