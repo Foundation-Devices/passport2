@@ -102,8 +102,9 @@ class SignPsbtCommonFlow(Flow):
         from pages import ErrorPage
         card_header = None
         if error == Error.PSBT_INCORRECT_ACTIVE_KEY:
-            # Its message already says what's wrong, and the advice what to do.
-            text = '{}\n\n{}'.format(escape_text(error_msg), incorrect_key_advice())
+            # Its message already says what's wrong, and the advice what to do. The advice
+            # leads, so that it shows without scrolling.
+            text = '{}\n\n{}'.format(incorrect_key_advice(), escape_text(error_msg))
             card_header = {'title': 'Incorrect Active Key'}
         else:
             text = self.psbt_error_text(error_msg)

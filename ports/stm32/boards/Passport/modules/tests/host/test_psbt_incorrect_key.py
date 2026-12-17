@@ -3,8 +3,8 @@
 #
 # The error for a PSBT that no key of the active key can sign: its text from the
 # production psbt.py, loaded as in test_review_regressions.py, the same for every
-# kind of wallet whichever key is active, and the title and advice the signing flow
-# adds for the state Passport is in.
+# kind of wallet whichever key is active, and the title and the advice, ahead of it,
+# that the signing flow adds for the state Passport is in.
 
 import ast
 import asyncio
@@ -244,4 +244,5 @@ def show_error(monkeypatch):
 ])
 def test_incorrect_active_key_advice_fits_the_active_seed(show_error, temporary, main, passphrase, advice):
     shown = show_error(temporary=temporary, main=main, passphrase=passphrase)
-    assert shown == [(SENTENCE + '\n\n' + advice, {'title': 'Incorrect Active Key'})]
+    # The advice first, so that it shows without scrolling.
+    assert shown == [(advice + '\n\n' + SENTENCE, {'title': 'Incorrect Active Key'})]
