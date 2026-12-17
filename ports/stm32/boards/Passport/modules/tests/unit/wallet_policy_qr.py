@@ -11,6 +11,7 @@ from screens import MainScreen
 from ui.ui import UI
 from pages import ChooserPage, YesNoChooserPage, ShowQRPage
 from passport import System
+from registration_mac import RegistrationKey
 
 
 class MockSettings:
@@ -31,6 +32,23 @@ class MockSettings:
 
 
 common.settings = MockSettings()
+
+
+class Seed:
+    # The Secure Element's secret, which keys each registration's MAC.
+    def fetch(self):
+        return bytearray(range(1, 73))
+
+
+common.pa = Seed()
+
+
+def registered(policy):
+    # The record an import saves.
+    with RegistrationKey() as key:
+        return key.sign(policy)
+
+
 common.system = System()
 common.display = Display()
 common.keypad = Keypad()
@@ -54,7 +72,7 @@ async def run():
     descriptor = POLICY_DESCRIPTOR
     template, keys = descriptor_to_policy_template(descriptor.strip(), require_checksum=True)
     policy = MiniscriptPolicy('QR test', 'TBTC', template, keys, (0,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     flow = ImportWalletPolicyFlow(policy)
 
     async def close_qr():

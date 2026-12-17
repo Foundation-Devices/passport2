@@ -35,19 +35,6 @@ def ms_has_master_xfp(xpubs):
     return False
 
 
-def policy_has_master_xfp(record):
-    from common import settings
-    from wallet_policy import MiniscriptPolicy
-    try:
-        policy = MiniscriptPolicy.deserialize(record)
-        owned = policy.keys[policy.owned_key_indexes[0]]
-        return owned.fingerprint == xfp2str(settings.get('xfp', None)).lower()
-    except BaseException:
-        # A malformed settings record must never be copied into a backup as if
-        # it were an approved wallet policy.
-        return False
-
-
 def render_backup_contents():
     # simple text format:
     #   key = value
@@ -122,16 +109,20 @@ def render_backup_contents():
         #     multisig_ids = list(filter(lambda ms: ms != None, multisig_ids))  # Don't include None entries
         #     print('multisig_ids={}'.format(multisig_ids))
         #
+        # Only registrations whose MAC matches: a restore adds the MAC again, so it
+        # mustn't approve one that was changed or never checked.
         if k == 'multisig':
             # Only backup multisig entries that have the master XFP - plausible deniability in your backups
             # "Passphrase wallets? I don't have any passphrase wallets!"
-            # print('ms={}'.format(v))
-            v = list(filter(lambda ms: ms_has_master_xfp(ms[2]), v))
+            from multisig_wallet import MultisigWallet
+            v = [ms.serialize() for ms in MultisigWallet.iter_wallets() if ms_has_master_xfp(ms.xpubs)]
         elif k == 'wallet_policies':
             # As with legacy multisig, exclude policies belonging to a
             # passphrase wallet from the base wallet's plausible-deniability
             # backup.
-            v = list(filter(policy_has_master_xfp, v))
+            from wallet_policy import WalletPolicyRegistry
+            v = [policy.serialize() for policy in
+                 WalletPolicyRegistry(settings).iter_policies(xfp2str(settings.get('xfp')).lower())]
 
         ADD('setting.' + k, v)
 

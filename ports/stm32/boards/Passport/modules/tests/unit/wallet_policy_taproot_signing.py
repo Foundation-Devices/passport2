@@ -19,6 +19,7 @@ import history
 import stash
 from exceptions import FatalPSBTIssue
 from psbt import psbtObject
+from registration_mac import RegistrationKey
 from serializations import CTxIn, CTxInWitness, CTxOut, deser_compact_size
 from taproot import tagged_hash
 from tasks.double_check_psbt_change_task import double_check_psbt_change_task
@@ -39,6 +40,22 @@ class MemorySettings:
 
 if common.settings is None:
     common.settings = MemorySettings()
+
+
+class Seed:
+    # The Secure Element's secret, which keys each registration's MAC.
+    def fetch(self):
+        return bytearray(range(1, 73))
+
+
+common.pa = Seed()
+
+
+def registered(policy):
+    # The record an import saves.
+    with RegistrationKey() as key:
+        return key.sign(policy)
+
 
 DESCRIPTOR = (
     "tr(tpubD6NzVbkrYhZ4YdBUPkUhDYj6Sd1QK8vgiCf5RwHnAnSNK5ozemAZzPTYZbgQq4diod7oxFJJYGa8FNRHzRo7U"
@@ -273,7 +290,7 @@ async def run_test():
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', DESCRIPTOR, (1,))
     common.settings.set('chain', 'TBTC')
     common.settings.set('xfp', int.from_bytes(XFP, 'little'))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     history.verify_amount = lambda *args: None
 
     results = []
@@ -331,7 +348,7 @@ async def run_test():
 
 async def run_key_path_test():
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     results = []
 
     async def done(error_msg, error_code):
@@ -370,7 +387,7 @@ async def run_finalize_test():
     # The final transaction keeps the signature an input arrived with, read from
     # flash, beside the one Passport adds.
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     results = []
 
     async def done(error_msg, error_code):
@@ -463,7 +480,7 @@ async def run_tap_key_sig_length_test():
     # BIP371 key path signatures are 64 bytes, or 65 with a sighash type. The
     # signature the first input arrives with is refused at any other length.
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', KEY_PATH_DESCRIPTOR, (0,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     raw = a2b_base64(FINALIZE_PSBT_BASE64)
     original_values = stash.SensitiveValues
     original_cache = history.OutptValueCache
@@ -490,7 +507,7 @@ async def run_no_leaf_given_test():
     # The input is still the policy's, so it isn't refused. No path given needs
     # Passport's key, so it's left for the other signers.
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', DESCRIPTOR, (1,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     original_values = stash.SensitiveValues
     original_cache = history.OutptValueCache
     stash.SensitiveValues = AccountSecrets
@@ -514,7 +531,7 @@ async def run_single_sig_beside_policy_test():
     # A policy's review shows only the policy's inputs, so another input of ours is
     # refused, wherever it is (SFT-8813).
     policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', DESCRIPTOR, (1,))
-    common.settings.set('wallet_policies', [policy.serialize()])
+    common.settings.set('wallet_policies', [registered(policy)])
     original_values = stash.SensitiveValues
     original_cache = history.OutptValueCache
     stash.SensitiveValues = AccountSecrets

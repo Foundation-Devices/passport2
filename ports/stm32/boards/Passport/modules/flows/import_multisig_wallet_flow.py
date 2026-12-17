@@ -63,3 +63,49 @@ class ImportMultisigWalletFlow(Flow):
         else:
             await ErrorPage(text='Unable to save multisig config.').show()
             self.set_result(False)
+
+
+class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
+    # A wallet saved before Passport checked MACs is used again once the user keeps it.
+    def __init__(self, context=None):
+        from multisig_wallet import MultisigWallet
+        from registration_mac import HELD
+
+        ms, state = MultisigWallet.get_state_by_idx(context)
+        super().__init__(ms)
+        self.state = self.explain if state == HELD else self.refuse
+
+    async def explain(self):
+        from pages import InfoPage
+
+        await InfoPage(card_header={'title': 'Check Wallet'},
+                       text='Passport now checks multisig wallets for changes. Make sure these details '
+                            'match your coordinator before you continue.').show()
+        self.goto(self.show_overview)
+
+    async def show_overview(self):
+        msg, _ = self.ms.format_overview(importing=False)
+        await LongTextPage(card_header={'title': 'Check Wallet'}, text=msg, centered=True, left_micron=None).show()
+        self.goto(self.show_details)
+
+    async def confirm_import(self):
+        from pages import InfoPage, QuestionPage
+
+        if await QuestionPage('Keep this multisig wallet?').show():
+            self.goto(self.import_wallet)
+            return
+        await InfoPage(text="This wallet won't be used, and won't be in new microSD backups, until you "
+                            "approve or delete it.").show()
+        self.set_result(False)
+
+    async def import_wallet(self):
+        from pages import InfoPage
+
+        await super().import_wallet()
+        if self.result:
+            await InfoPage(text='Make a new microSD backup so it includes this wallet.').show()
+
+    async def refuse(self):
+        await ErrorPage(text="This multisig wallet can't be verified. Delete it and import it again from "
+                             "your coordinator.").show()
+        self.set_result(False)

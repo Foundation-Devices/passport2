@@ -96,6 +96,7 @@ def test_authorization_preserves_path_results(monkeypatch, compatible_sets, expe
     ('delete_wallet_policy_task', ('id',)),
     ('rename_wallet_policy_task', ('id', 'name')),
     ('rename_wallet_policy_keys_task', ('id', ['name'])),
+    ('approve_wallet_policy_task', ('policy',)),
 ])
 @pytest.mark.parametrize('failure', ['capacity', 'io', 'callback'])
 def test_policy_save_errors_and_success_callback(monkeypatch, task_name, args, failure):
@@ -121,13 +122,13 @@ def test_policy_save_errors_and_success_callback(monkeypatch, task_name, args, f
         def __init__(self, settings):
             pass
 
-        def get(self, policy_id):
-            return None if failure == 'missing' else object()
+        def find(self, policy_id):
+            return (None, None) if failure == 'missing' else (object(), 0)
 
         def change(self, *args):
             current[:] = ['changed']
 
-        save = delete = rename = rename_keys = change
+        save = delete = rename = rename_keys = approve = change
 
     errors = SimpleNamespace(USER_SETTINGS_FULL='full', USER_SETTINGS_SAVE_FAILED='failed')
     monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=settings))

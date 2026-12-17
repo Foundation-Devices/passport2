@@ -15,17 +15,13 @@ async def delete_multisig_task(on_done, ms):
     from multisig_wallet import MultisigWallet
     from errors import Error
 
-    if ms.storage_idx < 0:
-        await on_done(Error.MULTISIG_STORAGE_IDX_ERROR)
-        return
-
-    # Safety check
-    existing = MultisigWallet.find_match(ms.M, ms.N, ms.get_xfp_paths())
-    if not existing or existing.storage_idx != ms.storage_idx:
-        await on_done(Error.MULTISIG_STORAGE_IDX_ERROR)
-        return
-
+    # Safety check: the index still holds this wallet, whether its MAC matches or not.
     lst = settings.get('multisig', [])
+    if not 0 <= ms.storage_idx < len(lst) or \
+            MultisigWallet.deserialize(lst[ms.storage_idx]).mac_fields() != ms.mac_fields():
+        await on_done(Error.MULTISIG_STORAGE_IDX_ERROR)
+        return
+
     del lst[ms.storage_idx]
 
     # Update settings

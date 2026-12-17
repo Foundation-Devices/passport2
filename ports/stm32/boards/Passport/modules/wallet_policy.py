@@ -417,7 +417,7 @@ class DerivedPolicyOutput:
 class MiniscriptPolicy:
     __slots__ = ('name', 'network', 'template', 'keys', 'owned_key_indexes',
                  'miniscript', 'context', 'internal_key', 'script_tree', 'leaves',
-                 'policy_id', 'key_names')
+                 'policy_id', 'key_names', 'mac')
 
     def __init__(self, name, network, template, keys, owned_key_indexes,
                  key_names=None, registering=False):
@@ -549,6 +549,8 @@ class MiniscriptPolicy:
         self.leaves = leaves
         self.key_names = names
         self.policy_id = self.calculate_id()
+        # See registration_mac.py.
+        self.mac = None
 
         record_len = len(json.dumps(self.serialize()))
         if record_len > MAX_POLICY_RECORD_LENGTH:
@@ -622,7 +624,16 @@ class MiniscriptPolicy:
         stored_id = record.get('id')
         if stored_id != policy.policy_id:
             raise PolicyParseError('Stored policy identity does not match its contents')
+        policy.mac = record.get('mac')
         return policy
+
+    def mac_fields(self):
+        # What decides the policy's addresses and signing. Not the names, so renaming
+        # keeps the MAC.
+        fields = ['policy', self.network, self.template, len(self.keys)]
+        fields.extend(key.canonical() for key in self.keys)
+        fields.extend(self.owned_key_indexes)
+        return fields
 
     def calculate_id(self):
         try:
@@ -651,6 +662,8 @@ class MiniscriptPolicy:
         }
         if any(self.key_names):
             record['kn'] = list(self.key_names)
+        if self.mac:
+            record['mac'] = self.mac
         return record
 
     def format_overview(self):
@@ -718,21 +731,24 @@ class MiniscriptPolicy:
         from policy_display import format_signing_pages
         return format_signing_pages(self, compatible_indexes, unusable_indexes)
 
+    def _renamed(self, name, key_names):
+        policy = MiniscriptPolicy(name, self.network, self.template, self.keys,
+                                  self.owned_key_indexes, key_names)
+        policy.mac = self.mac
+        return policy
+
     def rename(self, name):
-        return MiniscriptPolicy(name, self.network, self.template, self.keys,
-                                self.owned_key_indexes, self.key_names)
+        return self._renamed(name, self.key_names)
 
     def name_key(self, key_index, name):
         if key_index < 0 or key_index >= len(self.keys):
             raise PolicyParseError('Policy key index is outside the key vector')
         names = list(self.key_names)
         names[key_index] = name
-        return MiniscriptPolicy(self.name, self.network, self.template, self.keys,
-                                self.owned_key_indexes, names)
+        return self._renamed(self.name, names)
 
     def name_keys(self, names):
-        return MiniscriptPolicy(self.name, self.network, self.template, self.keys,
-                                self.owned_key_indexes, names)
+        return self._renamed(self.name, names)
 
     def _key_expressions(self):
         if self.context != 'tr':
@@ -1061,18 +1077,32 @@ class WalletPolicyRegistry:
         records = self.settings.get(POLICY_STORAGE_KEY, [])
         return records if isinstance(records, list) else []
 
-    def iter_policies(self, fingerprint=None):
+    def list_states(self, fingerprint=None):
+        # Each policy with its registration_mac state, used or not.
+        from registration_mac import RegistrationKey
         self.invalid_records = []
-        for record in self._records():
-            try:
-                policy = MiniscriptPolicy.deserialize(record)
-                if fingerprint is not None:
-                    owned = policy.keys[policy.owned_key_indexes[0]].fingerprint
-                    if owned.lower() != fingerprint.lower():
-                        continue
+        found = []
+        with RegistrationKey(settings=self.settings) as key:
+            for record in self._records():
+                try:
+                    policy = MiniscriptPolicy.deserialize(record)
+                    if fingerprint is not None:
+                        owned = policy.keys[policy.owned_key_indexes[0]].fingerprint
+                        if owned.lower() != fingerprint.lower():
+                            continue
+                except (WalletPolicyError, TypeError, KeyError, ValueError) as exc:
+                    self.invalid_records.append((record, str(exc)))
+                    continue
+                # Outside the try: a failure to read the seed isn't a corrupt record.
+                found.append((policy, key.state(policy)))
+        return found
+
+    def iter_policies(self, fingerprint=None):
+        # Only those whose MAC matches.
+        from registration_mac import VERIFIED
+        for policy, state in self.list_states(fingerprint):
+            if state == VERIFIED:
                 yield policy
-            except (WalletPolicyError, TypeError, KeyError, ValueError) as exc:
-                self.invalid_records.append((record, str(exc)))
 
     def iter_all(self, fingerprint=None, include_legacy=True):
         for policy in self.iter_policies(fingerprint):
@@ -1094,6 +1124,13 @@ class WalletPolicyRegistry:
                 return policy
         return None
 
+    def find(self, policy_id):
+        # The policy and its state, also one held back or refused by its MAC.
+        for policy, state in self.list_states():
+            if policy.policy_id == policy_id:
+                return policy, state
+        return None, None
+
     def _preflight(self, records):
         current = (self.settings.temporary_settings if getattr(self.settings, 'temporary_mode', False)
                    else self.settings.current)
@@ -1105,12 +1142,21 @@ class WalletPolicyRegistry:
             raise PolicyResourceError('Not enough settings space to store this policy safely')
 
     def save(self, policy):
+        from registration_mac import RegistrationKey
         records = list(self._records())
         if any(record.get('id') == policy.policy_id for record in records if isinstance(record, dict)):
             raise PolicyParseError('This wallet policy is already registered')
-        records.append(policy.serialize())
+        with RegistrationKey(settings=self.settings) as key:
+            records.append(key.sign(policy))
         self._preflight(records)
         self.settings.set(POLICY_STORAGE_KEY, records)
+
+    def approve(self, policy):
+        # Keeps a policy saved without a MAC, as the user checked it.
+        from registration_mac import RegistrationKey
+        with RegistrationKey(settings=self.settings) as key:
+            key.sign(policy)
+        self._update(policy.policy_id, lambda _: policy)
 
     def delete(self, policy_id):
         records = [record for record in self._records()
@@ -1118,34 +1164,21 @@ class WalletPolicyRegistry:
         self._preflight(records)
         self.settings.set(POLICY_STORAGE_KEY, records)
 
-    def rename(self, policy_id, name):
+    def _update(self, policy_id, change):
         records = list(self._records())
         for position, record in enumerate(records):
             if isinstance(record, dict) and record.get('id') == policy_id:
-                records[position] = MiniscriptPolicy.deserialize(record).rename(name).serialize()
+                records[position] = change(MiniscriptPolicy.deserialize(record)).serialize()
                 self._preflight(records)
                 self.settings.set(POLICY_STORAGE_KEY, records)
                 return
         raise PolicyParseError('Wallet policy was not found')
+
+    def rename(self, policy_id, name):
+        self._update(policy_id, lambda policy: policy.rename(name))
 
     def rename_key(self, policy_id, key_index, name):
-        records = list(self._records())
-        for position, record in enumerate(records):
-            if isinstance(record, dict) and record.get('id') == policy_id:
-                policy = MiniscriptPolicy.deserialize(record).name_key(key_index, name)
-                records[position] = policy.serialize()
-                self._preflight(records)
-                self.settings.set(POLICY_STORAGE_KEY, records)
-                return
-        raise PolicyParseError('Wallet policy was not found')
+        self._update(policy_id, lambda policy: policy.name_key(key_index, name))
 
     def rename_keys(self, policy_id, names):
-        records = list(self._records())
-        for position, record in enumerate(records):
-            if isinstance(record, dict) and record.get('id') == policy_id:
-                policy = MiniscriptPolicy.deserialize(record).name_keys(names)
-                records[position] = policy.serialize()
-                self._preflight(records)
-                self.settings.set(POLICY_STORAGE_KEY, records)
-                return
-        raise PolicyParseError('Wallet policy was not found')
+        self._update(policy_id, lambda policy: policy.name_keys(names))

@@ -15,8 +15,11 @@ async def save_multisig_wallet_task(on_done, ms):
     from common import settings
     from errors import Error
     from ext_settings import SettingsOutOfSpace
+    from registration_mac import RegistrationKey
 
-    obj = ms.serialize()
+    # Saving is the user's approval, on import or when checking a wallet saved without a MAC.
+    with RegistrationKey() as key:
+        obj = key.sign(ms)
 
     lst = settings.get('multisig', [])
     original = lst.copy()

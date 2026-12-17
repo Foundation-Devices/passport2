@@ -61,6 +61,11 @@ class MainFlow(Flow):
                 # The settings stay in memory, and these migrations run again on the next start.
                 print('Settings not saved: {}'.format(e))
 
+        try:
+            await self.review_registrations()
+        except Exception as e:
+            print('Registrations not reviewed: {}'.format(e))
+
         # Create initial cards by calling ui.update_cards()
         common.ui.update_cards(is_init=True)
 
@@ -70,3 +75,24 @@ class MainFlow(Flow):
         start_task(start_main_task())
 
         await self.wait_to_die()
+
+    async def review_registrations(self):
+        # At every start, each multisig wallet or wallet policy whose MAC doesn't match:
+        # the user keeps or holds back one saved without a MAC, and sees one that changed
+        # refused.
+        from common import settings
+        from registration_mac import VERIFIED
+
+        if settings.get('multisig'):
+            from flows import ReviewMultisigWalletFlow
+            from multisig_wallet import MultisigWallet
+            for ms, state in MultisigWallet.list_states():
+                if state != VERIFIED:
+                    await ReviewMultisigWalletFlow(ms.storage_idx).run()
+
+        if settings.get('wallet_policies'):
+            from flows.wallet_policy_flow import ReviewWalletPolicyFlow
+            from wallet_policy import WalletPolicyRegistry
+            for policy, state in WalletPolicyRegistry(settings).list_states():
+                if state != VERIFIED:
+                    await ReviewWalletPolicyFlow(policy.policy_id).run()

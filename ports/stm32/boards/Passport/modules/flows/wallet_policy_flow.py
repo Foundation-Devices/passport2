@@ -39,6 +39,8 @@ def _verify_current_seed(policy, chain):
 
 
 class ImportWalletPolicyFlow(Flow):
+    question = 'Register {}?'
+
     def __init__(self, policy):
         self.policy = policy
         self.error = None
@@ -154,7 +156,8 @@ class ImportWalletPolicyFlow(Flow):
         from styles.colors import HIGHLIGHT_TEXT_HEX
         from utils import escape_text, recolor
         gc.collect()
-        text = 'Register {}?\n\n{}\n\n{}\n{}'.format(
+        # The last blank line keeps the checksum clear of the card's bottom edge.
+        text = (self.question + '\n\n{}\n\n{}\n{}\n').format(
             recolor(HIGHLIGHT_TEXT_HEX, escape_text(self.policy.name)),
             self.policy.format_confirmation(),
             recolor(HIGHLIGHT_TEXT_HEX, 'Policy checksum'),
@@ -275,6 +278,55 @@ class ImportWalletPolicyFlow(Flow):
     async def show_error(self):
         from pages import ErrorPage
         await ErrorPage(self.error).show()
+        self.set_result(False)
+
+
+class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
+    # A policy saved before Passport checked MACs is used again once the user keeps it.
+    question = 'Keep {}?'
+
+    def __init__(self, context=None):
+        from common import settings
+        from registration_mac import HELD
+        from wallet_policy import WalletPolicyRegistry
+
+        policy, state = WalletPolicyRegistry(settings).find(context)
+        super().__init__(policy)
+        self.state = self.explain if state == HELD else self.refuse
+
+    async def explain(self):
+        from pages import InfoPage
+        await InfoPage(card_header={'title': 'Check Wallet'},
+                       text='Passport now checks wallet policies for changes. Make sure these details '
+                            'match your coordinator before you continue.').show()
+        self.goto(self.show_overview)
+
+    async def confirm_import(self):
+        from pages import InfoPage
+        await super().confirm_import()
+        if self.done:
+            await InfoPage(text="This wallet policy won't be used, and won't be in new microSD backups, "
+                                "until you approve or delete it.").show()
+
+    async def save_policy(self):
+        from errors import Error
+        from pages import ErrorPage, InfoPage
+        from tasks.wallet_policy_task import approve_wallet_policy_task
+        from utils import spinner_task
+
+        error, = await spinner_task('Saving wallet policy', approve_wallet_policy_task, args=[self.policy])
+        if error is Error.USER_SETTINGS_FULL:
+            await ErrorPage('Not enough settings space to save this wallet policy.').show()
+        elif error is not None:
+            await ErrorPage('Unable to save wallet policy.').show()
+        else:
+            await InfoPage(text='Make a new microSD backup so it includes this wallet policy.').show()
+        self.set_result(error is None)
+
+    async def refuse(self):
+        from pages import ErrorPage
+        await ErrorPage("This wallet policy can't be verified. Delete it and import it again from "
+                        "your coordinator.").show()
         self.set_result(False)
 
 
@@ -530,7 +582,8 @@ class DeleteWalletPolicyFlow(Flow):
     def __init__(self, context=None):
         from common import settings
         from wallet_policy import WalletPolicyRegistry
-        self.policy = WalletPolicyRegistry(settings).get(context)
+        # Also one held back or refused by its MAC.
+        self.policy, _ = WalletPolicyRegistry(settings).find(context)
         super().__init__(initial_state=self.confirm, name='DeleteWalletPolicyFlow')
 
     async def confirm(self):
