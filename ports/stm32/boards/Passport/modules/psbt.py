@@ -192,11 +192,13 @@ def flash_digest(fd, steps=False):
 
 
 def _skip_map(fd):
-    # Move past one PSBT key-value map without keeping any of it.
+    # Move past one PSBT key-value map without keeping any of it. Returns where its
+    # fields end, before the separator.
     while True:
+        end = fd.tell()
         ks = deser_compact_size(fd)
         if not ks:
-            break
+            return end
         fd.seek(ks, 1)
         vs = deser_compact_size(fd)
         assert vs is not None, 'eof'
@@ -424,11 +426,7 @@ class psbtProxy:
             else:
                 (pos, ll) = val
                 out_fd.write(ser_compact_size(ll))
-                self.fd.seek(pos)
-                while ll:
-                    t = self.fd.read(min(64, ll))
-                    out_fd.write(t)
-                    ll -= len(t)
+                self.copy(out_fd, pos, ll)
 
         elif isinstance(val, list):
             # for subpaths lists (LE32 ints)
@@ -439,6 +437,13 @@ class psbtProxy:
         else:
             out_fd.write(ser_compact_size(len(val)))
             out_fd.write(val)
+
+    def copy(self, out_fd, pos, ll):
+        self.fd.seek(pos)
+        while ll:
+            t = self.fd.read(min(64, ll))
+            out_fd.write(t)
+            ll -= len(t)
 
     def get(self, val):
         # get the raw bytes for a value.
@@ -2766,9 +2771,15 @@ class psbtObject(psbtProxy):
         out_fd.write(b'\0')
 
         progress.count(self.num_inputs)
-        for idx, inp in enumerate(self.inputs):
+        for idx in range(self.num_inputs):
             progress.step()
-            inp.serialize(out_fd, idx)
+            if self.inputs.get_sig(idx)[1]:
+                self.inputs[idx].serialize(out_fd, idx)
+            else:
+                # Passport added nothing: the input goes back exactly as it came.
+                pos = self.inputs.get_pos(idx)
+                self.fd.seek(pos)
+                self.copy(out_fd, pos, _skip_map(self.fd) - pos)
             out_fd.write(b'\0')
 
         for idx, outp in enumerate(self.outputs):
