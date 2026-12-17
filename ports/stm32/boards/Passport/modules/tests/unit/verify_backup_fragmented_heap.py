@@ -50,20 +50,25 @@ def fragment_heap(holes, hole_size):
     return ballast, blocks
 
 
-def largest_free_block(limit):
-    lo, hi = 0, limit
-    while hi - lo > 64:
-        mid = (lo + hi) // 2
+def take_blocks(size):
+    taken = []
+    while True:
         try:
-            bytearray(mid)
-            lo = mid
+            taken.append(bytearray(size))
         except MemoryError:
-            hi = mid
-    return lo
+            return taken
+
+
+def fits(size):
+    try:
+        bytearray(size)
+        return True
+    except MemoryError:
+        return False
 
 
 original = (compat7z.urandom, backup_reader.CardSlot)
-held = None
+held = taken = None
 try:
     compat7z.urandom = lambda length: bytes(range(length))
     backup_reader.CardSlot = CardSlot
@@ -80,15 +85,17 @@ try:
     assert backup_reader.verify_backup_file(PASSWORD, PATH) is None
 
     held = fragment_heap(64, 1024)
-    assert largest_free_block(len(CONTENTS)) < len(CONTENTS)
+    # Garbage freed after the fill can leave a block the backup fits in: hold those too.
+    taken = take_blocks(len(CONTENTS))
+    assert not fits(len(CONTENTS))
     error = backup_reader.verify_backup_file(PASSWORD, PATH)
-    held = None
+    held = taken = None
     gc.collect()
     assert error is None, error
 
     assert backup_reader.verify_backup_file('0000-0000-0000-0000-0000', PATH) is Error.INVALID_BACKUP_CODE
 finally:
-    held = None
+    held = taken = None
     compat7z.urandom, backup_reader.CardSlot = original
     try:
         os.remove(PATH)
