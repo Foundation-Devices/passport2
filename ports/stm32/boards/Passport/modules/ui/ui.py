@@ -92,6 +92,9 @@ class UI():
     def set_right_micron(self, micron):
         self.active_screen.card_nav.micron_bar.set_right_micron(micron)
 
+    def set_more_below(self, more_below):
+        self.active_screen.card_nav.micron_bar.set_more_below(more_below)
+
     # Returns a dict of the previous title and icon
     def set_statusbar(self, title=None, icon=None, fg_color=None):
         return self.active_screen.set_statusbar(title=title, icon=icon, fg_color=fg_color)

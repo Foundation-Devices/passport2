@@ -24,6 +24,8 @@ class Page(View):
         self.left_micron = left_micron
         self.right_micron = right_micron
         self.extend_timeout = extend_timeout
+        # The view a page's text scrolls in, if it can be taller than the screen
+        self.scroll_view = None
 
         self.done = False
         self.result = None
@@ -37,6 +39,11 @@ class Page(View):
         super().mount(lvgl_parent)
         common.ui.set_left_micron(self.left_micron)
         common.ui.set_right_micron(self.right_micron)
+        if self.scroll_view is not None:
+            # The events go away with the view when the page unmounts.
+            scroll_root = self.scroll_view.lvgl_root
+            scroll_root.add_event_cb(self.update_more_below, lv.EVENT.SCROLL, None)
+            scroll_root.add_event_cb(self.update_more_below, lv.EVENT.LAYOUT_CHANGED, None)
 
     def unmount(self):
         super().unmount()
@@ -51,12 +58,22 @@ class Page(View):
             if permanent_timeout > 0 and permanent_timeout < five_minutes:
                 common.settings.set_volatile('shutdown_timeout', five_minutes)
         super().attach(group)
+        if self.scroll_view is not None:
+            self.scroll_view.lvgl_root.update_layout()
+            self.update_more_below()
 
     def detach(self):
         super().detach()
+        if self.scroll_view is not None:
+            common.ui.set_more_below(False)
         if self.extend_timeout:
             common.settings.clear_volatile('shutdown_timeout')
         common.keypad.set_active_page(None)
+
+    def update_more_below(self, event=None):
+        # Only the attached page owns the footer: a page leaving still has its view.
+        if self.is_attached():
+            common.ui.set_more_below(self.scroll_view.lvgl_root.get_scroll_bottom() > 0)
 
     def left_action(self, is_pressed):
         # print('Page.right_action()')

@@ -287,6 +287,10 @@ def test_scrollbar_fade(test):
     assert test('scrollbar_fade.py') == b'OK'
 
 
+def test_scroll_arrow(test):
+    assert test('scroll_arrow.py') == b'OK'
+
+
 def test_text_input_full(test):
     assert test('text_input_full.py') == b'OK'
 

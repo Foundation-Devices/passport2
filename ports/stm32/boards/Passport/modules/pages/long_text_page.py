@@ -104,6 +104,7 @@ class LongTextPage(Page):
             self.container.add_child(self.footer_body)
 
         self.add_child(self.container)
+        self.scroll_view = self.container
 
     def status_line(self, icon, color_hex, text):
         color = lv.color_hex(color_hex)

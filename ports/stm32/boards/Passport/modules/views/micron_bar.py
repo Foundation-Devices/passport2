@@ -30,6 +30,7 @@ class MicronBar(View):
 
         self.left_micron = None
         self.right_micron = None
+        self.more_below = False
 
         if not passport.IS_COLOR:
             self.BUTTONS_PAD_BOTTOM = 8
@@ -55,6 +56,13 @@ class MicronBar(View):
         with Stylize(self.page_dots_container) as default:
             default.align(lv.ALIGN.BOTTOM_MID)
         self.add_child(self.page_dots_container)
+
+        # Shown where the page dots sit, while the page's text goes on below the screen
+        self.scroll_arrow = Icon(lv.ICON_SCROLL_DOWN, color=MICRON_GREY)
+        with Stylize(self.scroll_arrow) as default:
+            default.align(lv.ALIGN.BOTTOM_MID)
+        self.scroll_arrow.set_y(-1)
+        self.add_child(self.scroll_arrow)
 
     def show_pagination(self):
         return self.card_descs is not None and (self.force_show or (common.ui is not None and common.ui.is_top_level()))
@@ -137,6 +145,18 @@ class MicronBar(View):
             style.opa(255 if self.show_pagination() else 0)
         with LocalStyle(self.page_specific_content) as style:
             style.opa(255 if not self.show_pagination() else 0)
+        self.show_hide_scroll_arrow()
+
+    def set_more_below(self, more_below):
+        self.more_below = more_below
+        self.show_hide_scroll_arrow()
+
+    def show_hide_scroll_arrow(self):
+        # The page dots keep the centre when they show.
+        if self.more_below and not self.show_pagination():
+            self.scroll_arrow.clear_flag(lv.obj.FLAG.HIDDEN)
+        else:
+            self.scroll_arrow.add_flag(lv.obj.FLAG.HIDDEN)
 
     def set_page_specific_content(self, content):
         if content is None:
