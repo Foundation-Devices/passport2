@@ -5,7 +5,8 @@
 # carries both signatures, byte for byte the one embit's finalizer writes, for each
 # kind of single-key input finalize() puts a given signature into. A multisig input
 # given signed can't be finalized here, so that PSBT isn't complete. Nor is one with a
-# Taproot key path signature given without its derivation.
+# Taproot key path signature given without its derivation. In the signed PSBT, the
+# other wallet's input is byte for byte the one given, sighash type included.
 #
 # Made with embit: Passport is the BIP39 test vector seed (abandon x11 about), testnet,
 # and its input pays its P2WPKH key at m/84'/1'/0'/0/0. The other wallet's input comes
@@ -16,11 +17,14 @@
 import uasyncio
 from ubinascii import a2b_base64, unhexlify
 from uio import BytesIO
+from ustruct import pack
 
 import common
 import history
 import stash
 from psbt import psbtObject
+from public_constants import PSBT_IN_SIGHASH_TYPE
+from serializations import SIGHASH_ALL
 from tasks.sign_psbt_task import sign_psbt_task
 
 
@@ -157,8 +161,41 @@ class NoValueCache:
         pass
 
 
-async def sign(b64, presigned={0}):
-    parsed = psbtObject.read_psbt(BytesIO(a2b_base64(b64)))
+def read_compact_size(raw, pos):
+    first = raw[pos]
+    if first < 0xfd:
+        return first, pos + 1
+    size = {0xfd: 2, 0xfe: 4, 0xff: 8}[first]
+    return int.from_bytes(raw[pos + 1:pos + 1 + size], 'little'), pos + 1 + size
+
+
+def maps(raw):
+    # The global map, then each input's and each output's, byte for byte.
+    result = []
+    start = pos = 5
+    while pos < len(raw):
+        key_len, pos = read_compact_size(raw, pos)
+        if not key_len:
+            result.append(raw[start:pos])
+            start = pos
+            continue
+        value_len, pos = read_compact_size(raw, pos + key_len)
+        pos += value_len
+    return result
+
+
+def with_sighash(raw):
+    # SIGHASH_ALL on the first input, in key type order as coordinators write it.
+    pos = 5 + len(maps(raw)[0])
+    while raw[pos + 1] < PSBT_IN_SIGHASH_TYPE:
+        key_len, pos = read_compact_size(raw, pos)
+        value_len, pos = read_compact_size(raw, pos + key_len)
+        pos += value_len
+    return raw[:pos] + bytes([1, PSBT_IN_SIGHASH_TYPE, 4]) + pack('<I', SIGHASH_ALL) + raw[pos:]
+
+
+async def sign(raw, presigned={0}):
+    parsed = psbtObject.read_psbt(BytesIO(raw))
     await parsed.validate()
     parsed.consider_inputs()
     parsed.consider_keys()
@@ -172,6 +209,9 @@ async def sign(b64, presigned={0}):
     await sign_psbt_task(done, parsed)
     assert results == [(None, None)], results
     assert parsed.inputs[1].added_sig
+    out = BytesIO()
+    parsed.serialize(out)
+    assert maps(out.getvalue())[1] == maps(raw)[1]
     return parsed
 
 
@@ -186,10 +226,12 @@ async def run_all():
     history.OutptValueCache = NoValueCache
     history.verify_amount = lambda *args: None
     try:
-        for b64, final in ((P2WPKH_PSBT, P2WPKH_FINAL),
-                           (P2PKH_PSBT, P2PKH_FINAL),
-                           (P2SH_P2WPKH_PSBT, P2SH_P2WPKH_FINAL)):
-            parsed = await sign(b64)
+        p2sh_p2wpkh = a2b_base64(P2SH_P2WPKH_PSBT)
+        for raw, final in ((a2b_base64(P2WPKH_PSBT), P2WPKH_FINAL),
+                           (a2b_base64(P2PKH_PSBT), P2PKH_FINAL),
+                           (p2sh_p2wpkh, P2SH_P2WPKH_FINAL),
+                           (with_sighash(p2sh_p2wpkh), P2SH_P2WPKH_FINAL)):
+            parsed = await sign(raw)
             assert parsed.is_complete()
             out = BytesIO()
             parsed.finalize(out)
@@ -197,14 +239,14 @@ async def run_all():
 
         # Two signatures in a script finalize() doesn't build: the signed PSBT goes back
         # to the coordinator instead.
-        parsed = await sign(MULTISIG_PSBT)
+        parsed = await sign(a2b_base64(MULTISIG_PSBT))
         assert not parsed.is_complete()
 
         # A Taproot key path signature given in PSBT_IN_TAP_KEY_SIG, with no derivation:
         # the input is signed, since its UTXO is Taproot, but Passport didn't add the
         # signature, and finalize() takes a given one only with a derivation. It stays
         # in the signed PSBT for the coordinator.
-        parsed = await sign(P2TR_KEY_PATH_PSBT)
+        parsed = await sign(a2b_base64(P2TR_KEY_PATH_PSBT))
         theirs = parsed.inputs[0]
         assert theirs.get(theirs.tap_key_sig) == TAP_KEY_SIG
         assert not theirs.added_tap_sig

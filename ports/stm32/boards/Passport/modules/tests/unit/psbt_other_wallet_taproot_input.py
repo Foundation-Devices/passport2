@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Another wallet's input that spends a Taproot leaf, beside one of Passport's. Passport
-# signs its own input only. The other wallet's input and every output come back as they
-# were, but for the sighash type Passport writes on every input.
+# signs its own input only. The other wallet's input comes back byte for byte as it was,
+# with no sighash type added, and so do the outputs' fields.
 #
 # Made with embit. The other wallet's input, and its two outputs, are those of the Liana
 # Taproot PSBT in wallet_policy_taproot_signing.py, which names none of Passport's keys.
@@ -21,7 +21,7 @@ import history
 import stash
 from psbt import psbtObject
 from public_constants import PSBT_IN_PARTIAL_SIG, PSBT_IN_SIGHASH_TYPE
-from serializations import SIGHASH_ALL, SIGHASH_DEFAULT
+from serializations import SIGHASH_ALL
 from tasks.sign_psbt_task import sign_psbt_task
 from tasks.validate_psbt_task import validate_psbt_task
 
@@ -103,19 +103,31 @@ def read_compact_size(raw, pos):
 
 
 def maps(raw):
-    # The global map, then each input's and each output's, as sets of (key, value).
-    result = [set()]
-    pos = 5
+    # The global map, then each input's and each output's, byte for byte.
+    result = []
+    start = pos = 5
     while pos < len(raw):
         key_len, pos = read_compact_size(raw, pos)
         if not key_len:
-            result.append(set())
+            result.append(raw[start:pos])
+            start = pos
             continue
-        key = raw[pos:pos + key_len]
         value_len, pos = read_compact_size(raw, pos + key_len)
-        result[-1].add((key, raw[pos:pos + value_len]))
         pos += value_len
-    return result[:-1]
+    return result
+
+
+def fields(map_raw):
+    # One map's fields, as a set of (key, value).
+    result = set()
+    pos = 0
+    while map_raw[pos]:
+        key_len, pos = read_compact_size(map_raw, pos)
+        key = map_raw[pos:pos + key_len]
+        value_len, pos = read_compact_size(map_raw, pos + key_len)
+        result.add((key, map_raw[pos:pos + value_len]))
+        pos += value_len
+    return result
 
 
 def field(key_type, value, key=b''):
@@ -151,11 +163,11 @@ async def run_test():
     before = maps(raw)
     after = maps(out.getvalue())
     assert len(after) == len(before) == 6
-    assert after[1] == before[1] | {field(PSBT_IN_SIGHASH_TYPE, pack('<I', SIGHASH_DEFAULT))}
-    assert after[2] == before[2] | {field(PSBT_IN_SIGHASH_TYPE, pack('<I', SIGHASH_ALL)),
-                                    field(PSBT_IN_PARTIAL_SIG, SIGNATURE, PUBKEY)}
+    assert after[1] == before[1]
+    assert fields(after[2]) == fields(before[2]) | {field(PSBT_IN_SIGHASH_TYPE, pack('<I', SIGHASH_ALL)),
+                                                    field(PSBT_IN_PARTIAL_SIG, SIGNATURE, PUBKEY)}
     for index in (0, 3, 4, 5):
-        assert after[index] == before[index], index
+        assert fields(after[index]) == fields(before[index]), index
 
 
 async def run_all():
