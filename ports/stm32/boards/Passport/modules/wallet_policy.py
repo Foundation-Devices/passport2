@@ -680,8 +680,9 @@ class MiniscriptPolicy:
         return result
 
     def format_details(self):
+        from policy_display import _escape
         lines = ['Technical details',
-                 'Full descriptor\n' + self.full_descriptor()]
+                 'Full descriptor\n' + _escape(self.full_descriptor())]
         for index, key in enumerate(self.keys):
             if key.fingerprint is None:
                 lines.append('Key {} - Unspendable\nNo one can sign with this key\n{}'.format(
@@ -690,7 +691,7 @@ class MiniscriptPolicy:
             if index in self.owned_key_indexes:
                 role = 'This Passport'
             elif self.key_names[index]:
-                role = self.key_names[index].replace('#', '##')
+                role = _escape(self.key_names[index])
             else:
                 role = 'External key'
             lines.append('Key {} - {}\nFingerprint {}\nPath {}\n{}'.format(

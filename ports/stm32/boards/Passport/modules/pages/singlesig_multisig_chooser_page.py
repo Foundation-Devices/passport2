@@ -5,6 +5,7 @@
 
 
 from pages import ChooserPage
+from utils import escape_text
 
 
 class SinglesigMultisigChooserPage(ChooserPage):
@@ -13,11 +14,11 @@ class SinglesigMultisigChooserPage(ChooserPage):
         options = [{'label': 'Single-sig', 'value': ('single-sig', None)}]
 
         for ms in multisigs:
-            label = '%d/%d: %s' % (ms.M, ms.N, ms.name)
+            label = '%d/%d: %s' % (ms.M, ms.N, escape_text(ms.name))
             options.append({'label': label, 'value': ('multisig', ms)})
 
         for policy in policies:
-            options.append({'label': 'Policy: {}'.format(policy.name),
+            options.append({'label': 'Policy: {}'.format(escape_text(policy.name)),
                             'value': ('policy', policy)})
 
         super().__init__(

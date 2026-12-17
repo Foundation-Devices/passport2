@@ -610,13 +610,14 @@ class DeleteWalletPolicyFlow(Flow):
 
     async def confirm(self):
         from pages import ErrorPage, QuestionPage
+        from utils import escape_text
         if self.policy is None:
             await ErrorPage('Wallet policy was not found.').show()
             self.set_result(False)
             return
         result = await QuestionPage(
             'Delete wallet policy?\n\n{}\n\nPassport will not sign it until reimported.'.format(
-                self.policy.name)).show()
+                escape_text(self.policy.name))).show()
         if not result:
             self.set_result(False)
             return
@@ -744,10 +745,10 @@ class VerifyWalletPolicyRequestFlow(Flow):
         from pages import LongQuestionPage
         from public_constants import MARGIN_FOR_ADDRESSES
         from styles.colors import HIGHLIGHT_TEXT_HEX
-        from utils import recolor, stylize_address
+        from utils import escape_text, recolor, stylize_address
         branch = 'Receive' if self.request['branch'] == 0 else 'Change'
-        text = '{}\n\n{} address #{}\n\nPolicy checksum\n{}\n\n{}'.format(
-            self.policy.name, branch, self.request['index'],
+        text = '{}\n\n{} address ##{}\n\nPolicy checksum\n{}\n\n{}'.format(
+            escape_text(self.policy.name), branch, self.request['index'],
             recolor(HIGHLIGHT_TEXT_HEX, self.policy.descriptor_check()),
             stylize_address(self.address))
         result = await LongQuestionPage(
