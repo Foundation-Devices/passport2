@@ -33,6 +33,7 @@ class RenameMultisigFlow(Flow):
         result = await TextInputPage(title='New Multisig Name',
                                      initial_text=name,
                                      max_length=MAX_MULTISIG_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
         if result is not None:

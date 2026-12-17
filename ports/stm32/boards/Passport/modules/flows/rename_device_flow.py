@@ -24,6 +24,7 @@ class RenameDeviceFlow(Flow):
         name = settings.get('device_name', None) or ''
         result = await TextInputPage(initial_text=name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
         if result is None:

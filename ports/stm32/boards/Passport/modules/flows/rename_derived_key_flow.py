@@ -32,6 +32,7 @@ class RenameDerivedKeyFlow(Flow):
         result = await TextInputPage(card_header={'title': 'Key Name'},
                                      initial_text=name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
 

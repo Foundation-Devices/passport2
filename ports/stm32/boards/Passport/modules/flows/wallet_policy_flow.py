@@ -72,7 +72,7 @@ class ImportWalletPolicyFlow(Flow):
 
         result = await TextInputPage(
             title='Wallet Policy Name', initial_text=self.policy.name,
-            max_length=MAX_POLICY_NAME_LENGTH, left_micron=microns.Cancel,
+            max_length=MAX_POLICY_NAME_LENGTH, capitalize=True, left_micron=microns.Cancel,
             right_micron=microns.Checkmark).show()
         if result is None:
             self.set_result(False)
@@ -108,7 +108,7 @@ class ImportWalletPolicyFlow(Flow):
         result = await TextInputPage(
             card_header={'title': 'Name Signer'},
             title='Fingerprint\n{}'.format(format_fingerprint(key.fingerprint)),
-            initial_text=initial, max_length=MAX_KEY_NAME_LENGTH,
+            initial_text=initial, max_length=MAX_KEY_NAME_LENGTH, capitalize=True,
             left_micron=microns.Back, right_micron=microns.Checkmark).show()
         if result is None:
             if self.key_name_position:
@@ -509,7 +509,7 @@ class RenameWalletPolicyFlow(Flow):
             return
         result = await TextInputPage(
             title='Wallet Policy Name', initial_text=self.policy.name,
-            max_length=MAX_POLICY_NAME_LENGTH, left_micron=microns.Cancel,
+            max_length=MAX_POLICY_NAME_LENGTH, capitalize=True, left_micron=microns.Cancel,
             right_micron=microns.Checkmark).show()
         if result is None:
             self.set_result(False)
@@ -568,7 +568,7 @@ class NameWalletPolicyKeysFlow(Flow):
         result = await TextInputPage(
             card_header={'title': 'Name Signer'},
             title='Fingerprint\n{}'.format(format_fingerprint(key.fingerprint)),
-            initial_text=initial, max_length=MAX_KEY_NAME_LENGTH,
+            initial_text=initial, max_length=MAX_KEY_NAME_LENGTH, capitalize=True,
             left_micron=microns.Back, right_micron=microns.Checkmark).show()
         if result is None:
             if self.key_name_position:
