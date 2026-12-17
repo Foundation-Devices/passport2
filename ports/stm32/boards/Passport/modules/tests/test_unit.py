@@ -307,6 +307,10 @@ def test_scroll_arrow(test):
     assert test('scroll_arrow.py') == b'OK'
 
 
+def test_t9_delete(test):
+    assert test('t9_delete.py') == b'OK'
+
+
 def test_text_input_full(test):
     assert test('text_input_full.py') == b'OK'
 
