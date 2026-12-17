@@ -166,9 +166,11 @@ class StoredSettings:
 class MockPa:
     def __init__(self):
         self.calls = []
+        self.secret = None
 
     def change(self, new_secret=None):
         self.calls.append('change')
+        self.secret = new_secret
 
     async def new_main_secret(self, raw, chain):
         self.calls.append('new_main_secret')
@@ -241,6 +243,10 @@ finally:
     del reader_module.open
 
 assert pa.calls == ['change', 'new_main_secret']
+
+# The secure element has its own copy of the secret, so the one read from the backup
+# is wiped.
+assert len(pa.secret) == len(secret) and not any(pa.secret)
 
 # The volatile copies hide whether anything was persisted, so drop them first.
 stored.clear_volatile()

@@ -215,10 +215,13 @@ class RestoreSeedFlow(Flow):
 
     async def validate_seed_words(self):
         from trezorcrypto import bip39
+        from stash import blank_object
 
         self.mnemonic = ' '.join(self.seed_words)
 
         if not bip39.check(self.mnemonic):
+            blank_object(self.mnemonic)
+            self.mnemonic = None
             self.goto(self.invalid_seed)
         else:
             self.goto(self.valid_seed)
@@ -239,11 +242,19 @@ class RestoreSeedFlow(Flow):
 
     async def valid_seed(self):
         from flows import AutoBackupFlow, BackupFlow
+        from stash import blank_object
         from utils import get_seed_from_words
 
-        entropy = get_seed_from_words(self.mnemonic)
-        text = '{} seed'.format('Applying' if self.temporary else 'Saving')
-        (error,) = await spinner_task(text, save_seed_task, args=[entropy])
+        entropy = None
+        try:
+            entropy = get_seed_from_words(self.mnemonic)
+            text = '{} seed'.format('Applying' if self.temporary else 'Saving')
+            (error,) = await spinner_task(text, save_seed_task, args=[entropy])
+        finally:
+            blank_object(self.mnemonic)
+            self.mnemonic = None
+            if entropy is not None:
+                blank_object(entropy)
         if error is None:
             text = 'New seed imported and {}'.format('applied' if self.temporary else 'saved')
             await SuccessPage(text=text).show()

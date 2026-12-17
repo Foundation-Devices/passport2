@@ -111,6 +111,14 @@ def test_seed_word_repeats(test):
     assert test('seed_word_repeats.py') == b'OK'
 
 
+def test_seed_setup_wipes(test):
+    assert test('seed_setup_wipes.py') == b'OK'
+
+
+def test_stash_decode_wipes(test):
+    assert test('stash_decode_wipes.py') == b'OK'
+
+
 def test_hdnode_blank(test):
     assert test('hdnode_blank.py') == b'OK'
 

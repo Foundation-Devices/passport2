@@ -130,6 +130,7 @@ class ViewSeedWordsFlow(Flow):
         from flows import SeedWarningFlow
         from utils import B2A
         from flows import SaveToMicroSDFlow
+        from stash import blank_object
 
         action_text = "copy your {}seed to the microSD card".format(self.mention_child)
 
@@ -146,10 +147,13 @@ class ViewSeedWordsFlow(Flow):
 
         self.seen_warning = True
         text = " ".join(self.words)
-        result = await SaveToMicroSDFlow(filename=self.filename,
-                                         path=self.path,
-                                         data=text,
-                                         success_text="seed").run()
+        try:
+            result = await SaveToMicroSDFlow(filename=self.filename,
+                                             path=self.path,
+                                             data=text,
+                                             success_text="seed").run()
+        finally:
+            blank_object(text)
 
         if not result:
             return

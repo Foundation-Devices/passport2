@@ -16,6 +16,8 @@ import uasyncio as asyncio
 from constants import BACKUP_FILE_HEADER
 from errors import Error
 from ext_settings import ExtSettings
+from foundation import secp256k1
+from tasks.get_seed_words_task import get_seed_words_task
 from tasks.restore_backup_task import apply_temporary_seed_from_backup_task
 from ubinascii import hexlify as b2a_hex
 
@@ -101,6 +103,24 @@ def apply(password):
     return results
 
 
+def seed_words():
+    results = []
+
+    async def on_done(words, error):
+        results.append((words, error))
+
+    asyncio.run(get_seed_words_task(on_done))
+    return results
+
+
+def signature(root):
+    # Signs with the key at m/84'/0'/0'/0/0 below root.
+    node = root.clone()
+    for element in (0x80000054, 0x80000000, 0x80000000, 0, 0):
+        node.derive(element)
+    return secp256k1.sign_ecdsa(bytes(32), node.private_key())
+
+
 main_secret = stash.SecretStash.encode(seed_bits=bytes(range(32)))
 MAIN_XFP = node_of(main_secret).my_fingerprint()
 SLOT_SIZE = 512
@@ -148,6 +168,14 @@ try:
         assert (settings.get('xfp') == settings.current.get('xfp')) == (secret == main_secret)
         assert settings.get('units') is None and settings.get('multisig') is None
         assert_main_unchanged()
+
+        # Afterwards it still signs and shows its words: nothing wiped the secret the
+        # settings keep.
+        with stash.SensitiveValues() as sv:
+            assert signature(sv.node) == signature(node_of(secret))
+        if mode == 'words':
+            bits = stash.SecretStash.decode(secret)[1]
+            assert seed_words() == [(trezorcrypto.bip39.from_data(bits).split(), None)]
 
         # A restart loads only what was saved, so the temporary seed is gone.
         restarted = ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE)

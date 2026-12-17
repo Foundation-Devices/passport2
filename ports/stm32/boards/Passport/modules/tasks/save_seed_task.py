@@ -16,11 +16,14 @@ async def save_seed_task(on_done, seed_bits):
     from common import pa, settings
     import stash
 
+    secret = None
     try:
         secret = SecretStash.encode(seed_bits=seed_bits)
 
         if settings.temporary_mode:
             settings.set_volatile('temporary_seed', secret)
+            # The settings own it now, and wipe it when they drop it.
+            secret = None
         else:
             pa.change(new_secret=secret)
 
@@ -37,5 +40,8 @@ async def save_seed_task(on_done, seed_bits):
     except Exception as e:
         await on_done(False)
         return
+    finally:
+        if secret is not None:
+            stash.blank_object(secret)
 
     await on_done(None)

@@ -123,7 +123,7 @@ def env(monkeypatch):
         'serializations': stub_module('serializations', sha256=None),
         'common': env.common,
         'machine': stub_module('machine', reset=lambda: env.resets.append(True)),
-        'stash': stub_module('stash'),
+        'stash': stub_module('stash', blank_object=lambda item: None),
         'data_codecs': stub_module('data_codecs'),
         'data_codecs.qr_type': stub_module('data_codecs.qr_type',
                                            QRType=types.SimpleNamespace(SEED_QR=1, COMPACT_SEED_QR=2)),

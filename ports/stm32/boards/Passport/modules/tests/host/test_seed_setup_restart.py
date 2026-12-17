@@ -104,6 +104,7 @@ class Passport:
             'pages': types.SimpleNamespace(InfoPage=Page, SuccessPage=Page, ChooserPage=Page, ErrorPage=Page,
                                            QuestionPage=Page, YesNoChooserPage=Page),
             'tasks': types.SimpleNamespace(new_seed_task='new_seed_task', save_seed_task='save_seed_task'),
+            'stash': types.SimpleNamespace(blank_object=lambda item: None),
             'utils': types.SimpleNamespace(
                 handle_fatal_error=handle_fatal_error, has_seed=lambda: bool(self.seeded),
                 has_secrets=lambda: bool(self.seeded), is_logged_in=lambda: True, spinner_task=spinner_task),
