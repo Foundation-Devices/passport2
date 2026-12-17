@@ -16,6 +16,9 @@ from tasks import validate_psbt_task
 import gc
 from utils import b2a_hex, escape_text, spinner_task, recolor, stylize_address
 
+# The warnings the fee's page shows.
+FEE_WARNINGS = ('Big Fee', 'Huge Fee', 'Unverified Fee')
+
 
 def page_parts(*parts):
     # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one text.
@@ -64,6 +67,9 @@ def incorrect_key_advice():
 
 
 class SignPsbtCommonFlow(Flow):
+    # The Signing Overview, when the setting shows it.
+    overview = None
+
     def __init__(self, psbt_len):
         import chains
         super().__init__(initial_state=self.validate_psbt, name='SignPsbtCommonFlow')
@@ -125,6 +131,16 @@ class SignPsbtCommonFlow(Flow):
                 self.set_result(None)
                 return
 
+        try:
+            from common import settings
+            if settings.get('signing_overview', False):
+                from signing_overview import Overview
+                self.overview = Overview(self.psbt)
+                gc.collect()
+        except Exception:
+            # A summary only: the review pages show everything without it.
+            pass
+
         self.goto(self.show_transaction_details)
 
     async def show_transaction_details(self):
@@ -138,13 +154,19 @@ class SignPsbtCommonFlow(Flow):
                     if page_index < self.review_page_index:
                         continue
                     gc.collect()
-                    result = await LongTextPage(
-                        text=text,
-                        centered=True,
-                        card_header={'title': self.header},
-                        margins=margins,
-                        require_scroll_to_end=True,
-                    ).show()
+                    if text is self.overview:
+                        result = await self.show_overview()
+                        if self.overview is None:
+                            # It failed, so the review pages count from the first again.
+                            break
+                    else:
+                        result = await LongTextPage(
+                            text=text,
+                            centered=True,
+                            card_header={'title': self.header},
+                            margins=margins,
+                            require_scroll_to_end=True,
+                        ).show()
                     if result:
                         self.review_page_index += 1
                         common.page_transition_dir = TRANSITION_DIR_PUSH
@@ -169,11 +191,21 @@ class SignPsbtCommonFlow(Flow):
             await ErrorPage(text=self.invalid_psbt_text(error)).show()
             self.set_result(None)
 
+    async def show_overview(self):
+        try:
+            from pages.signing_overview_page import SigningOverviewPage
+            return await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+        except Exception:
+            self.overview = None
+
     def review_pages(self):
         # Each page's text and side margins. A page that shows an address keeps the narrow
         # margins that fit an address four groups to a line. Other pages get the standard
         # margins, which keep their text clear of the edges and of the scrollbar.
         from public_constants import MARGIN_FOR_ADDRESSES
+
+        if self.overview:
+            yield self.overview, None
 
         # A suspicious change warning carries (output index, reason, path).
         suspicious = [warning[1][0] for warning in self.psbt.warnings if warning[0] == 'Suspicious Change Outputs']
@@ -190,9 +222,8 @@ class SignPsbtCommonFlow(Flow):
                 if self.psbt.outputs[index].is_change:
                     yield self.render_change(title, output, index in suspicious), MARGIN_FOR_ADDRESSES
 
-        fee_labels = ('Big Fee', 'Huge Fee', 'Unverified Fee')
         fee_text = self.render_fee()
-        fee_warnings = [warning for warning in self.psbt.warnings if warning[0] in fee_labels]
+        fee_warnings = [warning for warning in self.psbt.warnings if warning[0] in FEE_WARNINGS]
         if fee_warnings:
             for warning in fee_warnings:
                 yield page_parts(fee_text, '\n' + self.render_warning(warning)), None
@@ -200,7 +231,7 @@ class SignPsbtCommonFlow(Flow):
             yield fee_text, None
 
         titles = {index: title for index, title in enumerate(self.output_titles()) if index in suspicious}
-        warnings = [warning for warning in self.psbt.warnings if warning[0] not in fee_labels]
+        warnings = [warning for warning in self.psbt.warnings if warning[0] not in FEE_WARNINGS]
         for index, warning in enumerate(warnings):
             title = recolor(HIGHLIGHT_TEXT_HEX, 'Warning {}/{}'.format(index + 1, len(warnings)))
             if warning[0] == 'Suspicious Change Outputs':

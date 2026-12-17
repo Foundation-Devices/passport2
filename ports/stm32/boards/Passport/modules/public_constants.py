@@ -137,6 +137,7 @@ DEVICE_SETTINGS = [
     'shutdown_timeout',
     'device_name',
     'security_words',
+    'signing_overview',
     'pin_prefix_hash',
     'update',
     'firmware_title',

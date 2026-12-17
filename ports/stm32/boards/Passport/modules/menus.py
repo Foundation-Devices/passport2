@@ -494,9 +494,14 @@ def developer_pubkey_menu():
 def advanced_menu():
     from flows import ViewSeedWordsFlow, ErasePassportFlow, ShowSecurityWordsSettingFlow
     from flows import ClearUTXOCacheFlow, LoadTransactionFlow
+    from pages import SettingPage
 
     return [
         {'icon': 'ICON_SETTINGS', 'label': 'Security Words', 'flow': ShowSecurityWordsSettingFlow},
+        {'icon': 'ICON_LIST', 'label': 'Signing Overview', 'page': SettingPage,
+         'args': {'setting_name': 'signing_overview', 'default_value': False,
+                  'text': 'Show a summary of each transaction before its details when signing.',
+                  'options': [{'label': 'Show', 'value': True}, {'label': "Don't Show", 'value': False}]}},
         {'icon': 'ICON_SEED', 'label': 'View Seed Words', 'flow': ViewSeedWordsFlow, 'is_visible': has_seed,
          'statusbar': {'title': 'SEED WORDS', 'icon': 'ICON_SEED'},
          'args': {'qr_button': True}},
