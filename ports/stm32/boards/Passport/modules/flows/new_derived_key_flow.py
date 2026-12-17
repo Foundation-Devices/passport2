@@ -107,6 +107,7 @@ It will only be displayed when this same passphrase is applied. Continue?'''
         result = await TextInputPage(card_header={'title': 'Key Name'},
                                      initial_text='' if self.key_name is None else self.key_name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Back,
                                      right_micron=microns.Checkmark).show()
         if result is not None:

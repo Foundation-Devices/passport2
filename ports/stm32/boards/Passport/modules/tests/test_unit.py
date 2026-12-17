@@ -83,6 +83,10 @@ def test_text_input_delete(test, gap):
     assert test('text_input_delete.py', GAP=gap) == b'OK'
 
 
+def test_text_input_capitalize(test):
+    assert test('text_input_capitalize.py') == b'OK'
+
+
 def test_crypto_api_surface(test):
     assert test('crypto_api_surface.py') == b'OK'
 

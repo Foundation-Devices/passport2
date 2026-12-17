@@ -33,6 +33,7 @@ class RenameAccountFlow(Flow):
         name = self.account.get('name') if self.new_account_name is None else self.new_account_name
         result = await TextInputPage(initial_text=name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
         if result is not None:

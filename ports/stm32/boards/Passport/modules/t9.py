@@ -49,7 +49,7 @@ class T9:
 
     def __init__(self, text='', cursor_pos=None, mode=InputMode.NUMERIC, numeric_only=False, input_delay=1000,
                  max_length=MAX_TEXT_INPUT_LENGTH, on_ready=None, allow_cursor_keys=True,
-                 allow_backspace=True, max_value=2_147_483_646):
+                 allow_backspace=True, max_value=2_147_483_646, capitalize=False):
         self.text = [ch for ch in text]
         self.cursor_pos = cursor_pos if cursor_pos is not None else len(self.text)
         self.numeric_only = numeric_only
@@ -60,6 +60,8 @@ class T9:
         self.allow_cursor_keys = allow_cursor_keys
         self.allow_backspace = allow_backspace
         self.max_value = max_value
+        # A capital first letter, then lowercase, until the case key is pressed
+        self.capitalize = capitalize
 
         self.timer = None
         self.map_pos = 0
@@ -118,6 +120,8 @@ class T9:
                         del self.text[self.cursor_pos]
 
                     # print(' after backspace: text={}: cursor_pos={}'.format(self.text, self.cursor_pos))
+                    if self.capitalize and not self.text:
+                        self.mode = InputMode.UPPER_ALPHA
                     self.ready()
 
         elif key == lv.KEY.LEFT:
@@ -136,6 +140,7 @@ class T9:
 
         elif key == KEY_aA1:
             self.last_key = None
+            self.capitalize = False
             if not self.numeric_only:
                 self.mode = InputMode.cycle_to_next(self.mode)
             # print('cycle mode: new={}'.format(InputMode.to_str(self.mode)))
@@ -180,6 +185,9 @@ class T9:
                 # Cycle through the characters
                 self.map_pos = (self.map_pos + 1) % len(chars)
                 ch = chars[self.map_pos]
+                # The letter keeps its case while it cycles
+                if self.text[self.cursor_pos - 1].isupper():
+                    ch = ch.upper()
                 # print('ch={}'.format(ch))
 
                 # Replace the previous character
@@ -211,6 +219,9 @@ class T9:
                     # We just canceled the previous timer, but we better signal a ready() to avoid hanging
                     self.ready()
                     return True
+
+            if self.capitalize and self.last_key == key:
+                self.mode = InputMode.LOWER_ALPHA
 
     def advance_cursor(self):
         # if not self.is_maxed_out():

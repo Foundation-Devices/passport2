@@ -65,6 +65,7 @@ class NewAccountFlow(Flow):
         result = await TextInputPage(card_header={'title': 'Account Name'},
                                      initial_text='' if self.account_name is None else self.account_name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
+                                     capitalize=True,
                                      left_micron=microns.Back,
                                      right_micron=microns.Checkmark).show()
         if result is not None:

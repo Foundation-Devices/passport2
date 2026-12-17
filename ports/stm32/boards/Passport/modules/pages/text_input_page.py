@@ -24,6 +24,7 @@ class TextInputPage(Page):
                  max_length=MAX_TEXT_INPUT_LENGTH,
                  numeric_only=False,
                  max_value=2_147_483_646,
+                 capitalize=False,
                  card_header=None,
                  statusbar=None,
                  left_micron=microns.Back,
@@ -45,7 +46,8 @@ class TextInputPage(Page):
                      cursor_pos=len(self.text),
                      mode=initial_mode,
                      numeric_only=self.numeric_only,
-                     max_length=max_length)
+                     max_length=max_length,
+                     capitalize=capitalize)
 
         self.set_no_scroll()
         with Stylize(self) as default:
