@@ -76,6 +76,10 @@ def test_passphrase_length(test):
     assert test('passphrase_length.py') == b'OK'
 
 
+def test_t9_space(test):
+    assert test('t9_space.py') == b'OK'
+
+
 # One key at a time, then keys faster than the field scrolls. Each speed is its own
 # command, since the simulator fixture gives a command 5 seconds.
 @pytest.mark.parametrize('gap', (500, 50, 150))

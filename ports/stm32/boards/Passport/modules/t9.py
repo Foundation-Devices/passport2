@@ -214,6 +214,8 @@ class T9:
                         self.last_key = key
                         self.start_timer()
                     else:
+                        # A space ends the letter before it
+                        self.last_key = None
                         self.ready()
                 else:
                     # We just canceled the previous timer, but we better signal a ready() to avoid hanging
