@@ -115,6 +115,10 @@ def test_seed_word_repeats(test):
     assert test('seed_word_repeats.py') == b'OK'
 
 
+def test_restore_seed_repeat_warning(test):
+    assert test('restore_seed_repeat_warning.py') == b'OK'
+
+
 def test_seed_setup_wipes(test):
     assert test('seed_setup_wipes.py') == b'OK'
 
