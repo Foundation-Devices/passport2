@@ -6,6 +6,8 @@
 # - that suffix <0;1>/index, or cosigner/<0;1>/index for BIP45 with one of the wallet's
 #   cosigners or the shared one, or the output shows as a payment for the user to review
 #   instead of hiding as change;
+# - a wallet registered as P2WSH or P2SH-P2WSH also only scans that script type; P2SH,
+#   what an import falls back to when it names no format, takes any;
 # - either way, the script must be the one the output pays, or the output is refused;
 #   for P2WSH, that is its witness script.
 # Inputs still accept any suffix: they spend what's already there.
@@ -14,6 +16,7 @@ import trezorcrypto
 from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
                         CHANGE_MULTISIG_SETUP_MISMATCH)
 from multisig_wallet import MultisigWallet
+from public_constants import AF_P2SH, AF_P2WSH, AF_P2WSH_P2SH
 from psbt import psbtOutputProxy
 from serializations import CTxOut, hash160
 from utils import keypath_to_str
@@ -65,8 +68,9 @@ class Wallet:
     scans_change = MultisigWallet.scans_change
     _cosigner_node = MultisigWallet._cosigner_node
 
-    def __init__(self, account):
+    def __init__(self, account, addr_fmt=AF_P2SH):
         self.M, self.N = 2, 3
+        self.addr_fmt = addr_fmt
         self.chain = Chain(len(account))
         deriv = keypath_to_str(account, skip=0)
         self.xpubs = [(xfp, deriv, 'xpub%d' % idx) for idx, xfp in enumerate(XFPS)]
@@ -114,9 +118,9 @@ def script_and_subpaths(account, suffixes):
     return script, subpaths
 
 
-def is_change(account, suffix, wrapper=None, pays=None):
+def is_change(account, suffix, wrapper=None, pays=None, addr_fmt=AF_P2SH):
     # Whether an output with every cosigner on this suffix is shown as change.
-    wallet = Wallet(account)
+    wallet = Wallet(account, addr_fmt)
     output = Output(account, [suffix, suffix, suffix], wrapper, pays)
     output.validate(0, output.txo, MY_XFP, wallet)
     return output.is_change
@@ -152,6 +156,15 @@ for account, suffix, expected in ((BIP48, [1, 7], True), (BIP48, [1, 7, 4, 9], F
         case = (account, suffix, wrapper)
         assert is_change(account, suffix, wrapper) == expected, case
         assert refused(CHANGE_ADDRESS_NOT_OURS, lambda: is_change(account, suffix, wrapper, OTHER_SCRIPT)), case
+
+# A P2WSH or P2SH-P2WSH wallet: change in its own script type, a payment under another
+# wrapper, and refused whenever the output pays another script.
+for addr_fmt, own in ((AF_P2WSH, 'p2wsh'), (AF_P2WSH_P2SH, 'p2sh-p2wsh')):
+    for wrapper in ('p2sh', 'p2wsh', 'p2sh-p2wsh'):
+        case = (addr_fmt, wrapper)
+        assert is_change(BIP48, [1, 7], wrapper, addr_fmt=addr_fmt) == (wrapper == own), case
+        assert refused(CHANGE_ADDRESS_NOT_OURS,
+                       lambda: is_change(BIP48, [1, 7], wrapper, OTHER_SCRIPT, addr_fmt)), case
 
 for account, same in ((BIP48, [1, 7]), (BIP45, [0, 1, 7])):
     wallet = Wallet(account)
