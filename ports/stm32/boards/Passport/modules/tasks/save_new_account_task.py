@@ -9,10 +9,6 @@ from utils import get_accounts
 async def save_new_account_task(on_done, account_num, account_name):
     from common import settings
 
-    accounts = get_accounts()
     xfp = settings.get('xfp')
-    accounts.append({'name': account_name, 'acct_num': account_num, 'xfp': xfp})
-    settings.set('accounts', accounts)
-    settings.save()
-    # TODO: This can fail, so may need a try/except handler here
-    await on_done(None)
+    accounts = get_accounts() + [{'name': account_name, 'acct_num': account_num, 'xfp': xfp}]
+    await on_done(settings.save_value('accounts', accounts))

@@ -49,6 +49,7 @@ class MicronBar(View):
         self.page_dots_container = View(flex_flow=lv.FLEX_FLOW.ROW)
         with Stylize(self.page_dots_container) as default:
             default.flex_align(main=lv.FLEX_ALIGN.CENTER, track=lv.FLEX_ALIGN.CENTER)
+            default.pad_col(5)
         self.page_dots_container.set_y(-1)
         self.page_dots_container.set_size(lv.pct(80), 20)
         self.update_pagination_dots()
@@ -79,24 +80,20 @@ class MicronBar(View):
                 self.page_dots_container.set_children([])
 
         # Only draw the dots if there is more than one page
-        if len(self.card_descs) > 1:
-            col_padding = None
-            num_dots = len(self.card_descs)
-            if num_dots <= 12:
-                col_padding = 5
-            elif num_dots <= 13:
-                col_padding = 4
-            elif num_dots <= 14:
-                col_padding = 3
-            else:
-                col_padding = 2
+        cards = list(enumerate(self.card_descs))
+        if len(cards) > 1:
+            import microns
 
-            with LocalStyle(self.page_dots_container) as style:
-                style.pad_col(col_padding)
+            # Ten dots show at a time, from the window that holds the active card. The first and
+            # last cards end the first and last windows; elsewhere an arrow points to the rest.
+            last_window = max(len(cards) - 3, 0) // 10
+            window = min(max(self.active_card_idx - 1, 0) // 10, last_window)
+            start = window * 10 + 1
+            shown = cards[start:min(start + 10, len(cards) - 1)]
+            shown.insert(0, cards[0] if window == 0 else (None, {'page_micron': microns.PagePrev}))
+            shown.append(cards[-1] if window == last_window else (None, {'page_micron': microns.PageNext}))
 
-            for i in range(len(self.card_descs)):
-                # print('Card dot...')
-                card_desc = self.card_descs[i]
+            for i, card_desc in shown:
                 if i == self.active_card_idx:
                     # log('SELECTED')
                     color = FD_BLUE

@@ -22,8 +22,7 @@ async def rename_multisig_task(on_done, ms, new_name):
     assert existing.storage_idx == ms.storage_idx
 
     new_name = new_name[:MAX_MULTISIG_NAME_LEN]
-    lst = settings.get('multisig', [])
-    ms.name = new_name
+    lst = list(settings.get('multisig', []))
 
     # Can't modify tuple in place to make it a list, modify, then make a new tuple
     w = lst[ms.storage_idx]
@@ -32,10 +31,9 @@ async def rename_multisig_task(on_done, ms, new_name):
     w = tuple(w)
     lst[ms.storage_idx] = w
 
-    # Update settings
-    settings.set('multisig', lst)
-    settings.save()
+    error = settings.save_value('multisig', lst)
+    if error is None:
+        ms.name = new_name
+        ms.storage_idx = -1
 
-    ms.storage_idx = -1
-
-    await on_done(None)
+    await on_done(error)
