@@ -202,17 +202,6 @@ class RestoreSeedFlow(Flow):
 
             self.seed_words.append(last_word)
 
-        if insufficient_randomness(self.seed_words):
-            save_wording = 'Save' if not settings.temporary_mode else 'Import'
-            text = "This seed contains 3 or more repeat words and may put funds at risk.\n\n{} seed and continue?" \
-                .format(save_wording)
-            result2 = await ErrorPage(text=text,
-                                      left_micron=microns.Cancel).show()
-
-            if not result2:
-                self.index = 0
-                return  # Restart seed input
-
         self.goto(self.validate_seed_words)
 
     async def validate_seed_words(self):
@@ -225,8 +214,23 @@ class RestoreSeedFlow(Flow):
             blank_object(self.mnemonic)
             self.mnemonic = None
             self.goto(self.invalid_seed)
-        else:
-            self.goto(self.valid_seed)
+            return
+
+        if self.seed_format in SEED_LENGTHS and insufficient_randomness(self.seed_words):
+            save_wording = 'Save' if not settings.temporary_mode else 'Import'
+            text = "This seed contains 3 or more repeat words and may put funds at risk.\n\n{} seed and continue?" \
+                .format(save_wording)
+            result = await ErrorPage(text=text,
+                                     left_micron=microns.Cancel).show()
+
+            if not result:
+                blank_object(self.mnemonic)
+                self.mnemonic = None
+                self.index = 0
+                self.goto(self.enter_seed_words)
+                return  # Restart seed input
+
+        self.goto(self.valid_seed)
 
     async def invalid_seed(self):
         result = await ErrorPage(text='{} is invalid. One or more of your seed words is incorrect.'
