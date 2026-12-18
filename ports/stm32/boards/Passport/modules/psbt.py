@@ -2417,13 +2417,12 @@ class psbtObject(psbtProxy):
         for nout, out in enumerate(self.outputs):
             if not out.is_change:
                 continue
-            if self.active_policy is not None and out.policy_branch is not None:
-                # validate() has already reconstructed this output from the
-                # registered descriptor and compared its complete script and
-                # derivation map. That exact check is stronger than the legacy
-                # {0,1}/index-gap heuristic below and also supports multipath
-                # policies such as Liana's {0,1} and {2,3} branches.
-                continue
+            # validate() has already reconstructed a policy's change from the
+            # registered descriptor and compared its complete script and derivation
+            # map. That exact check replaces the path checks below and also supports
+            # multipath policies such as Liana's {0,1} and {2,3} branches, but it
+            # matches any address index, so only the index is checked.
+            policy_change = self.active_policy is not None and out.policy_branch is not None
             # it's a change output, okay if a p2sh change; we're looking at paths
             paths = []
             if out.subpaths:
@@ -2458,7 +2457,9 @@ class psbtObject(psbtProxy):
                 path_mismatch = partial_path_mismatch \
                     or (purpose_mismatch and not mismatch_allowed)
 
-                if len(path) != path_len:
+                if policy_change:
+                    reason = None
+                elif len(path) != path_len:
                     reason = "The path has %d levels; this wallet's change has %d." % (len(path), path_len)
                 elif hard_bits(path) != hard_pattern:
                     reason = "The path's hardening differs from this wallet's %s/*%s/*%s." % (
@@ -2469,12 +2470,15 @@ class psbtObject(psbtProxy):
                         keypath_to_str(full_path_prefix, skip=0))
                 elif (path[-2] & 0x7fffffff) not in {0, 1}:
                     reason = "Branch %d is neither receive (0) nor change (1)." % (path[-2] & 0x7fffffff)
-                elif (path[-1] & 0x7fffffff) > idx_max:
+                else:
+                    reason = None
+
+                if reason is None:
+                    if (path[-1] & 0x7fffffff) <= idx_max:
+                        # looks ok
+                        continue
                     reason = "Address index %d is beyond the expected range of 0-%d." % (
                         path[-1] & 0x7fffffff, idx_max)
-                else:
-                    # looks ok
-                    continue
 
                 # The review names the output's change card with the reason and path.
                 self.warnings.append(('Suspicious Change Outputs', (nout, reason, keypath_to_str(path, skip=0))))

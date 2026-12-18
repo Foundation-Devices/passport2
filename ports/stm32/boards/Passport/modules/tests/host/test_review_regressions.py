@@ -1014,6 +1014,34 @@ def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
     assert warnings(208) == ['Suspicious Change Outputs']
 
 
+def test_policy_change_is_held_to_the_gap_after_its_input(psbt_module, multi_policy_input):
+    # The registered policy matches its change at any unhardened address index.
+    _, make_input = multi_policy_input
+    psbt, inp, txo = make_input()
+    inp.determine_my_signing_key(0, txo, psbt.my_xfp, psbt)
+    chain = sys.modules['chains'].current_chain()
+
+    def warnings(index):
+        # The policy's change at this index, as validate() classifies it; the input is
+        # at index 7.
+        derived, paths, _ = psbt.active_policy._derive_with_paths(1, index, chain)
+        change = psbt_module.psbtOutputProxy(io.BytesIO(b'\x00'), 0)
+        change.subpaths, data = {}, b''
+        for key, path in paths.items():
+            change.subpaths[key] = (len(data), 4 * len(path))
+            data += struct.pack('<{}I'.format(len(path)), *path)
+        change.fd = io.BytesIO(data)
+        change.validate(1, sys.modules['serializations'].CTxOut(10000, derived.script_pubkey),
+                        psbt.my_xfp, None, psbt.active_policy)
+        assert change.is_change
+        psbt.outputs, psbt.warnings = [change], []
+        psbt_module.psbtObject.consider_dangerous_change(psbt, psbt.my_xfp)
+        return [title for title, _ in psbt.warnings]
+
+    assert warnings(207) == []
+    assert warnings(0x7fffffff) == ['Suspicious Change Outputs']
+
+
 @pytest.fixture
 def path_text(monkeypatch, psbt_module):
     """Warnings give paths as the device shows them."""
