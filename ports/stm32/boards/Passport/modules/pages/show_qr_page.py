@@ -61,6 +61,7 @@ class ShowQRPage(Page):
         self.prev_part = None
         self.prev_global_nav_keys = None
         self.timer = None
+        self.zoom = None
 
         self.prev_brightness = 100
         self.curr_brightness_idx = 0
@@ -105,6 +106,29 @@ class ShowQRPage(Page):
 
     def is_qr_resizable(self):
         return self.qr_type not in [QRType.QR, QRType.SEED_QR, QRType.COMPACT_SEED_QR]
+
+    def is_qr_zoomable(self):
+        return self.qr_type in [QRType.SEED_QR, QRType.COMPACT_SEED_QR]
+
+    def open_zoom(self):
+        from views.qr_zoom import QRZoom
+
+        self.zoom = QRZoom(self.qrcode)
+        self.qrcode.add_flag(lv.obj.FLAG.HIDDEN)
+        self.add_child(self.zoom)
+        self.zoom.mount(self.lvgl_root)
+
+    def close_zoom(self):
+        self.remove_child(self.zoom)
+        self.zoom.unmount()
+        self.zoom = None
+        self.qrcode.clear_flag(lv.obj.FLAG.HIDDEN)
+
+    def left_action(self, is_pressed):
+        if self.zoom is None:
+            super().left_action(is_pressed)
+        elif not is_pressed:
+            self.close_zoom()
 
     def attach(self, group):
         super().attach(group)
@@ -163,6 +187,9 @@ class ShowQRPage(Page):
             self.timer._del()  # noqa
             self.timer = None
 
+        if self.zoom is not None:
+            self.close_zoom()
+
         self.qrcode.detach()
 
         super().detach()
@@ -171,7 +198,12 @@ class ShowQRPage(Page):
         from common import ui
 
         if pressed:
-            if key == lv.KEY.RIGHT:
+            if self.zoom is not None:
+                self.zoom.on_key(key)
+            elif key == lv.KEY.RIGHT and self.is_qr_zoomable():
+                if self.qrcode.num_modules > 0:
+                    self.open_zoom()
+            elif key == lv.KEY.RIGHT:
                 if self.qr_size_idx < 2:
                     self.qr_size_idx += 1
                     self.qr_encoder = None
