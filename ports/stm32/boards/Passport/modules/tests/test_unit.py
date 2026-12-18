@@ -143,6 +143,10 @@ def test_ur_message_limit(test):
     assert test('ur_message_limit.py') == b'OK'
 
 
+def test_ur_foreign_frame(test):
+    assert test('ur_foreign_frame.py') == b'OK'
+
+
 def test_multisig_qr_import(test):
     assert test('multisig_qr_import.py') == b'OK'
 
