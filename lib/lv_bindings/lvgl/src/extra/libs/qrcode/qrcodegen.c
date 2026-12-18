@@ -796,7 +796,8 @@ static bool getBit(int x, int i) {
 bool qrcodegen_isAlphanumeric(const char *text, size_t textLen) {
 	assert(text != NULL);
 	while (textLen) {
-		if (strchr(ALPHANUMERIC_CHARSET, *text) == NULL)
+		// strchr() matches '\0' with the charset's terminator.
+		if (*text == '\0' || strchr(ALPHANUMERIC_CHARSET, *text) == NULL)
 			return false;
 
 		text++;

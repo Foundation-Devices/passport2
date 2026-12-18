@@ -171,6 +171,12 @@ def test_seedqr_codec(test):
     assert test('seedqr_codec.py') == b'OK'
 
 
+# The all-zero BIP39 vectors and 0x7f, for 12 and 24 words.
+@pytest.mark.parametrize('entropy', ('00' * 16, '00' * 32, '7f' * 16, '7f' * 32))
+def test_seedqr_scan(test, entropy):
+    assert test('seedqr_scan.py', ENTROPY=entropy) == b'OK'
+
+
 def test_multisig_save_task(test):
     assert test('multisig_save_task.py') == b'OK'
 
