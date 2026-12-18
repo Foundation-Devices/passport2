@@ -20,8 +20,8 @@ extern const word_info_t bytewords_word_info[]; // TODO: Restructure this so bip
 
 /// def get_words_matching_prefix(self, prefix, max_matches, word_list) -> None
 ///     '''
-///     Return a comma-separated list of BIP39 seed words that match the given keypad
-///     digits prefix (e.g., '222').
+///     Return a comma-separated list of BIP39 seed words that match the given prefix of
+///     keypad digits and lowercase letters (e.g., '222' or 'ca').
 ///     '''
 STATIC mp_obj_t mod_foundation_bip39_get_words_matching_prefix(size_t n_args, const mp_obj_t *args)
 {

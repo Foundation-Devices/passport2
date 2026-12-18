@@ -5,6 +5,7 @@
 # checksum word, and choosing that option would return only five words.
 
 from pages.predictive_text_input_page import PredictiveTextInputPage, RANDOM_WORD_STRING
+from t9 import T9
 
 
 class Container:
@@ -17,7 +18,7 @@ class LastWordEntry:
         self.word_list = word_list
         self.total_words = total_words
         self.word_idx = total_words - 1
-        self.initial_prefix = ''
+        self.t9 = T9()
         self.prefixes = []
         self.predictions = []
         self.prediction_idx = 0

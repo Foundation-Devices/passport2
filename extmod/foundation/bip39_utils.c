@@ -79,11 +79,21 @@ uint32_t word_info_to_string(char* keypad_digits, uint16_t offsets, char* word_b
     return len;
 }
 
-uint8_t starts_with(const char* s, const char* prefix) {
-    if (strncmp(s, prefix, strlen(prefix)) == 0) {
-        return 1;
+// A digit in the prefix matches any letter on its key, a lowercase letter only itself
+uint8_t matches_prefix(const char* keypad_digits, uint16_t offsets, const char* prefix) {
+    for (uint32_t i = 0; prefix[i] != 0; i++) {
+        char candidate = keypad_digits[i];
+        if (candidate == 0) {
+            return 0;
+        }
+        if (prefix[i] >= 'a' && prefix[i] <= 'z') {
+            candidate = key_and_offset_to_letter(candidate, (offsets >> (14 - i * 2)) & 0x3);
+        }
+        if (candidate != prefix[i]) {
+            return 0;
+        }
     }
-    return 0;
+    return 1;
 }
 
 // Fills in `matches` with a comma-separated list of matching words
@@ -106,7 +116,7 @@ void get_words_matching_prefix(char*              prefix,
     // Don't do more work than requested
     for (uint32_t i = 0; i < num_words && num_matches < max_matches; i++) {
         snprintf(candidate_keypad_digits, MAX_WORD_LEN + 1, "%"PRIu32, word_info[i].keypad_digits);
-        if (starts_with(candidate_keypad_digits, prefix)) {
+        if (matches_prefix(candidate_keypad_digits, word_info[i].offsets, prefix)) {
             uint32_t len = strlen(candidate_keypad_digits);
 
             // Room for the word plus the separator that follows it, which the terminator
