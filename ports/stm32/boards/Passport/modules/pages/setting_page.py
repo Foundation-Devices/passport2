@@ -9,7 +9,7 @@ import common
 
 class SettingPage(ChooserPage):
     def __init__(self, card_header=None, statusbar=None, options=[],
-                 setting_name=None, default_value=None, on_change=None, scroll_fix=False):
+                 setting_name=None, default_value=None, on_change=None, scroll_fix=False, text=None):
         self.setting_name = setting_name
         self.default_value = default_value
 
@@ -19,7 +19,8 @@ class SettingPage(ChooserPage):
             options=options,
             initial_value=self.get_setting(),
             on_change=self._on_setting_change,
-            scroll_fix=scroll_fix)
+            scroll_fix=scroll_fix,
+            text=text)
 
         self.on_setting_change = on_change
 

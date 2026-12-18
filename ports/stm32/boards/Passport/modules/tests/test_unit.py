@@ -253,6 +253,16 @@ def test_transaction_review(test):
     assert test('transaction_review.py') == b'OK'
 
 
+@pytest.mark.parametrize('case', ('model', 'page', 'flow'))
+def test_signing_overview(test, case):
+    assert test('signing_overview.py', CASE=case) == b'OK'
+
+
+@pytest.mark.parametrize('case', ('single-sig', 'multisig', 'policy', 'every-output'))
+def test_signing_overview_parity(test, case):
+    assert test('signing_overview_parity.py', CASE=case) == b'OK'
+
+
 def test_recolor_wrap(test):
     assert test('recolor_wrap.py') == b'OK'
 
