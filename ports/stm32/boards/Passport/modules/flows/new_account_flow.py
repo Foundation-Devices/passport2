@@ -70,7 +70,8 @@ class NewAccountFlow(Flow):
                                      left_micron=microns.Back,
                                      right_micron=microns.Checkmark).show()
         if result is not None:
-            if len(result) == 0:
+            result = result.strip()
+            if not result:
                 # Just show the page again
                 return
             self.account_name = result

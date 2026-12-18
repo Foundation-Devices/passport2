@@ -885,15 +885,10 @@ class MultisigWallet:
             # default policy: all keys
             N = M = len(xpubs)
 
-        if not name:
-            # provide a default name
-            name = '%d-of-%d' % (M, N)
-
-        try:
-            name = str(name, 'ascii')
-            name = name[:MAX_MULTISIG_NAME_LEN]
-        except BaseException:
-            raise AssertionError('Name must be ASCII, and 1 to 20 characters long. Import aborted.')
+        # The fonts draw only printable ASCII, and spacing alone mustn't tell two names apart.
+        name = ' '.join((name or '').split()) or '%d-of-%d' % (M, N)
+        assert all(' ' <= ch <= '~' for ch in name), 'Name must be ASCII, and 1 to 20 characters long. Import aborted.'
+        name = name[:MAX_MULTISIG_NAME_LEN]
 
         assert 1 <= M <= N <= MAX_SIGNERS, 'M of N parameters out of bounds, import aborted'
         assert N == len(xpubs), 'wrong # of xpubs, expect %d' % N
