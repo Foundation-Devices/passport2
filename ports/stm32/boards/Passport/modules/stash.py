@@ -112,14 +112,21 @@ class SecretStash:
 
             # make master secret, using the memonic words, and passphrase (or empty string)
             seed_bits = secret[1:1 + ll]
-            ms = trezorcrypto.bip39.seed(trezorcrypto.bip39.from_data(seed_bits), _bip39pw,
-                                         _stretch_progress)
-
-            hd = trezorcrypto.bip32.from_seed(ms, 'secp256k1')
-
-            # The 64 byte master seed isn't returned to the caller, so nothing else
-            # will ever wipe it
-            blank_object(ms)
+            mnemonic = ms = hd = None
+            try:
+                mnemonic = trezorcrypto.bip39.from_data(seed_bits)
+                ms = trezorcrypto.bip39.seed(mnemonic, _bip39pw, _stretch_progress)
+                hd = trezorcrypto.bip32.from_seed(ms, 'secp256k1')
+            finally:
+                # Neither the mnemonic nor the 64 byte master seed is returned to the
+                # caller, and the seed bits only with the root, so nothing else will
+                # ever wipe them
+                if mnemonic is not None:
+                    blank_object(mnemonic)
+                if ms is not None:
+                    blank_object(ms)
+                if hd is None:
+                    blank_object(seed_bits)
 
             return 'words', seed_bits, hd
 
@@ -130,7 +137,13 @@ class SecretStash:
             assert not _bip39pw
 
             ms = secret[1:1 + vlen]
-            hd = trezorcrypto.bip32.from_seed(ms, 'secp256k1')
+            hd = None
+            try:
+                hd = trezorcrypto.bip32.from_seed(ms, 'secp256k1')
+            finally:
+                # The caller wipes the master secret only when it gets the root with it
+                if hd is None:
+                    blank_object(ms)
 
             return 'master', ms, hd
 
@@ -183,12 +196,18 @@ class SensitiveValues:
     def __enter__(self):
         import chains
 
-        self.mode, self.raw, self.node = SecretStash.decode(self.secret, self._bip39pw)
+        try:
+            self.mode, self.raw, self.node = SecretStash.decode(self.secret, self._bip39pw)
 
-        self.spots.append(self.node)
-        self.spots.append(self.raw)
+            self.spots.append(self.node)
+            self.spots.append(self.raw)
 
-        self.chain = chains.current_chain()
+            self.chain = chains.current_chain()
+        except BaseException:
+            # __exit__ doesn't run when __enter__ raises
+            for item in self.spots:
+                blank_object(item)
+            raise
 
         return self
 

@@ -93,13 +93,22 @@ async def apply_temporary_seed_from_backup_task(on_done, decryption_password, ba
 
 
 async def restore_backup_task(on_done, decryption_password, backup_file_path):
-    from common import pa, settings
-
     backup, error = read_backup_secret(decryption_password, backup_file_path)
     if error is not None:
         await on_done(error)
         return
     raw, chain, node, vals = backup
+
+    try:
+        await _restore_backup(on_done, raw, chain, node, vals)
+    finally:
+        # The secure element keeps its own copy of the secret.
+        stash.blank_object(node)
+        stash.blank_object(raw)
+
+
+async def _restore_backup(on_done, raw, chain, node, vals):
+    from common import pa, settings
 
     try:
         def derive_backup_node(path):

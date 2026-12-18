@@ -69,7 +69,13 @@ class NewSeedFlow(Flow):
             self.goto(self.show_error)
 
     async def save_seed(self):
-        (error,) = await spinner_task('Saving Seed', save_seed_task, args=[self.seed])
+        from stash import blank_object
+
+        try:
+            (error,) = await spinner_task('Saving Seed', save_seed_task, args=[self.seed])
+        finally:
+            blank_object(self.seed)
+            self.seed = None
         if error is None:
             self.goto(self.do_backup)
         else:

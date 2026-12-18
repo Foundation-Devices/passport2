@@ -4,7 +4,7 @@
 # get_seed_words_task.py - Task to get the seed words of the current wallet.
 
 import stash
-import trezorcrypto
+from utils import get_words_from_seed
 
 
 async def get_seed_words_task(on_done):
@@ -12,9 +12,9 @@ async def get_seed_words_task(on_done):
         with stash.SensitiveValues() as sv:
             assert sv.mode == 'words'
 
-            words = trezorcrypto.bip39.from_data(sv.raw).split(' ')
+            (words, error) = get_words_from_seed(sv.raw)
 
-            await on_done(words, None)
+            await on_done(words, error)
 
     except Exception as e:
         # print('get_seed_words_task(): Exception: {}'.format(e))

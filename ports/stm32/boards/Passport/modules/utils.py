@@ -1396,11 +1396,16 @@ async def clear_psbt_flash(psbt_len):
 
 
 def get_words_from_seed(seed):
+    mnemonic = None
     try:
-        words = trezorcrypto.bip39.from_data(seed).split(' ')
-        return (words, None)
+        mnemonic = trezorcrypto.bip39.from_data(seed)
+        return (mnemonic.split(' '), None)
     except Exception as e:
         return (None, '{}'.format(e))
+    finally:
+        # split() copies the words out, so they outlive the mnemonic.
+        if mnemonic is not None:
+            stash.blank_object(mnemonic)
 
 
 # Requires words to be a single string, space-separated
@@ -1408,17 +1413,19 @@ def get_seed_from_words(words):
     from foundation import bip39
 
     entropy = bytearray(33)  # Includes an extra byte for the checksum bits
-    length = bip39.mnemonic_to_bits(words, entropy)
+    try:
+        length = bip39.mnemonic_to_bits(words, entropy)
 
-    trim_pos = 0
-    if length == 264:  # 24 words x 11 bits each
-        trim_pos = 32
-    elif length == 198:  # 18 words x 11 bits each
-        trim_pos = 24
-    elif length == 132:  # 12 words x 11 bits each
-        trim_pos = 16
-    entropy = entropy[:trim_pos]  # Trim off the excess (including checksum bits)
-    return entropy
+        trim_pos = 0
+        if length == 264:  # 24 words x 11 bits each
+            trim_pos = 32
+        elif length == 198:  # 18 words x 11 bits each
+            trim_pos = 24
+        elif length == 132:  # 12 words x 11 bits each
+            trim_pos = 16
+        return entropy[:trim_pos]  # Trim off the excess (including checksum bits)
+    finally:
+        stash.blank_object(entropy)
 
 
 def nostr_nip19_from_key(key, key_type):  # generate nsec/npub

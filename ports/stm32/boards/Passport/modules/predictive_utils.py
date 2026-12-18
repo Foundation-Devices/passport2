@@ -64,6 +64,7 @@ def get_last_word(seed_words, word_list='bip39'):
     import trezorcrypto
     import common
     from foundation import bip39
+    from stash import blank_object
     from utils import get_seed_from_words, get_words_from_seed
     from public_constants import SEED_WORD_LIST_LENGTH
 
@@ -75,14 +76,18 @@ def get_last_word(seed_words, word_list='bip39'):
     common.noise.random_bytes(index_bytes, common.noise.ALL)
     index = int.from_bytes(index_bytes, "little") % SEED_WORD_LIST_LENGTH
     mock_last_word = trezorcrypto.bip39.get_word(index)
-    copy_words = ' '.join(seed_words)  # Later function requires joined string
-    copy_words += ' ' + mock_last_word
+    copy_words = ' '.join(seed_words + [mock_last_word])  # Later function requires joined string
+    entropy = None
+    try:
+        # compute the bits without the checksum
+        entropy = get_seed_from_words(copy_words)
 
-    # compute the bits without the checksum
-    entropy = get_seed_from_words(copy_words)
-
-    # get the correct words with the checkusm
-    (final_words, error) = get_words_from_seed(entropy)
+        # get the correct words with the checkusm
+        (final_words, error) = get_words_from_seed(entropy)
+    finally:
+        blank_object(copy_words)
+        if entropy is not None:
+            blank_object(entropy)
 
     if not final_words:
         return ""
