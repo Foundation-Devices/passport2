@@ -132,8 +132,12 @@ class ChooserPage(Page):
         if initial_focus is not None:
             lv.gridnav_set_focused(self.scroll_container.lvgl_root, initial_focus, False)
 
+    async def display(self, auto_close_timeout=None):
+        await super().display(auto_close_timeout)
+
         if self.scroll_fix:
-            self.scroll_selected_to_visible()
+            # display() sets the card header after attach(), and the header shortens the list.
+            self.scroll_container.children[self.selected_idx].lvgl_root.scroll_to_view(lv.ANIM.OFF)
 
     def detach(self):
         lv.group_remove_obj(self.scroll_container.lvgl_root)
@@ -141,22 +145,6 @@ class ChooserPage(Page):
         # Hide scrollbars during transitions
         self.scroll_container.set_no_scroll()
         super().detach()
-
-    def scroll_selected_to_visible(self):
-        """Scrolls the menu list to make the selected option visible."""
-        selected = self.scroll_container.children[self.selected_idx].get_lvgl_root()
-        if selected is not None:
-            sc = self.scroll_container.lvgl_root
-
-            # Reset the current scroll to have a clear reference
-            sc.scroll_by(0, sc.get_scroll_y(), lv.ANIM.OFF)
-
-            selected_y2 = selected.get_y2()
-            scroll_container_h = sc.get_content_height()
-
-            # Scroll to the selected item if it's outside the visible area
-            if selected_y2 > scroll_container_h:
-                sc.scroll_by(0, scroll_container_h - selected_y2, lv.ANIM.OFF)
 
     def get_selected_option_index_by_value(self, value):
         for index in range(len(self.options)):
