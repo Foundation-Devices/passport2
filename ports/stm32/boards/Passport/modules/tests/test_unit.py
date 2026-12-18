@@ -455,6 +455,10 @@ def test_backup_buffers(test):
     assert test('backup_buffers.py') == b'OK'
 
 
+def test_backup_passphrase_session(test):
+    assert test('backup_passphrase_session.py') == b'OK'
+
+
 def test_bip322(test):
     assert test('bip322.py') == b'OK'
 
