@@ -79,6 +79,8 @@ endif
 
 ifeq ($(DEV_BUILD),1)
     LV_CFLAGS += -DDEV_BUILD
+else
+    LV_CFLAGS += -DLV_USE_LOG=0
 endif
 
 RUST_TARGET := thumbv7em-none-eabihf

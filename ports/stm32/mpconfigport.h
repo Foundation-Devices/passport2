@@ -44,7 +44,9 @@
 #define MICROPY_ALLOC_PATH_MAX      (128)
 
 // emitters
+#ifndef MICROPY_PERSISTENT_CODE_LOAD
 #define MICROPY_PERSISTENT_CODE_LOAD (1)
+#endif
 #ifndef MICROPY_EMIT_THUMB
 #define MICROPY_EMIT_THUMB          (1)
 #endif
