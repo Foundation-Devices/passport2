@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: © 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Host tests: Passport asks for the PIN again before it shows or exports a seed, or shows the backup code."""
+"""Host tests: Passport asks for the PIN again before it shows or exports a seed, or shows the backup code.
+Change PIN asks for the current PIN the same way."""
 
 import asyncio
 import binascii
@@ -36,6 +37,10 @@ class Flow:
     def back(self):
         if self.prev_states:
             self.state = self.prev_states.pop()
+
+    def reset(self, state):
+        self.prev_states = []
+        self.goto(state, save_curr=False)
 
     def set_result(self, result, forget_state=True):
         self.result = result
@@ -304,16 +309,19 @@ class SecureElement:
                 struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
                 return pc.EPIN_AUTH_FAIL
             self.attempts_left = SESSION_ATTEMPTS
-            attempt.update(attempts_left=SESSION_ATTEMPTS, state_flags=pc.PA_SUCCESSFUL)
+            # The cached digest stands for the PIN from here on.
+            attempt.update(attempts_left=SESSION_ATTEMPTS, state_flags=pc.PA_SUCCESSFUL, pin=b'', pin_len=0)
         elif not attempt['state_flags'] & pc.PA_SUCCESSFUL:
             return pc.EPIN_WRONG_SUCCESS
         elif method == pc.PIN_GET_SECRET:
             attempt['secret'] = SECRET
         elif method == pc.PIN_CHANGE and attempt['change_flags'] & pc.CHANGE_WALLET_PIN:
             if attempt['old_pin'][:attempt['old_pin_len']] != self.pin:
+                # Counted as a failed attempt, but the count doesn't come back.
+                self.attempts_left -= 1
                 return pc.EPIN_OLD_AUTH_FAIL
+            self.attempts_left = SESSION_ATTEMPTS
             self.pin = attempt['new_pin'][:attempt['new_pin_len']]
-            attempt.update(pin=attempt['new_pin'], pin_len=attempt['new_pin_len'])
         struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
         buf[HMAC_AT:HMAC_AT + 32] = self.hmac(buf)
         return 0
@@ -393,6 +401,120 @@ def test_the_pin_can_be_changed_twice(se):
     assert se.common.pa.fetch() == SECRET
     se.check(b'112233')
     assert se.results == [(True, SESSION_ATTEMPTS, True)]
+
+
+@pytest.fixture
+def change_pin(se, monkeypatch):
+    """Runs Change PIN against the secure element, with the PINs typed on its pages."""
+    se.volatile = {}
+    se.common.settings.set_volatile = se.volatile.__setitem__
+    sys.modules['serializations'].sha256 = lambda text: ('hash of', text)
+    task = stub_module('tasks.change_pin_task', **runpy.run_path(str(MODULES / 'tasks/change_pin_task.py')))
+    sys.modules['tasks'].change_pin_task = task.change_pin_task
+    verify = stub_module('flows.verify_pin_flow', **runpy.run_path(str(MODULES / 'flows/verify_pin_flow.py')))
+    monkeypatch.setitem(sys.modules, 'flows.verify_pin_flow', verify)
+
+    def run(*pins, errors=()):
+        se.answers['PINEntryPage'] = [(pin, pin != '') for pin in pins]
+        se.answers['ErrorPage'] = list(errors)
+        flow = se.load('flows/change_pin_flow.py', 'ChangePINFlow')()
+        result = asyncio.run(flow.run())
+        assert not se.answers['PINEntryPage'] and not se.answers['ErrorPage']
+        return result
+    return run
+
+
+def test_change_pin_counts_down_like_login_and_can_be_retried(se, change_pin):
+    se.se.attempts_left = 7
+
+    assert change_pin(*['999999', '654321', '654321'] * 2, '123456', '654321', '654321', errors=[True, True]) is True
+
+    assert se.texts['ErrorPage'] == [
+        'Wrong PIN!\n\nYou have 6 attempts left.',
+        'Wrong PIN!\n\nYou have 5 attempts left before Passport is permanently disabled.']
+    # The page for the current PIN shows the secure element's count, which login's count misses.
+    current = [kwargs['attempts_left'] for kwargs in se.kwargs['PINEntryPage']
+               if kwargs['card_header']['title'] == 'Enter Current PIN']
+    assert current == [7, 6, 5]
+    assert se.se.pin == b'654321'
+    assert se.volatile == {'pin_prefix_hash': ('hash of', '6543')}
+    assert se.common.pa.fetch() == SECRET
+
+
+def test_change_pin_says_which_attempt_is_the_last(se, change_pin):
+    se.se.attempts_left = 2
+
+    assert change_pin('999999', '654321', '654321', errors=[False]) is False
+
+    assert se.texts['ErrorPage'] == [
+        'Wrong PIN!\n\nThis is your FINAL attempt before Passport is permanently disabled.']
+    assert se.se.pin == PIN
+
+
+def test_change_pin_with_no_attempts_left_says_passport_is_disabled(se, change_pin, monkeypatch):
+    class Disabled(Exception):
+        pass
+
+    async def show_bricked():
+        raise Disabled
+
+    monkeypatch.setattr(sys.modules['flows.login_flow'], 'show_bricked', show_bricked)
+    se.se.attempts_left = 1
+
+    with pytest.raises(Disabled):
+        change_pin('999999', '654321', '654321')
+    assert 'ErrorPage' not in se.texts
+
+
+def test_change_pin_blames_the_pin_only_when_it_was_wrong(se, change_pin):
+    se.se.failures = [sys.modules['pincodes'].PIN_CHANGE]
+
+    assert change_pin('123456', '654321', '654321', '', errors=[True]) is None
+
+    assert se.texts['ErrorPage'] == ['Unable to change PIN.']
+    assert se.se.attempts_left == SESSION_ATTEMPTS
+    assert se.se.pin == PIN
+
+
+def test_mismatched_new_pins_use_no_attempt(se, change_pin):
+    assert change_pin('999999', '654321', '654320', '', errors=[True]) is None
+
+    assert se.texts['ErrorPage'] == ["Unable to change PIN.\n\nThe new PINs don't match."]
+    assert se.se.attempts_left == SESSION_ATTEMPTS
+
+
+def call_fields(buf):
+    attempt = dict(zip(FIELDS, struct.unpack_from(sys.modules['pincodes'].PIN_ATTEMPT_FMT_V1, buf)))
+    return [attempt[name] for name in ('old_pin', 'old_pin_len', 'new_pin', 'new_pin_len', 'secret')]
+
+
+WIPED = [bytes(32), 0, bytes(32), 0, bytes(len(SECRET))]
+
+
+@pytest.mark.parametrize('old_pin,changed', [(PIN, True), (b'999999', False)])
+def test_no_pin_stays_after_a_change(se, old_pin, changed):
+    pa = se.common.pa
+    assert PIN not in pa.buf
+
+    if changed:
+        pa.change(old_pin=old_pin, new_pin=b'654321')
+    else:
+        with pytest.raises(sys.modules['pincodes'].BootloaderError):
+            pa.change(old_pin=old_pin, new_pin=b'654321')
+
+    # Checked before any other call, which would pack the buffer again.
+    assert call_fields(pa.buf) == WIPED
+    assert se.se.pin == (b'654321' if changed else PIN)
+    for value in (PIN, old_pin, b'654321'):
+        assert value not in se.session()
+
+
+def test_no_secret_stays_after_reading_the_seed(se):
+    pa = se.common.pa
+
+    assert pa.fetch() == SECRET
+    assert call_fields(pa.buf) == WIPED
+    assert SECRET not in se.session()
 
 
 @pytest.mark.parametrize('failing', ['PIN_SETUP', 'PIN_ATTEMPT'])

@@ -94,6 +94,9 @@ EPIN_OLD_AUTH_FAIL = const(-113)
 '''
 PIN_ATTEMPT_FMT_V1 = 'I32si6I32si32si32si72s32s'
 PIN_ATTEMPT_SIZE_V1 = const(276)
+# old_pin to secret, wiped after every call. cached_main_pin follows and must stay.
+_CALL_ONLY_START = const(100)
+_CALL_ONLY_END = const(244)
 
 
 class BootloaderError(RuntimeError):
@@ -151,15 +154,15 @@ class PinAttempt:
 
         if new_pin is not None:
             change_flags |= CHANGE_WALLET_PIN
-            assert not old_pin or old_pin == self.pin
-            old_pin = self.pin
+            # The session keeps no PIN after login, so the user gives the old one again.
+            # A blank device has none.
+            old_pin = old_pin or b''
 
             assert len(new_pin) <= MAX_PIN_LEN
-            assert old_pin is not None
             assert len(old_pin) <= MAX_PIN_LEN
         else:
             new_pin = b''
-            old_pin = old_pin if old_pin is not None else self.pin
+            old_pin = b''
 
         if ls_offset is not None:
             change_flags |= (ls_offset << 8)        # see CHANGE_LS_OFFSET
@@ -217,31 +220,37 @@ class PinAttempt:
         return secret
 
     def pin_control(self, method_num, **kws):
+        try:
+            self.marshal(self.buf, **kws)
 
-        self.marshal(self.buf, **kws)
+            # print("> tx: %s" % b2a_hex(self.buf))
 
-        # print("> tx: %s" % b2a_hex(self.buf))
+            err = common.system.dispatch(CMD_PIN_CONTROL, self.buf, method_num)
 
-        err = common.system.dispatch(CMD_PIN_CONTROL, self.buf, method_num)
+            # print("[%d] rx: %s" % (err, b2a_hex(self.buf)))
 
-        # print("[%d] rx: %s" % (err, b2a_hex(self.buf)))
+            if err <= -100:
+                # print("[%d] req: %s" % (err, b2a_hex(self.buf)))
+                if err == EPIN_I_AM_BRICK:
+                    raise RuntimeError(err)
 
-        if err <= -100:
-            # print("[%d] req: %s" % (err, b2a_hex(self.buf)))
-            if err == EPIN_I_AM_BRICK:
+                # Unpack the updated attempts_left and num_fails if the pin was wrong so the UI updates correctly
+                if err == EPIN_AUTH_FAIL:
+                    self.unmarshal(self.buf)
+                    # print('Unmarshalled: {}'.format(self.attempts_left))
+
+                # print('ERROR: {} ({})'.format(PA_ERROR_CODES[err], err))
+                raise BootloaderError(PA_ERROR_CODES[err], err)
+            elif err:
                 raise RuntimeError(err)
 
-            # Unpack the updated attempts_left and num_fails if the pin was wrong so the UI updates correctly
-            if err == EPIN_AUTH_FAIL:
-                self.unmarshal(self.buf)
-                # print('Unmarshalled: {}'.format(self.attempts_left))
-
-            # print('ERROR: {} ({})'.format(PA_ERROR_CODES[err], err))
-            raise BootloaderError(PA_ERROR_CODES[err], err)
-        elif err:
-            raise RuntimeError(err)
-
-        return self.unmarshal(self.buf)
+            return self.unmarshal(self.buf)
+        finally:
+            # The old and new PIN and the secret read back belong to this call only.
+            # It allocates nothing, so a MemoryError can't stop it or replace the call's own error.
+            buf = self.buf
+            for i in range(_CALL_ONLY_START, _CALL_ONLY_END):
+                buf[i] = 0
 
     @staticmethod
     def anti_phishing_words(pin_prefix):
@@ -297,10 +306,6 @@ class PinAttempt:
         # assert self.state_flags & PA_SUCCESSFUL
         return bool(self.state_flags & PA_ZERO_SECRET)
 
-    def reset(self):
-        # start over, like when you commit a new seed
-        return self.setup(self.pin)
-
     # Prepare the class for a PIN operation (first pin, login, change)
     def setup(self, pin):
         # print('Setting up SE hmac')
@@ -328,7 +333,8 @@ class PinAttempt:
 
         # IMPORTANT:
         # - call new_main_secret() when main secret changes!
-        # - is_secret_blank and is_successful may be wrong now, re-login to get again
+        # - the PIN code updates the flags and signs the attempt again. The session can't
+        #   log in again: it holds no PIN after login.
 
     def fetch(self):
         secret = self.pin_control(PIN_GET_SECRET)

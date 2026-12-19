@@ -49,6 +49,7 @@ PA_ERROR_CODES = {
 # just a few of the likely ones; non-programing errors
 EPIN_I_AM_BRICK = const(-105)
 EPIN_AUTH_FAIL = const(-112)
+EPIN_OLD_AUTH_FAIL = const(-113)
 
 
 class BootloaderError(RuntimeError):
@@ -208,7 +209,11 @@ class PinAttempt:
 
             # print('PIN_CHANGE: curr_pin={} old_pin={} new_pin={}'.format(curr_pin, old_pin, new_pin))
             if old_pin != curr_pin:
-                raise ValueError
+                # The secure element counts a wrong current PIN as a failed attempt.
+                attempts_left = settings.current.get('__attempts_left__', MAX_PIN_ATTEMPTS)
+                settings.set('__attempts_left__', max(attempts_left - 1, 0), True)
+                raise BootloaderError(PA_ERROR_CODES[EPIN_OLD_AUTH_FAIL], EPIN_OLD_AUTH_FAIL)
+            settings.set('__attempts_left__', MAX_PIN_ATTEMPTS, True)
 
             # print('new_pin={}, len={}'.format(new_pin, len(new_pin)))
             if isinstance(new_pin, (bytes, bytearray)) and is_all_zero(new_pin):
