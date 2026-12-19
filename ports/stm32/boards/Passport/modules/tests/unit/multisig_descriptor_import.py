@@ -19,7 +19,8 @@ import chains
 from descriptor import append_checksum
 from multisig_wallet import MultisigWallet, make_redeem_script, validate_backup_multisig_records
 from public_constants import AF_P2SH, AF_P2WSH, AF_P2WSH_P2SH
-from utils import xfp2str, str_to_keypath
+from ubinascii import hexlify
+from utils import xfp2str, str2xfp, str_to_keypath
 
 H = 0x80000000
 BRANCHES = '/<0;1>/*'
@@ -212,7 +213,177 @@ async def run_tests():
         await refused(casa + '\n' + extra, 'only come with a Name line')
     await refused(casa + '\n' + casa, 'only come with a Name line')
 
+    await bsms_files(plain_keys)
+
     return_value.write(b'OK')
+
+
+# BIP-129's example wallet (test vector 2), with its first address.
+VECTOR_XPUB = ('xpub6FL8FhxNNUVnG64YurPd16AfGyvFLhh7S2uSsDqR3Qfcm6o9jtcMYwh6Dvmc'
+               'BF9qozxNQmTCVvWtxLpKTnhVLN3Pgnu2D3pAoXYFgVyd8Yz')
+VECTOR_RECORD = '''BSMS 1.0
+wsh(sortedmulti(2,[1cf0bf7e/48'/0'/0'/2']%s/**,[4fc1dd4a/48'/0'/0'/2']xpub6EebMbEps7ZcV3FYEnddRsvrFWDrt2tiPmCeM7pPXQE\
+mphvq9ZfJ1LWFUDjf3vxCeBuPrfyGrMazWUsYsetrnHatQZVLJH7LsgCjtMqdzgj/**))
+/0/*,/1/*
+bc1qrgc6p3kylfztu06ysl752gwwuekhvtfh9vr7zg43jvu60mutamcsv948ej''' % VECTOR_XPUB
+
+
+class VectorSigner(OwnSeed):
+    # Passport as the vector's signer 1: its fingerprint, and its key at the vector's path.
+    def get(self, key, default=None):
+        return str2xfp('1cf0bf7e') if key == 'xfp' else default
+
+    def derive_path(self, deriv):
+        assert deriv == "m/48'/0'/0'/2'", deriv
+        return btc.deserialize_node(VECTOR_XPUB, AF_P2SH)
+
+
+def bsms(desc, address, branches='/0/*,/1/*'):
+    return '\n'.join(('BSMS 1.0', desc, branches, address))
+
+
+async def bsms_files(plain_keys):
+    # A BSMS file holds a descriptor, its branches and the wallet's first receive
+    # address, which must match the keys.
+    common.settings, stash.SensitiveValues = VectorSigner(), VectorSigner
+    try:
+        wallet = await MultisigWallet.from_file(VECTOR_RECORD)
+    finally:
+        common.settings, stash.SensitiveValues = Settings(), OwnSeed
+    assert (wallet.M, wallet.N, wallet.addr_fmt, wallet.name) == (2, 2, AF_P2WSH, '2-of-2')
+    assert wallet.first_address == VECTOR_RECORD.split('\n')[-1]
+    assert 'First' not in wallet.format_overview()[0]
+    await verify_first_address(wallet)
+
+    # Sparrow writes the keys with /<0;1>/* and a checksum. Nunchuk has written /**
+    # templates, and now xpub/* with "No path restrictions" and a receive address.
+    sparrow = append_checksum('wsh(sortedmulti(2,%s))' % plain_keys)
+    plain = await MultisigWallet.from_file(sparrow)
+    receive, change = plain.chain_nodes(0), plain.chain_nodes(1)
+    first = plain.address_at(receive, 0)[0]
+    template = 'wsh(sortedmulti(2,%s))' % plain_keys.replace(BRANCHES, '/**')
+    nunchuk = 'wsh(sortedmulti(2,%s))' % plain_keys.replace(BRANCHES, '/*')
+    for record in (bsms(sparrow, first), bsms(sparrow, first, 'No path restrictions'),
+                   bsms(sparrow, first.upper()), bsms(sparrow, first).replace('\n', '\r\n') + '\r\n',
+                   bsms(template, first), bsms(append_checksum(template), first),
+                   bsms(nunchuk, first, 'No path restrictions'),
+                   bsms(append_checksum(nunchuk), first, 'No path restrictions')):
+        wallet = await MultisigWallet.from_file(record)
+        assert wallet.xpubs == plain.xpubs and wallet.first_address == first, record
+        # Both branches, whatever the file calls them.
+        for branch, nodes in ((0, receive), (1, change)):
+            assert wallet.address_at(wallet.chain_nodes(branch), 5)[0] == plain.address_at(nodes, 5)[0], record
+        assert wallet.name == '2-of-3'
+    # A wallet from any other file has no first address, and import doesn't ask about one.
+    await verify_first_address(plain)
+
+    # Base58 addresses must match exactly.
+    legacy = append_checksum('sh(sortedmulti(2,%s))' % plain_keys)
+    legacy_wallet = await MultisigWallet.from_file(legacy)
+    legacy_first = legacy_wallet.address_at(legacy_wallet.chain_nodes(0), 0)[0]
+    assert (await MultisigWallet.from_file(bsms(legacy, legacy_first))).first_address == legacy_first
+
+    # Refusals.
+    mismatch = "doesn't match the one Passport calculated from the wallet keys."
+    for address in (plain.address_at(receive, 1)[0], plain.address_at(change, 0)[0], 'none',
+                    first[:8] + first[8:].upper()):
+        await refused(bsms(sparrow, address), mismatch)
+    for address in (legacy_first.lower(), legacy_first.upper()):
+        assert address != legacy_first
+        await refused(bsms(legacy, address), mismatch)
+    bad = append_checksum(template)
+    await refused(bsms(bad[:-1] + ('q' if bad[-1] != 'q' else 'p'), first), 'checksum does not match')
+    bad = append_checksum(nunchuk)
+    await refused(bsms(bad[:-1] + ('q' if bad[-1] != 'q' else 'p'), first, 'No path restrictions'),
+                  'checksum does not match')
+    # xpub/* with a first address that isn't the wallet's first receive address: the one right
+    # below the xpubs, as xpub/* strictly reads, receive address 1 and change address 0.
+    direct = [btc.deserialize_node(xpub, AF_P2SH) for _, _, xpub in plain.xpubs]
+    for address in (plain.address_at(direct, 0)[0], plain.address_at(receive, 1)[0], plain.address_at(change, 0)[0]):
+        await refused(bsms(nunchuk, address, 'No path restrictions'), mismatch)
+    # A branch missing, keys on one branch, or endings that differ from key to key.
+    receive_only = 'wsh(sortedmulti(2,%s))' % plain_keys.replace(BRANCHES, '/0/*')
+    mixed = 'wsh(sortedmulti(2,%s))' % plain_keys.replace(BRANCHES, '/*', 1)
+    part_receive = 'wsh(sortedmulti(2,%s))' % plain_keys.replace(BRANCHES, '/*', 1).replace(BRANCHES, '/0/*')
+    for desc, branches in ((template, 'No path restrictions'), (template, '/0/*'), (sparrow, '/0/*'),
+                           (nunchuk, '/0/*,/1/*'), (nunchuk, '/0/*'), (receive_only, 'No path restrictions'),
+                           (mixed, 'No path restrictions'), (part_receive, 'No path restrictions')):
+        await refused(bsms(desc, first, branches), 'requires both standard address paths')
+    await refused(bsms('wsh(multi(2,%s))' % plain_keys, first), 'Only sortedmulti')
+    await refused(bsms(sparrow, first).replace('BSMS 1.0', 'BSMS 2.0'), 'incomplete or uses an unsupported version')
+    await refused('\n'.join(('BSMS 1.0', sparrow, first)), 'incomplete or uses an unsupported version')
+    await refused(hexlify(bytes(range(100))).decode(), 'is encrypted. Export an unencrypted copy')
+
+
+class Page:
+    # Each page import shows, as (title, text), and the answer it gets.
+    shown = []
+    answers = []
+
+    def __init__(self, text=None, card_header=None, **_kwargs):
+        Page.shown.append(((card_header or {}).get('title'), text))
+
+    async def show(self):
+        return Page.answers.pop(0)
+
+
+async def run_task(_text, task, args=()):
+    # spinner_task without the spinner: runs the task and returns what it reports.
+    results = []
+
+    async def on_done(*result):
+        results.append(result)
+
+    await task(on_done, *args)
+    return results[0]
+
+
+def shown_characters(markup):
+    # The characters a recolored text shows, in order, without its colour commands
+    # ('#rrggbb text#') or the spacing and line breaks between them.
+    return ''.join(part[7:] for part in markup.split('#') if part[6:7] == ' ')
+
+
+async def verify_first_address(wallet):
+    # A wallet from a BSMS file shows its full first address on its own page after
+    # Confirm Import. It is saved once if the user confirms that page and the import,
+    # and never if they cancel either.
+    import pages
+    import tasks
+    import utils
+    import flows.import_multisig_wallet_flow as flow_module
+    from flows import ImportMultisigWalletFlow
+
+    verify = ['Verify First Address'] if wallet.first_address else []
+    titles = ['Confirm Import'] + verify + [wallet.name, None]
+    runs = [([True] * len(titles), titles, True), ([True] * (len(titles) - 1) + [False], titles, False)]
+    if verify:
+        runs.append(([True, False], ['Confirm Import'] + verify, False))
+    saves = []
+
+    async def save(on_done, saved):
+        saves.append(saved)
+        await on_done(None)
+
+    originals = (flow_module.LongTextPage, flow_module.ErrorPage, pages.LongQuestionPage, pages.QuestionPage,
+                 tasks.save_multisig_wallet_task, utils.spinner_task)
+    flow_module.LongTextPage = flow_module.ErrorPage = pages.LongQuestionPage = pages.QuestionPage = Page
+    tasks.save_multisig_wallet_task, utils.spinner_task = save, run_task
+    try:
+        for answers, shown, saved in runs:
+            Page.shown, Page.answers = [], answers
+            saves.clear()
+            assert await ImportMultisigWalletFlow(wallet).run() == saved
+            assert [title for title, _ in Page.shown] == shown and not Page.answers, Page.shown
+            assert saves == ([wallet] if saved else []), saves
+            if verify:
+                text = Page.shown[1][1]
+                end = text.find('\n\n')
+                assert shown_characters(text[:end]) == wallet.first_address, text
+                assert text[end:] == '\n\nCheck that every cosigner shows the same address.', text
+    finally:
+        (flow_module.LongTextPage, flow_module.ErrorPage, pages.LongQuestionPage, pages.QuestionPage,
+         tasks.save_multisig_wallet_task, utils.spinner_task) = originals
 
 
 original_settings = common.settings
