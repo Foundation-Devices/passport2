@@ -19,7 +19,7 @@ import sys
 from sffile import SizerFile
 from passport import mem
 from public_constants import (
-    MAX_MONEY, MAX_SIGNERS, AF_CLASSIC, AF_P2WPKH_P2SH, AF_P2WPKH, AF_P2TR
+    MAX_MONEY, MAX_SIGNERS, AF_CLASSIC, AF_P2WPKH_P2SH, AF_P2WPKH, AF_P2TR, AF_P2SH, AF_P2WSH, AF_P2WSH_P2SH
 )
 from multisig_wallet import MultisigWallet, disassemble_multisig_mn
 from wallets.utils import get_addr_type_from_bip_numbers
@@ -804,11 +804,15 @@ class psbtOutputProxy(psbtProxy):
                 except BaseException:
                     raise FraudulentChangeOutput(out_idx, CHANGE_MULTISIG_SETUP_MISMATCH)
 
-                # Change only where wallets look for it. Anywhere else, the output is ours
-                # but shown as a payment for review, as for single-sig paths we don't
+                # Change only where wallets look for it: on a suffix they scan, in the
+                # wallet's script type. An import that names no format falls back to P2SH,
+                # so a P2SH wallet takes any type. Anywhere else, the output is ours but
+                # shown as a payment for review, as for single-sig paths we don't
                 # recognise. Either way, the checks below must prove the script is the
                 # one the output pays, or the output is refused.
-                is_change = active_multisig.scans_change(suffix)
+                out_fmt = AF_P2WSH if is_segwit else AF_P2WSH_P2SH if witness_script else AF_P2SH
+                is_change = active_multisig.scans_change(suffix) and \
+                    active_multisig.addr_fmt in (AF_P2SH, out_fmt)
 
                 if is_segwit:
                     # p2wsh case

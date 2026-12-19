@@ -7,6 +7,7 @@
 from exceptions import (FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
                         CHANGE_MULTISIG_SETUP_MISMATCH, CHANGE_WRONG_ACCOUNT_TYPE)
 from multisig_wallet import MultisigWallet
+from public_constants import AF_P2SH
 from psbt import psbtObject, psbtOutputProxy
 from serializations import CTxOut, hash160
 from taproot import output_script
@@ -120,6 +121,7 @@ class MockPsbt:
 class OneOfOneMultisig:
     scans_change = MultisigWallet.scans_change
     xpubs = [(MY_XFP, "m/48'/0'/0'/2'", None)]
+    addr_fmt = AF_P2SH
 
     def validate_script(self, script, subpaths, same_suffix=False):
         assert script == MULTISIG_SCRIPT
