@@ -304,7 +304,8 @@ class SecureElement:
                 struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
                 return pc.EPIN_AUTH_FAIL
             self.attempts_left = SESSION_ATTEMPTS
-            attempt.update(attempts_left=SESSION_ATTEMPTS, state_flags=pc.PA_SUCCESSFUL)
+            # The cached digest stands for the PIN from here on.
+            attempt.update(attempts_left=SESSION_ATTEMPTS, state_flags=pc.PA_SUCCESSFUL, pin=b'', pin_len=0)
         elif not attempt['state_flags'] & pc.PA_SUCCESSFUL:
             return pc.EPIN_WRONG_SUCCESS
         elif method == pc.PIN_GET_SECRET:
@@ -313,7 +314,6 @@ class SecureElement:
             if attempt['old_pin'][:attempt['old_pin_len']] != self.pin:
                 return pc.EPIN_OLD_AUTH_FAIL
             self.pin = attempt['new_pin'][:attempt['new_pin_len']]
-            attempt.update(pin=attempt['new_pin'], pin_len=attempt['new_pin_len'])
         struct.pack_into(pc.PIN_ATTEMPT_FMT_V1, buf, 0, *attempt.values())
         buf[HMAC_AT:HMAC_AT + 32] = self.hmac(buf)
         return 0
@@ -393,6 +393,40 @@ def test_the_pin_can_be_changed_twice(se):
     assert se.common.pa.fetch() == SECRET
     se.check(b'112233')
     assert se.results == [(True, SESSION_ATTEMPTS, True)]
+
+
+def call_fields(buf):
+    attempt = dict(zip(FIELDS, struct.unpack_from(sys.modules['pincodes'].PIN_ATTEMPT_FMT_V1, buf)))
+    return [attempt[name] for name in ('old_pin', 'old_pin_len', 'new_pin', 'new_pin_len', 'secret')]
+
+
+WIPED = [bytes(32), 0, bytes(32), 0, bytes(len(SECRET))]
+
+
+@pytest.mark.parametrize('old_pin,changed', [(PIN, True), (b'999999', False)])
+def test_no_pin_stays_after_a_change(se, old_pin, changed):
+    pa = se.common.pa
+    assert PIN not in pa.buf
+
+    if changed:
+        pa.change(old_pin=old_pin, new_pin=b'654321')
+    else:
+        with pytest.raises(sys.modules['pincodes'].BootloaderError):
+            pa.change(old_pin=old_pin, new_pin=b'654321')
+
+    # Checked before any other call, which would pack the buffer again.
+    assert call_fields(pa.buf) == WIPED
+    assert se.se.pin == (b'654321' if changed else PIN)
+    for value in (PIN, old_pin, b'654321'):
+        assert value not in se.session()
+
+
+def test_no_secret_stays_after_reading_the_seed(se):
+    pa = se.common.pa
+
+    assert pa.fetch() == SECRET
+    assert call_fields(pa.buf) == WIPED
+    assert SECRET not in se.session()
 
 
 @pytest.mark.parametrize('failing', ['PIN_SETUP', 'PIN_ATTEMPT'])
