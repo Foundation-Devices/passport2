@@ -158,6 +158,13 @@ int main(void) {
     samples[0] = UINT32_MAX;
     fail_at = WORDS(pairing_secret);
     expect_fatal();
+    // A board that already holds ROM secrets is never set up again, wherever its secret differs from erased flash.
+    for (unsigned i = 0; i < sizeof(installed.pairing_secret); i++) {
+        reset();
+        installed.pairing_secret[i] = 0xfe;
+        assert(flash_first_boot() == ERR_SE_UNCONFIGURED_AFTER_PROVISIONING);
+        assert(configured == 0 && persisted == 0 && cursor == 0 && fatal_calls == 0);
+    }
     return 0;
 }
 '''
