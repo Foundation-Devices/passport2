@@ -6,7 +6,8 @@
 # which nothing then checks, would pass as verified. Without its previous
 # transaction, a multisig input's amount isn't verified at all: its real UTXO may be
 # one the other signers spend without Passport. Nor is a SegWit v0 input's, unless
-# the history has it from verified data.
+# the history has it from verified data. And the UTXO's own script says whether the
+# input is SegWit, never the field that gives it.
 
 from uio import BytesIO
 from ustruct import pack
@@ -59,9 +60,10 @@ class MockTxIn:
 
 
 def make_input(script_pubkey, redeem_script=None, witness_script=None, keys=None,
-               prev_tx=False):
+               prev_tx=False, witness_utxo=True):
     # keys: pubkey => fingerprint, each at path m/0. prev_tx: also give the previous
-    # transaction, whose txid the input's outpoint then names.
+    # transaction, whose txid the input's outpoint then names. witness_utxo: give the
+    # UTXO as a witness UTXO.
     utxo = CTxOut(5000, script_pubkey)
     data = b''
     txin = MockTxIn()
@@ -70,7 +72,8 @@ def make_input(script_pubkey, redeem_script=None, witness_script=None, keys=None
         tx += b'\x01' + utxo.serialize() + pack('<I', 0)
         data += psbt_field(PSBT_IN_NON_WITNESS_UTXO, tx)
         txin = MockTxIn(uint256_from_bytes(sha256(sha256(tx))))
-    data += psbt_field(PSBT_IN_WITNESS_UTXO, utxo.serialize())
+    if witness_utxo:
+        data += psbt_field(PSBT_IN_WITNESS_UTXO, utxo.serialize())
     if redeem_script:
         data += psbt_field(PSBT_IN_REDEEM_SCRIPT, redeem_script)
     if witness_script:
@@ -114,11 +117,15 @@ def signing_key(inp, utxo):
     return inp.required_key
 
 
-def refused(inp, utxo):
+MISMATCH = "Input #0: its scripts don't match its UTXO"
+NOT_SEGWIT = 'Input #0 is described as SegWit, but its UTXO is not'
+
+
+def refused(inp, utxo, message=MISMATCH):
     try:
         signing_key(inp, utxo)
     except FatalPSBTIssue as exc:
-        assert str(exc) == "Input #0: its scripts don't match its UTXO", exc
+        assert str(exc) == message, exc
         return
     raise AssertionError('expected FatalPSBTIssue')
 
@@ -139,6 +146,20 @@ assert signing_key(*make_input(p2sh(other_rs), redeem_script=other_rs)) is None
 # With several derivations, the key the redeem script pays is the one used.
 both = {OTHER_PUBKEY: MY_XFP, OWNED_PUBKEY: MY_XFP}
 assert signing_key(*make_input(p2sh(owned_rs), redeem_script=owned_rs, keys=both)) == OWNED_PUBKEY
+
+# P2PKH and P2PK aren't SegWit, whichever field gives their UTXO. Given as a witness
+# UTXO, with or without the previous transaction, the input is refused: a SegWit
+# signature for it would be invalid, and a legacy one commits to no amount, so only
+# the previous transaction proves it.
+owned_p2pkh = b'\x76\xa9\x14' + hash160(OWNED_PUBKEY) + b'\x88\xac'
+for script_pubkey in (owned_p2pkh, b'\x21' + OWNED_PUBKEY + b'\xac'):
+    for prev_tx in (False, True):
+        refused(*make_input(script_pubkey, prev_tx=prev_tx), message=NOT_SEGWIT)
+
+# With the previous transaction alone, a P2PKH input is signed as legacy.
+inp, utxo = make_input(owned_p2pkh, prev_tx=True, witness_utxo=False)
+assert signing_key(inp, utxo) == OWNED_PUBKEY
+assert not inp.is_segwit
 
 
 class NoPolicies:
@@ -176,6 +197,13 @@ def check_multisig():
     # Legacy P2SH multisig: the redeem script must hash to the UTXO's script hash.
     refused(*make_input(p2sh(b'\x51'), redeem_script=script, keys=cosigners))
 
+    # And it isn't SegWit, so its UTXO comes in the previous transaction alone.
+    refused(*make_input(p2sh(script), redeem_script=script, keys=cosigners), message=NOT_SEGWIT)
+    inp, utxo = make_input(p2sh(script), redeem_script=script, keys=cosigners, prev_tx=True,
+                           witness_utxo=False)
+    assert signing_key(inp, utxo) == {OWNED_PUBKEY}
+    assert not inp.is_segwit and inp.is_multisig
+
     # A multisig input with a single derivation still gets a set of keys, which the
     # signer iterates.
     solo = multisig_script(1, [OWNED_PUBKEY])
@@ -198,6 +226,14 @@ try:
     raise AssertionError('expected FatalPSBTIssue')
 except FatalPSBTIssue:
     pass
+
+# So is a P2PKH input of Passport's given as a witness UTXO: it never reaches the
+# review.
+try:
+    psbtObject.consider_inputs(MockPSBT(make_input(owned_p2pkh)[0]))
+    raise AssertionError('expected FatalPSBTIssue')
+except FatalPSBTIssue as exc:
+    assert str(exc) == NOT_SEGWIT, exc
 
 
 # An input that is Passport's has its key proven, but its amount counts only once the
