@@ -23,6 +23,8 @@ def _spacer():
 
 
 class StatusPage(Page):
+    qa_text = True
+
     CENTER_SIZE = 100
 
     def __init__(self, text=None, icon=None, icon_color=None, show_progress=False, percent=0,

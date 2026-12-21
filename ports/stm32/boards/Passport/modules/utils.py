@@ -235,6 +235,15 @@ def handle_fatal_error(exc):
 
     import sys
     sys.print_exception(exc)
+    try:
+        import qalog
+        import uio
+        trace = uio.StringIO()
+        sys.print_exception(exc, trace)
+        qalog.log('FATAL', trace.getvalue().replace('\n', ' / '))
+        qalog.flush()
+    except Exception:
+        pass
     # if isinstance(exc, KeyboardInterrupt):
     #     # preserve GUI state, but want to see where we are
     #     print("KeyboardInterrupt")
