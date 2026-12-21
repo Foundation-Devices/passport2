@@ -36,7 +36,23 @@ class ImportMultisigWalletFlow(Flow):
 
         await LongTextPage(card_header={'title': 'Confirm Import'}, text=msg, centered=True, left_micron=None).show()
 
-        self.goto(self.show_details)
+        self.goto(self.verify_first_address if self.ms.first_address else self.show_details)
+
+    async def verify_first_address(self):
+        # A BSMS file gives the wallet's first receive address, and import already checked it
+        # against the keys. Every cosigner shows the address it calculates: if they all
+        # match, they all hold the same wallet.
+        from pages import LongQuestionPage
+        from public_constants import MARGIN_FOR_ADDRESSES
+        from utils import stylize_address
+
+        text = '{}\n\nCheck that every cosigner shows the same address.'.format(
+            stylize_address(self.ms.first_address))
+        if await LongQuestionPage(card_header={'title': 'Verify First Address'}, text=text,
+                                  margins=MARGIN_FOR_ADDRESSES).show():
+            self.goto(self.show_details)
+        else:
+            self.set_result(False)
 
     async def show_details(self):
         from utils import escape_text

@@ -51,6 +51,46 @@ _DESCRIPTOR_FORMATS = (
 # recognize change on both. So only descriptors with both branches are imported.
 _DESCRIPTOR_KEY_ENDING = '/<0;1>/*'
 
+# A BSMS file (BIP-129's descriptor record), as Nunchuk and Sparrow export a wallet:
+#   BSMS 1.0
+#   wsh(sortedmulti(2,[xfp/48'/0'/0'/2']xpub.../**,...))
+#   /0/*,/1/*
+#   bc1q...     (the wallet's first receive address)
+# The keys end in /** with the branches on the next line, or in /<0;1>/*.
+_BSMS_BRANCHES = '/0/*,/1/*'
+_BSMS_ADDRESS_PATHS = 'Passport requires both standard address paths:\n\nReceive: /0/*\nChange: /1/*'
+
+
+def read_bsms_record(text):
+    # Returns (descriptor, first address) for a BSMS file, or None for any other file.
+    text = text.strip()
+    if not text.startswith('BSMS'):
+        # An encrypted record is all hex: its MAC, then the ciphertext.
+        if len(text) > 64 and all(ch in '0123456789abcdefABCDEF' for ch in text):
+            raise AssertionError('This BSMS file is encrypted. Export an unencrypted copy from your wallet '
+                                 'software and try again.')
+        return None
+
+    lines = [ln.strip() for ln in text.split('\n')]
+    assert len(lines) == 4 and lines[0] == 'BSMS 1.0', \
+        'This BSMS file is incomplete or uses an unsupported version. Export a new BSMS 1.0 file and try again.'
+    _, desc, branches, address = lines
+    if '/**' in desc:
+        # A template's checksum covers it as written, with /**.
+        from descriptor import split_checksum
+        try:
+            desc, _ = split_checksum(desc, require=False)
+        except ValueError as exc:
+            raise AssertionError(str(exc))
+        assert branches == _BSMS_BRANCHES, _BSMS_ADDRESS_PATHS
+        desc = desc.replace('/**', _DESCRIPTOR_KEY_ENDING)
+    else:
+        # Every key must end in /<0;1>/*. Keys ending in /* (xpub/*) give the addresses
+        # of a single branch, not the wallet's.
+        assert branches in (_BSMS_BRANCHES, 'No path restrictions') and \
+            desc.count('/*') == desc.count(_DESCRIPTOR_KEY_ENDING), _BSMS_ADDRESS_PATHS
+    return desc, address
+
 
 def parse_multisig_descriptor(desc):
     # A multisig wallet as a descriptor, as coordinators export it:
@@ -200,6 +240,9 @@ class MultisigWallet:
         (AF_P2WSH_P2SH, 'p2sh-p2wsh'),  # new name
         (AF_P2WSH_P2SH, 'p2wsh-p2sh'),  # old name
     ]
+
+    # The first address a BSMS file gives, checked on import and shown before saving.
+    first_address = None
 
     def __init__(self, name, m_of_n, xpubs, id, addr_fmt=AF_P2SH, chain_type='BTC', deriv=None):
         self.storage_idx = -1
@@ -783,13 +826,20 @@ class MultisigWallet:
         if isinstance(config, (bytes, bytearray)):
             config = config.decode('utf-8')
 
+        # A BSMS file comes down to its descriptor, and the first address it gives is
+        # checked against the wallet below.
+        first_address = None
+        bsms = read_bsms_record(config)
+        if bsms:
+            config, first_address = bsms
+
         lines = config.split('\n')
 
         for ln in lines:
             # A descriptor lists all the keys, and may come with a Name line. It is read
             # before comments are removed, since its checksum starts with '#'.
             desc = ln.strip()
-            if desc.startswith('sh(') or desc.startswith('wsh('):
+            if first_address or desc.startswith('sh(') or desc.startswith('wsh('):
                 assert not has_descriptor and not has_config, only_name
                 has_descriptor = True
                 addr_fmt, M, keys = parse_multisig_descriptor(desc)
@@ -911,7 +961,19 @@ class MultisigWallet:
             await spinner_task('Checking Multisig Config', apply_passphrase_task, args=[passphrase])
 
         # done. have all the parts
-        return cls(name, (M, N), xpubs, unique_id, addr_fmt=addr_fmt, chain_type=expect_chain, deriv=my_deriv)
+        wallet = cls(name, (M, N), xpubs, unique_id, addr_fmt=addr_fmt, chain_type=expect_chain, deriv=my_deriv)
+
+        if first_address:
+            # A changed file must also change this address, so the cosigners compare it.
+            # Bech32 may be all uppercase but never mixed case (BIP-173). Base58 is exact.
+            addr, _ = wallet.address_at(wallet.chain_nodes(0), 0)
+            if addr_fmt == AF_P2WSH and first_address == first_address.upper():
+                first_address = first_address.lower()
+            assert addr == first_address, "The first receive address in this file doesn't match the one " \
+                "Passport calculated from the wallet keys.\n\nDon't use this file. Ask your coordinator for a new one."
+            wallet.first_address = addr
+
+        return wallet
 
     def to_file(self):
         from public_constants import MULTISIG_EXPORT_TEMPLATE, MULTISIG_DERIV_TEMPLATE
