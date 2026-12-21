@@ -60,6 +60,43 @@ def purpose_mismatch_allowed(purpose):
     return (purpose & 0x7fffffff) in [84, 86]
 
 
+# Purposes whose next level is the BIP44 coin type: 0' for Bitcoin, 1' for every test
+# network. BIP45 and custom paths have no coin type, so nothing in them names a network.
+_COIN_TYPE_PURPOSES = (44, 48, 49, 84, 86, 87)
+
+
+def on_other_chain(path):
+    # Whether a derivation [xfp, purpose, coin type, ...] is for another network than
+    # the one Passport is set to. Signatures commit to no network, so signing for it
+    # would spend that network's coins while the review shows this network's. Only the
+    # exact hardened coin type matches: on Mainnet, 0 and 2' are refused like 1'.
+    if len(path) < 3 or not path[1] & 0x80000000 or (path[1] & 0x7fffffff) not in _COIN_TYPE_PURPOSES:
+        return False
+    import chains
+    return path[2] != chains.current_chain().b44_cointype | 0x80000000
+
+
+def _network_name(chain_type):
+    # As Settings > Bitcoin > Network names it.
+    return 'Testnet' if chain_type == 'TBTC' else 'Mainnet'
+
+
+def _on_other_network(what, idx, path):
+    # The refusal for an input or change ('Input', 'Output') on the other network's
+    # coin type.
+    import chains
+    return '%s #%d is on another network: key path %s is not for %s.' % (
+        what, idx, keypath_to_str(path), _network_name(chains.current_chain().ctype))
+
+
+def _saved_for_other_network(wallet):
+    # The refusal for a multisig wallet that is saved only for the other network.
+    import chains
+    return FatalPSBTIssue('This multisig wallet is saved for %s. Passport is set to %s.\n\n'
+                          'Check the network in Settings > Bitcoin > Network.' % (
+                              _network_name(wallet.chain_type), _network_name(chains.current_chain().ctype)))
+
+
 def expected_single_sig_addr_format(subpath):
     # Only standard full single-sig derivations have a script-family policy.
     # Custom and incomplete paths remain visible outputs rather than aborting a
@@ -532,6 +569,17 @@ class psbtProxy:
         self.num_our_keys = num_ours
         return num_ours
 
+    def other_chain_path(self, my_xfp):
+        # The first of our derivation paths that is for the other network, or None.
+        # After parse_subpaths().
+        mine = (my_xfp, swab32(my_xfp))
+        paths = list((self.subpaths or {}).values())
+        paths.extend(path for path, _ in (self.tap_subpaths or {}).values())
+        for path in paths:
+            if path and path[0] in mine and on_other_chain(path):
+                return path
+        return None
+
 
 # Track details of each output of PSBT
 #
@@ -623,6 +671,11 @@ class psbtOutputProxy(psbtProxy):
             # - not considered fraud because other signers looking at PSBT may have them
             # - user will see them as normal outputs, which they are from our PoV.
             return
+
+        other_chain = self.other_chain_path(my_xfp)
+        if other_chain:
+            # Our key on the other network's coin type, refused as an input there is.
+            raise FraudulentChangeOutput(out_idx, _on_other_network('Output', out_idx, other_chain))
 
         # - must match expected address for this output, coming from unsigned txn
         addr_type, addr_or_pubkey, is_segwit = txo.get_address()
@@ -1382,6 +1435,11 @@ class psbtInputProxy(psbtProxy):
             # No signatures at all yet for this input (typical non multisig)
             self.fully_signed = False
 
+        other_chain = None if self.fully_signed else self.other_chain_path(my_xfp)
+        if other_chain:
+            # The other network's coins, which the review would show as this network's.
+            raise FatalPSBTIssue(_on_other_network('Input', idx, other_chain))
+
         if self.utxo:
             # Important: they might be trying to trick us with an un-related
             # funding transaction (UTXO) that does not match the input signature we're making
@@ -1755,8 +1813,14 @@ class psbtInputProxy(psbtProxy):
                 if psbt.xpubs:
                     psbt.handle_xpubs(M, N)
                 if not psbt.active_multisig:
-                    psbt.active_multisig = MultisigWallet.find_match(M, N, xfp_paths)
+                    import chains
+                    psbt.active_multisig = MultisigWallet.find_match(
+                        M, N, xfp_paths, chain_type=chains.current_chain().ctype)
                 if not psbt.active_multisig:
+                    # Not on this network. Saved for the other one, it says so.
+                    other = MultisigWallet.find_match(M, N, xfp_paths)
+                    if other:
+                        raise _saved_for_other_network(other)
                     raise FatalPSBTIssue('Unknown multisig wallet')
 
             # Check the actual input even when global XPUBs selected the wallet.
@@ -2204,7 +2268,15 @@ class psbtObject(psbtProxy):
         if not has_mine:
             raise FatalPSBTIssue('My XFP not involved')
 
-        candidates = MultisigWallet.find_candidates(xfp_paths)
+        # Only wallets of the network Passport is set to: a BIP45 or custom path has no
+        # coin type, so the same keys can be a wallet on each network. One saved only
+        # for the other network is refused, not offered for import again.
+        import chains
+        candidates = MultisigWallet.find_candidates(xfp_paths, chain_type=chains.current_chain().ctype)
+        if not candidates:
+            other = MultisigWallet.find_candidates(xfp_paths)
+            if other:
+                raise _saved_for_other_network(other[0])
 
         if len(candidates) == 1:
             # exact match (by xfp+deriv set) .. normal case
