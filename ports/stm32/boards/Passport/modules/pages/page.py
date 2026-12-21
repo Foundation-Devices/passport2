@@ -13,6 +13,9 @@ import common
 
 
 class Page(View):
+    # QA build: status and long-text pages log their text to the microSD card.
+    qa_text = False
+
     def __init__(self, card_header=None, statusbar=None, left_micron=None, right_micron=None,
                  flex_flow=lv.FLEX_FLOW.COLUMN, extend_timeout=False):
         super().__init__(flex_flow=flex_flow)
@@ -135,7 +138,14 @@ class Page(View):
             common.ui.set_card_header(**self.prev_card_header, force_all=True)
 
     async def show(self, auto_close_timeout=None):
+        import qalog
+        qa_text = qalog.text_of(self) if self.qa_text else None
         await self.display(auto_close_timeout)
+        try:
+            title = common.ui.get_card_header().get('title')
+        except Exception:
+            title = None
+        qalog.log('PAGE', '{} [{}] {}'.format(type(self).__name__, title, qa_text or ''))
 
         g = self.poll_for_done()
         while True:
@@ -147,6 +157,9 @@ class Page(View):
 
                 self.restore_statusbar_and_card_header()
 
+                qalog.log('KEY', '{} -> {}'.format(type(self).__name__, qalog.result_of(self, result.value)))
+                if self.qa_text or type(self).__name__ == 'FilePickerPage':
+                    qalog.flush()
                 return result.value
             except Exception as e:
                 handle_fatal_error(e)
