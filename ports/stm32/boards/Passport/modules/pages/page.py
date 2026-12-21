@@ -102,6 +102,8 @@ class Page(View):
     # This only pushes the page to the screen without polling
     async def display(self, auto_close_timeout=None):
         from common import ui
+        import qalog
+        qa_text = qalog.text_of(self) if self.qa_text else None
 
         if ui.get_active_page() is None:
             ui.set_page(self)
@@ -128,6 +130,12 @@ class Page(View):
         if self.statusbar is not None:
             self.prev_statusbar = common.ui.set_statusbar(**self.statusbar)
 
+        try:
+            title = common.ui.get_card_header().get('title')
+        except Exception:
+            title = None
+        qalog.log('PAGE', '{} [{}] {}'.format(type(self).__name__, title, qa_text or ''))
+
     def restore_statusbar_and_card_header(self):
         # Restore statusbar if we overrode it
         if self.prev_statusbar is not None:
@@ -139,13 +147,7 @@ class Page(View):
 
     async def show(self, auto_close_timeout=None):
         import qalog
-        qa_text = qalog.text_of(self) if self.qa_text else None
         await self.display(auto_close_timeout)
-        try:
-            title = common.ui.get_card_header().get('title')
-        except Exception:
-            title = None
-        qalog.log('PAGE', '{} [{}] {}'.format(type(self).__name__, title, qa_text or ''))
 
         g = self.poll_for_done()
         while True:
