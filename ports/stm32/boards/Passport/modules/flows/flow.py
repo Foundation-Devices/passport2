@@ -163,6 +163,8 @@ class Flow():
             self.erase_settings()
 
     async def run(self):
+        import qalog
+        qalog.flow_started(self)
         try:
             prev_statusbar = None
             if self.statusbar is not None:
@@ -174,6 +176,8 @@ class Flow():
             if prev_statusbar is not None:
                 common.ui.set_statusbar(**prev_statusbar)
 
+            qalog.flow_ended(self, self.result)
+            qalog.flush()
             return self.result
         except Exception as e:
             handle_fatal_error(e)

@@ -120,10 +120,14 @@ class CardSlot:
             raise CardMissingError
 
         self.active = True
+        import qalog
+        qalog.card_depth += 1
 
         return self
 
     def __exit__(self, *a):
+        import qalog
+        qalog.card_depth -= 1
         self.recover()
         return False
 
