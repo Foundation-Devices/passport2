@@ -13,6 +13,8 @@ import passport
 
 
 class LongTextPage(Page):
+    qa_text = True
+
     def __init__(self,
                  icon=None,
                  icon_color=None,
