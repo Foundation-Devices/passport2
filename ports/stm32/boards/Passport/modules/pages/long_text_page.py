@@ -16,6 +16,8 @@ TOO_LONG = "This is too long to show in full, so it can't be approved."
 
 
 class LongTextPage(Page):
+    qa_text = True
+
     def __init__(self,
                  icon=None,
                  icon_color=None,
