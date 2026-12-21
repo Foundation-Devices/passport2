@@ -100,7 +100,7 @@ def text_of(page):
 def result_of(page, result):
     if result is None or isinstance(result, (bool, int)):
         return repr(result)
-    if type(page).__name__ == 'FilePickerPage' and isinstance(result, tuple) and result:
+    if 'FilePicker' in type(page).__name__ and isinstance(result, (tuple, list)) and result:
         return 'file ' + _clean(str(result[0]))
     return '<' + type(result).__name__ + '>'
 
