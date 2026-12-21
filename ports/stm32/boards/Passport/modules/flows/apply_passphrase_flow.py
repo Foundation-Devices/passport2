@@ -7,13 +7,15 @@ from flows import Flow
 
 
 class ApplyPassphraseFlow(Flow):
-    def __init__(self, passphrase=None):
+    def __init__(self, passphrase=None, saved_xfp=None):
         import stash
 
         # Caller wants to set this passphrase
         self.attempted = False
         self.prev_passphrase = stash.get_passphrase()
         self.passphrase = passphrase
+        # A passphrase loaded from microSD must give the fingerprint saved with it.
+        self.saved_xfp = saved_xfp
         self.msg = 'Apply'
         if self.passphrase is not None:
             if len(self.passphrase) == 0:
@@ -36,7 +38,7 @@ class ApplyPassphraseFlow(Flow):
         import microns
 
         text = '''Type with care. All passphrases are valid.\n
-Passport will clear your passphrase upon shutdown.'''
+Passport clears your passphrase when you shut down. You can save an encrypted copy to microSD to restore it later.'''
         result = await InfoPage(text=text,
                                 left_micron=microns.Back).show()
 
@@ -104,30 +106,96 @@ Passport will clear your passphrase upon shutdown.'''
             self.set_result(False)
             return
 
-        self.goto(self.confirm_xfp)
+        self.goto(self.confirm_xfp if self.saved_xfp is None else self.check_saved_xfp)
 
     async def confirm_xfp(self):
         import common
-        from utils import start_task, xfp2str
+        from utils import xfp2str
         from pages import QuestionPage, SuccessPage
+
+        xfp = common.settings.get('xfp', '---')
 
         # Make a success page
         if len(self.passphrase) == 0 or self.passphrase == self.prev_passphrase:
             await SuccessPage(
                 text='Passphrase {}ed.\n\nFingerprint:\n\n{}'.format(
                     self.msg.lower(),  # this is either 'revert' or 'clear' at this point
-                    xfp2str(common.settings.get('xfp', '---')))
+                    xfp2str(xfp))
             ).show()
-        else:
-            self.attempted = True
-            result = await QuestionPage(
-                text='Passphrase applied.\n\nFingerprint correct?\n\n{}'.format(
-                    xfp2str(common.settings.get('xfp', '---')))
-            ).show()
+            self.goto(self.finish)
+            return
 
-            if result is False:
-                self.goto(self.enter_passphrase)
-                return
+        self.attempted = True
+        result = await QuestionPage(
+            text='Passphrase applied.\n\nFingerprint correct?\n\n{}'.format(xfp2str(xfp))
+        ).show()
+
+        if result is False:
+            self.goto(self.enter_passphrase)
+            return
+
+        self.goto(self.offer_save)
+
+    async def check_saved_xfp(self):
+        import common
+        from utils import spinner_task, xfp2str
+        from tasks import apply_passphrase_task
+        from pages import ErrorPage, SuccessPage
+
+        xfp = common.settings.get('xfp')
+        if xfp == self.saved_xfp:
+            await SuccessPage(text='Passphrase loaded.\n\nFingerprint: {}'.format(xfp2str(xfp))).show()
+        else:
+            (error,) = await spinner_task('Clearing passphrase', apply_passphrase_task, args=[''])
+            if error is None:
+                text = "The wallet fingerprint doesn't match the saved fingerprint ({}).\n\nNo passphrase is active."
+            else:
+                text = 'Fingerprint mismatch.\nExpected: {}\n\nRestart Passport to clear the passphrase.'
+            await ErrorPage(text=text.format(xfp2str(self.saved_xfp))).show()
+        self.goto(self.finish)
+
+    async def offer_save(self):
+        from pages import LongQuestionPage
+
+        result = await LongQuestionPage(
+            text='Save this passphrase to microSD?\n\n'
+                 'Your passphrase will be encrypted. '
+                 'Anyone with your seed phrase and this original card can restore it.\n\n'
+                 'Keep a separate backup in case the card is lost or damaged.').show()
+        self.goto(self.save if result else self.finish)
+
+    async def save(self):
+        import common
+        import saved_passphrases
+        from files import CardMissingError
+        from pages import ErrorPage, InsertMicroSDPage, SuccessPage
+
+        try:
+            saved = saved_passphrases.save(common.settings.get('xfp'), self.passphrase)
+        except CardMissingError:
+            # Retrying runs this state again.
+            if not await InsertMicroSDPage().show():
+                self.goto(self.finish)
+            return
+        except ValueError:
+            await ErrorPage(text=saved_passphrases.CANT_OPEN).show()
+            self.goto(self.finish)
+            return
+        except Exception as e:
+            await ErrorPage(text='Unable to save passphrase.\n\n{}'.format(e)).show()
+            self.goto(self.finish)
+            return
+
+        if saved:
+            await SuccessPage(text='Passphrase saved to microSD.').show()
+        else:
+            await ErrorPage(text='This microSD card already holds {} saved passphrases. '
+                                 'Delete one to save another.'.format(saved_passphrases.MAX_ENTRIES)).show()
+        self.goto(self.finish)
+
+    async def finish(self):
+        import common
+        from utils import start_task
 
         common.ui.update_cards(stay_on_last_card=True)
 

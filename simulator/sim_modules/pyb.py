@@ -15,6 +15,11 @@ class SDCard:
     def power(cls, st=0):
         return False
 
+    @classmethod
+    def cid(cls):
+        # The same card every run.
+        return b'Passport sim SD\x00'
+
 
 class Pin:
     PULL_NONE = 1
