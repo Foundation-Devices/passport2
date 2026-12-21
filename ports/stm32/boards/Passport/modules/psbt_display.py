@@ -40,7 +40,8 @@ def format_psbt_error(message):
         )
 
     if (lower.startswith('this multisig wallet needs your approval') or
-            lower.startswith("this multisig wallet can't be verified")):
+            lower.startswith("this multisig wallet can't be verified") or
+            lower.startswith('this multisig wallet is saved for')):
         # It already says what to do.
         return message, None
 
@@ -49,6 +50,13 @@ def format_psbt_error(message):
         return (
             "This transaction lists a multisig wallet that doesn't include this Passport. Check your "
             "software wallet's setup, then export the transaction again.",
+            message,
+        )
+
+    if ' is on another network: ' in lower:
+        return (
+            'This transaction is for a different network from the one Passport is set to. Check the '
+            'network in Settings > Bitcoin > Network, then try again.',
             message,
         )
 

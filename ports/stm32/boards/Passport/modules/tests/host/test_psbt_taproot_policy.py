@@ -26,6 +26,12 @@ def our_path(*tail):
     return [XFP, 48 | HARDENED, 1 | HARDENED, 0 | HARDENED, 2 | HARDENED] + list(tail)
 
 
+@pytest.fixture(autouse=True)
+def testnet(psbt_module, monkeypatch):  # noqa: F811
+    # The paths here are on the test networks' coin type.
+    monkeypatch.setattr(sys.modules['common'], 'settings', {'chain': 'TBTC'}, raising=False)
+
+
 def proxy(added_sig=None, added_tap_sig=None):
     return types.SimpleNamespace(is_multisig=False, added_sig=added_sig, added_tap_sig=added_tap_sig)
 
@@ -114,7 +120,6 @@ def test_single_key_taproot_output_is_shown_under_a_taproot_policy(psbt_module):
     {OUR_XONLY: (our_path(1, 7), []), OTHER_XONLY: ([0x0badf00d, 1, 7], [LEAF_HASH])},
 ])
 def test_taproot_output_like_a_policys_must_be_one(psbt_module, monkeypatch, tap_entries):  # noqa: F811
-    monkeypatch.setattr(sys.modules['chains'], 'current_chain', lambda: None, raising=False)
     output, txo = taproot_output(psbt_module, tap_entries)
     policy = TaprootPolicy()
     with pytest.raises(sys.modules['exceptions'].FraudulentChangeOutput, match='does not match'):

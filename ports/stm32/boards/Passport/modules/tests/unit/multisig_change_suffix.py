@@ -12,6 +12,7 @@
 #   for P2WSH, that is its witness script.
 # Inputs still accept any suffix: they spend what's already there.
 
+import common
 import trezorcrypto
 from exceptions import (FatalPSBTIssue, FraudulentChangeOutput, CHANGE_ADDRESS_NOT_OURS,
                         CHANGE_MULTISIG_SETUP_MISMATCH)
@@ -28,6 +29,16 @@ XFPS = (0x11111111, 0x22222222, 0x33333333)
 MY_XFP = XFPS[0]
 # A script no output in these tests pays to.
 OTHER_SCRIPT = b'\x51'
+
+
+class Mainnet:
+    # Settings with no network set: Mainnet, the coin type of BIP48 above.
+    def get(self, _key, default=None):
+        return default
+
+
+original_settings = common.settings
+common.settings = Mainnet()
 
 
 class Node:
@@ -78,6 +89,7 @@ class Wallet:
 
 class Output:
     validate = psbtOutputProxy.validate
+    other_chain_path = psbtOutputProxy.other_chain_path
 
     def __init__(self, account, suffixes, wrapper=None, pays=None):
         # wrapper: legacy P2SH by default for BIP45, P2WSH for BIP48. pays: the script the
@@ -186,4 +198,5 @@ except FatalPSBTIssue as exc:
 else:
     raise AssertionError('P2WSH change without its witness script accepted')
 
+common.settings = original_settings
 return_value.write(b'OK')
