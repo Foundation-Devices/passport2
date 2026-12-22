@@ -87,6 +87,16 @@ pub struct UR_Encoder {
     started: bool,
 }
 
+/// Fragment length for parts of up to `max_chars`.
+///
+/// Longer if the message would otherwise take more parts than the encoder holds.
+fn fragment_len(message_len: usize, max_chars: usize) -> usize {
+    let min_len = (message_len + UR_ENCODER_MAX_SEQUENCE_COUNT - 1)
+        / UR_ENCODER_MAX_SEQUENCE_COUNT;
+
+    max_fragment_len(UR_MAX_TYPE, usize::MAX, max_chars).max(min_len)
+}
+
 /// Start the encoder.
 ///
 /// # Parameters
@@ -126,11 +136,10 @@ pub unsafe extern "C" fn ur_encoder_start(
         }
     };
 
-    encoder.inner.start(
-        ur_type,
-        message,
-        max_fragment_len(UR_MAX_TYPE, usize::MAX, max_chars),
-    );
+    let message_len = message.len();
+    encoder
+        .inner
+        .start(ur_type, message, fragment_len(message_len, max_chars));
     encoder.started = true;
 }
 
@@ -184,7 +193,7 @@ pub unsafe extern "C" fn ur_encoder_start_raw(
     encoder.inner.start(
         encoder_type.as_str(),
         encoder_message,
-        max_fragment_len(UR_MAX_TYPE, usize::MAX, max_chars),
+        fragment_len(message_len, max_chars),
     );
     encoder.started = true;
     true
@@ -246,6 +255,20 @@ struct EndOfSlice;
 mod tests {
     use super::*;
     use foundation_ur::{HeaplessDecoder, UR};
+
+    #[test]
+    fn largest_message_fits_with_short_parts() {
+        // Leaves room for one byte per part.
+        let max_chars =
+            UR_ENCODER_MIN_STRING - 2 * (UR_ENCODER_MIN_FRAGMENT_LEN - 1);
+        assert_eq!(fragment_len(1, max_chars), 1);
+
+        let len = fragment_len(UR_ENCODER_MAX_MESSAGE_LEN, max_chars);
+        assert!(
+            len * UR_ENCODER_MAX_SEQUENCE_COUNT >= UR_ENCODER_MAX_MESSAGE_LEN
+        );
+        assert!(len <= UR_ENCODER_MAX_FRAGMENT_LEN);
+    }
 
     #[test]
     fn raw_encoder_preserves_the_ur_type() {

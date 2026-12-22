@@ -20,8 +20,11 @@ _FRAME_TIME = const(300)
 # Supported QR code versions.
 #
 # Assumes ECC L for alphanumeric and binary capacity.
+#
+# UR parts come out shorter than the alphanumeric length. The smallest one keeps them
+# within version 5: lv.qrcode draws version 6 as 8 on the color screen, like the medium size.
 _VERSIONS = [
-    {'alphanumeric': 224, 'binary': 154},  # Version 7
+    {'alphanumeric': 212, 'binary': 154},  # Version 7
     {'alphanumeric': 335, 'binary': 230},  # Version 9
     {'alphanumeric': 535, 'binary': 367},  # Version 12
 ]
@@ -58,6 +61,7 @@ class ShowQRPage(Page):
 
         self.qr_encoder = None
         self.prev_card_header = None
+        self.max_part_len = None
         self.prev_part = None
         self.prev_global_nav_keys = None
         self.timer = None
@@ -241,11 +245,17 @@ class ShowQRPage(Page):
                     self.curr_fragment_len = _VERSIONS[self.qr_size_idx]['binary']
 
                 self.qr_encoder.encode(self.qr_data, max_fragment_len=self.curr_fragment_len)
+                self.max_part_len = None
                 self.qrcode.reset_sizing()
 
             part = self.qr_encoder.next_part()
             if part is None:
                 return
+
+            # Size the QR code for the longest part from the start, so it doesn't grow
+            # while it's being scanned.
+            if self.max_part_len is None:
+                self.max_part_len = self.qr_encoder.max_part_len(part)
 
             # URs are always alphanumeric, but they might be in lowercase.
             if self.qr_type == QRType.UR2:
@@ -260,4 +270,4 @@ class ShowQRPage(Page):
                 else:
                     data = part.encode('ascii')
                 # print('data={}'.format(data))
-                self.qrcode.update(data, self.qr_type)
+                self.qrcode.update(data, self.qr_type, self.max_part_len)
