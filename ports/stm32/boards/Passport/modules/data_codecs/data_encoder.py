@@ -18,3 +18,8 @@ class DataEncoder:
 
     def next_part(self):
         return None
+
+    def max_part_len(self, first_part):
+        """Returns the length of the longest part to expect, given the first one"""
+
+        return len(first_part)
