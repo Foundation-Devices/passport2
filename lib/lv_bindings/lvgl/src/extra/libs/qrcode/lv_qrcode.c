@@ -129,7 +129,8 @@ lv_res_t lv_qrcode_update(lv_obj_t * obj, const void * data, uint32_t data_len, 
     }
     qrcode->last_version = qr_version;
 
-    bool ok = qrcodegen_encodeText((const char*)data, data_len, qrcode->tmp,
+    uint8_t * scratch = (uint8_t *)qrcode->modules_buf + LV_QRCODE_CODE_SIZE(qrcode->max_version);
+    bool ok = qrcodegen_encodeText((const char*)data, data_len, scratch,
                                    qrcode->modules_buf, qrcodegen_Ecc_LOW,
                                    qr_version, qr_version,
                                    qrcodegen_Mask_AUTO, true);
