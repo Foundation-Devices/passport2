@@ -152,6 +152,9 @@ def test_nums_key_is_bip341_h():
     # Passport twice in one leaf.
     ('tr(@0/<0;1>/*,multi_a(2,@1/<0;1>/*,@1/<2;3>/*))', (NUMS, A), 1, PolicyParseError,
      'more than one Passport signature'),
+    # Another signer twice in one leaf.
+    ('tr(@0/<0;1>/*,multi_a(2,@1/<0;1>/*,@2/<0;1>/*,@2/<2;3>/*))', (NUMS, A, B), 1, PolicyParseError,
+     'more than one signature from the same key'),
     # One key's <M;N> steps overlap across leaves.
     ('tr(@0/<0;1>/*,{pk(@1/<0;1>/*),pk(@1/<1;2>/*)})', (NUMS, A), 1, PolicyTypeError,
      'overlap'),

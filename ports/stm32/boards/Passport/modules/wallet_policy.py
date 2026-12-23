@@ -76,15 +76,15 @@ def validate_backup_policy_records(records, expected_fingerprint, derive_node,
 
 
 def _max_key_uses_per_path(node, key_index):
-    """Count the most signatures one WSH spending path needs from a key.
+    """Count the most signatures one spending path of a Miniscript needs from a key.
 
     ``or_i`` runs one side. So do ``or_c`` and ``or_d``: their second side
     runs only once the first is dissatisfied, and the first must be
     dissatisfiable (type d), which takes no signature. ``andor(X, Y, Z)``
     runs X and Y, or Z the same way. Every other fragment adds up its
     children, which is conservative: a policy is rejected unless Passport
-    can prove that no spending path needs more than one signature from its
-    owned xpub.
+    can prove that no spending path needs more than one signature from the
+    key.
     """
     if node.kind in ('pk_k', 'pk_h'):
         return 1 if node.value.index == key_index else 0
@@ -507,16 +507,21 @@ class MiniscriptPolicy:
             # With no key path, a leaf must be able to spend, as one path of a P2WSH
             # policy must. No release registered a Taproot policy without this check.
             raise PolicyTypeError('No spending path of this policy can ever be satisfied')
-        if context == 'wsh':
-            uses = _max_key_uses_per_path(miniscript, owned[0])
-        else:
-            # The key path and each leaf are separate ways to spend.
-            uses = 1 if internal_key.index == owned[0] else 0
-            for leaf in leaves:
-                uses = max(uses, _max_key_uses_per_path(leaf, owned[0]))
-        if uses > 1:
-            raise PolicyParseError(
-                'A spending path cannot require more than one Passport signature')
+        # A Taproot policy's leaves are separate ways to spend, and so is its key path, which
+        # takes one signature.
+        scripts = (miniscript,) if context == 'wsh' else leaves
+        for index in expected:
+            if max(_max_key_uses_per_path(script, index) for script in scripts) <= 1:
+                continue
+            if index == owned[0]:
+                raise PolicyParseError(
+                    'A spending path cannot require more than one Passport signature')
+            # A key that signs twice in one path counts as two signers in the review, so
+            # fewer people could spend than it says. No release registered a Taproot policy
+            # without this check.
+            if registering or context == 'tr':
+                raise PolicyParseError(
+                    'A spending path cannot require more than one signature from the same key')
         if key_names is None:
             names = ('',) * len(parsed_keys)
         else:

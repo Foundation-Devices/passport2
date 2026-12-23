@@ -502,3 +502,49 @@ def test_single_key_time_delay_keeps_encoding_in_technical_details():
     assert 'This key must sign' in review
     assert 'All 1 keys' not in review
     assert 'older(4194305): 1 x 512 = 512 seconds' in '\n'.join(policy.format_details())
+
+
+REPEATED_KEY_WARNING = ('The same key appears more than once in a spending path, so fewer people may be '
+                        'needed to spend than this policy suggests.')
+
+
+@pytest.mark.parametrize('template,key_count,named', [
+    ('wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*))', 2, ('Family ## Vault - 6738 736D',)),
+    # In the recovery path only.
+    ('wsh(or_d(pk(@0/<0;1>/*),and_v(v:multi(2,@1/<0;1>/*,@1/<2;3>/*,@2/<0;1>/*),older(10))))', 3,
+     ('Family ## Vault - 6738 736D',)),
+    # A different key in each path.
+    ('wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*),'
+     'and_v(v:multi(2,@2/<0;1>/*,@2/<2;3>/*),older(10))))', 3,
+     ('Family ## Vault - 6738 736D', 'Bank - 6738 736E')),
+    # In a threshold that two of its three conditions meet.
+    ('wsh(thresh(2,pk(@0/<0;1>/*),s:pk(@1/<0;1>/*),s:pk(@1/<2;3>/*)))', 2, ('Family ## Vault - 6738 736D',)),
+])
+def test_review_warns_of_a_key_repeated_in_a_path(template, key_count, named):
+    # Only a P2WSH policy from an earlier release has one: registering it is refused.
+    policy = MiniscriptPolicy(
+        'Old # wallet', 'BTC', template, tuple(key_info(index) for index in range(key_count)), (0,),
+        ('', 'Family # Vault', 'Bank')[:key_count])
+    assert plain_review_pages(policy)[1] == '\n'.join((
+        'Warning', '', 'Old ## wallet', '', REPEATED_KEY_WARNING, '',
+        'Repeated key' if len(named) == 1 else 'Repeated keys') + named)
+
+
+@pytest.mark.parametrize('template,owned', [
+    ('wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*))', 0),
+    # Once in each of several paths, as in Liana's recovery wallets.
+    ('wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*),and_v(v:thresh(1,pkh(@0/<2;3>/*),'
+     'a:pkh(@1/<2;3>/*)),older(52596))))', 0),
+    ('wsh(or_d(pk(@0/<0;1>/*),or_i(and_v(v:pkh(@1/<0;1>/*),older(144)),'
+     'and_v(v:pkh(@1/<2;3>/*),after(840000)))))', 0),
+    # Registering the ones below is refused, but one signature from the key is enough, as
+    # the review says: either condition, either key, or either side of or_b.
+    ('wsh(and_v(v:pk(@0/<0;1>/*),thresh(1,pk(@1/<0;1>/*),s:pk(@1/<2;3>/*))))', 0),
+    ('wsh(thresh(1,pk(@0/<0;1>/*),s:pk(@1/<0;1>/*),s:pk(@1/<2;3>/*)))', 0),
+    ('wsh(and_v(v:pk(@0/<0;1>/*),multi(1,@1/<0;1>/*,@1/<2;3>/*)))', 0),
+    ('wsh(or_b(and_b(pk(@0/<0;1>/*),s:pk(@1/<0;1>/*)),s:pk(@0/<2;3>/*)))', 1),
+])
+def test_review_does_not_warn_of_a_key_once_in_each_path(template, owned):
+    policy = MiniscriptPolicy('Recovery', 'BTC', template, (key_info(0), key_info(1)), (owned,))
+    assert policy_display.format_repeated_key_warning(policy) is None
+    assert REPEATED_KEY_WARNING not in '\n'.join(plain_review_pages(policy))

@@ -346,3 +346,65 @@ def test_policy_name_prompt_preserves_prefill_editing_and_cancel(monkeypatch, na
         assert flow.policy.name == response
         assert flow.policy.policy_id == policy.policy_id
         assert states == ['signers' if external_keys else 'overview']
+
+
+def policies_from_an_earlier_release():
+    # Name, template, and whether one person may count as two signers.
+    signer = KEY_INFO.replace(KEY_INFO[-1], '1')
+    return [(MiniscriptPolicy(name, 'BTC', template, (KEY_INFO, signer), (0,)), warned) for name, template, warned in (
+        ('2 of 3', 'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*))', True),
+        ('1 of 3', 'wsh(thresh(1,pk(@0/<0;1>/*),s:pk(@1/<0;1>/*),s:pk(@1/<2;3>/*)))', False),
+        ('2 of 2', 'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*))', False))]
+
+
+def test_view_details_warns_of_a_repeated_key(monkeypatch):
+    shown = []
+
+    class Series:
+        def __init__(self, page_type, args):
+            shown.append([arg['text'] for arg in args])
+
+        async def run(self):
+            return False
+
+    monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(SeriesOfPagesFlow=Series))
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(ErrorPage=object, LongTextPage=object))
+    show_overview = flow_method('wallet_policy_flow.py', 'ViewWalletPolicyFlow', 'show_overview')
+    for policy, warned in policies_from_an_earlier_release():
+        asyncio.run(show_overview(SimpleNamespace(policy=policy, set_result=lambda result: None)))
+        pages = shown.pop()
+        assert ['The same key appears more than once' in page for page in pages] == \
+            [warned and position == 1 for position in range(len(pages))], policy.name
+
+
+def test_restore_warns_of_each_policy_with_a_repeated_key(monkeypatch):
+    # What do_restore() runs once the settings are restored.
+    import policy_display
+    import wallet_policy
+    policies = policies_from_an_earlier_release()
+    shown = []
+
+    class LongTextPage:
+        def __init__(self, **kwargs):
+            self.text = kwargs['text']
+
+        async def show(self):
+            shown.append(self.text)
+
+    settings = object()
+
+    class Registry:
+        def __init__(self, given):
+            assert given is settings
+
+        def iter_policies(self):
+            return iter([policy for policy, _ in policies])
+
+    monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=settings))
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=LongTextPage))
+    monkeypatch.setattr(wallet_policy, 'WalletPolicyRegistry', Registry)
+    warn = flow_method('restore_backup_flow.py', 'RestoreBackupFlow', 'warn_of_repeated_keys')
+    warn.__globals__['microns'] = SimpleNamespace(Checkmark=None)
+    asyncio.run(warn(None))
+    assert shown == [policy_display.format_repeated_key_warning(policy) for policy, warned in policies if warned]
+    assert len(shown) == 1 and '2 of 3' in shown[0]
