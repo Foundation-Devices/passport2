@@ -114,10 +114,10 @@ class QRCode(View):
     def reset_sizing(self):
         self.lvgl_root.reset_last_version()
 
-    def get_version_for_data(self, encoded_data, qr_type):
+    def get_version_for_data(self, encoded_data, qr_type, max_len=0):
         from data_codecs.qr_type import QRType
 
-        enc_len = len(encoded_data)
+        enc_len = max(len(encoded_data), max_len)
         if qr_type in [QRType.COMPACT_SEED_QR, QRType.SEED_QR]:
             capacity_by_version = numeric_capacity_by_version
         else:
@@ -125,15 +125,16 @@ class QRCode(View):
         for i in range(1, mem.MAX_QR_VERSION + 1):
             if capacity_by_version[i] >= enc_len:
                 return i
-        raise QRCodeException("Cannot fit {} in a QR code ({} bytes)".format(encoded_data, len(encoded_data)))
+        raise QRCodeException("Cannot fit {} in a QR code ({} bytes)".format(encoded_data, enc_len))
 
-    def update(self, encoded_data, qr_type):
+    def update(self, encoded_data, qr_type, max_len=0):
+        # max_len is the length of the longest data to come, when it's one of several.
         if self.res is None:
             self.configure_canvas_buffer()
             if self.res is None:
                 return
 
-        min_version = self.get_version_for_data(encoded_data, qr_type)
+        min_version = self.get_version_for_data(encoded_data, qr_type, max_len)
 
         last_version = self.lvgl_root.get_last_version()
 

@@ -58,6 +58,7 @@ class ShowQRPage(Page):
 
         self.qr_encoder = None
         self.prev_card_header = None
+        self.max_part_len = None
         self.prev_part = None
         self.prev_global_nav_keys = None
         self.timer = None
@@ -241,11 +242,17 @@ class ShowQRPage(Page):
                     self.curr_fragment_len = _VERSIONS[self.qr_size_idx]['binary']
 
                 self.qr_encoder.encode(self.qr_data, max_fragment_len=self.curr_fragment_len)
+                self.max_part_len = None
                 self.qrcode.reset_sizing()
 
             part = self.qr_encoder.next_part()
             if part is None:
                 return
+
+            # Size the QR code for the longest part from the start, so it doesn't grow
+            # while it's being scanned.
+            if self.max_part_len is None:
+                self.max_part_len = self.qr_encoder.max_part_len(part)
 
             # URs are always alphanumeric, but they might be in lowercase.
             if self.qr_type == QRType.UR2:
@@ -260,4 +267,4 @@ class ShowQRPage(Page):
                 else:
                     data = part.encode('ascii')
                 # print('data={}'.format(data))
-                self.qrcode.update(data, self.qr_type)
+                self.qrcode.update(data, self.qr_type, self.max_part_len)
