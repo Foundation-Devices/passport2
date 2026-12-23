@@ -6,9 +6,9 @@
 
 import lvgl as lv
 from styles import Stylize
-from styles.colors import SCROLLBAR_BG_COLOR
+from styles.colors import NORMAL_TEXT, SCROLLBAR_BG_COLOR
 from pages import Page
-from views import MenuItem
+from views import Label, MenuItem
 import common
 import microns
 import passport
@@ -24,7 +24,8 @@ class MenuPage(Page):
                  statusbar=None,
                  left_micron=None,
                  right_micron=None,
-                 item_vertical_padding=None):
+                 item_vertical_padding=None,
+                 text=None):
         super().__init__(card_header=card_header,
                          statusbar=statusbar,
                          left_micron=left_micron,
@@ -37,6 +38,15 @@ class MenuPage(Page):
         self.is_top_level = is_top_level
         self.context = context
         self.item_vertical_padding = item_vertical_padding
+
+        # Text above the items, if any
+        self.text_view = None
+        if text is not None:
+            self.text_view = Label(text=text, color=NORMAL_TEXT)
+            self.text_view.set_width(lv.pct(100))
+            with Stylize(self.text_view) as default:
+                default.text_align(lv.TEXT_ALIGN.CENTER)
+                default.pad(top=12, bottom=12)
 
         with Stylize(self) as default:
             default.flex_fill()
@@ -74,7 +84,10 @@ class MenuPage(Page):
             is_visible = item_desc.get('is_visible')
             if is_visible is None or (callable(is_visible) and is_visible()):
                 self.visible_items.append(item)
-        self.set_children(self.visible_items)
+        if self.text_view is None:
+            self.set_children(self.visible_items)
+        else:
+            self.set_children([self.text_view] + self.visible_items)
 
         super().mount(lvgl_parent)
 

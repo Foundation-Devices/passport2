@@ -138,6 +138,7 @@ DEVICE_SETTINGS = [
     'device_name',
     'security_words',
     'signing_overview',
+    'backup_privacy',
     'pin_prefix_hash',
     'update',
     'firmware_title',

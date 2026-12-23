@@ -14,7 +14,8 @@ class MenuFlow(Flow):
     latest_menu = None
 
     def __init__(self, menu, initial_selected_index=0, is_top_level=None, context=None,
-                 card_header=None, statusbar=None, dynamic=None, item_vertical_padding=None):
+                 card_header=None, statusbar=None, dynamic=None, item_vertical_padding=None,
+                 text=None):
         self.menu = menu
 
         super().__init__(initial_state=self.show_menu, name='MenuFlow')
@@ -27,6 +28,7 @@ class MenuFlow(Flow):
         self.dynamic = dynamic
         MenuFlow.latest_menu = self
         self.item_vertical_padding = item_vertical_padding
+        self.text = text
 
     async def show_menu(self):
         from common import ui
@@ -53,7 +55,8 @@ class MenuFlow(Flow):
             right_micron=microns.Checkmark,
             is_top_level=self.is_top_level,
             context=self.context,
-            item_vertical_padding=self.item_vertical_padding
+            item_vertical_padding=self.item_vertical_padding,
+            text=self.text
         ).show()
         if result is None:
             if ui.is_top_level():

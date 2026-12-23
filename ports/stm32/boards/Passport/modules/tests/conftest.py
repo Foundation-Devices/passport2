@@ -7,6 +7,12 @@
 
 def pytest_addoption(parser):
     parser.addoption("--simulatordir", action="store", default="Simulator root directory")
+    parser.addoption("--screen", choices=("color", "mono"), default="color",
+                     help="The screen the simulator was built for")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "both_screens: checks a layout that differs between color and mono")
 
 
 def pytest_generate_tests(metafunc):
