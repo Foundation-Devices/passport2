@@ -24,6 +24,9 @@ class Keypad:
     def set_active_page(self, page):
         pass
 
+    def held_key(self):
+        return 0
+
 
 def coords(view):
     area = lv.area_t()

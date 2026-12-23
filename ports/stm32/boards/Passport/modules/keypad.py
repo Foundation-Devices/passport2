@@ -164,3 +164,6 @@ class Keypad:
 
     def set_key_repeat(self, key, repeat):
         self.keypad.set_key_repeat(key, repeat)
+
+    def held_key(self):
+        return self.keypad.held_key()

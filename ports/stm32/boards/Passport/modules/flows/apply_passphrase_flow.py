@@ -50,9 +50,11 @@ Passport will clear your passphrase upon shutdown.'''
         from pages import TextInputPage
         from constants import MAX_PASSPHRASE_LENGTH
 
+        # No digit for a held key: an accidental hold would change the passphrase, and open another wallet
         passphrase = await TextInputPage(card_header={'title': 'Enter Passphrase'},
                                          initial_text=self.passphrase or '',
-                                         max_length=MAX_PASSPHRASE_LENGTH).show()
+                                         max_length=MAX_PASSPHRASE_LENGTH,
+                                         hold_digits=False).show()
 
         # Exit text input, means we want to go back, and no need to prompt for reverting to no passphrase
         if passphrase is None or (len(passphrase) == 0 and passphrase == self.prev_passphrase):
