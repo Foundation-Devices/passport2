@@ -135,6 +135,18 @@ class RestoreBackupFlow(Flow):
         else:
             self.back()
 
+    async def warn_of_repeated_keys(self):
+        from common import settings
+        from pages import LongTextPage
+        from policy_display import format_repeated_key_warning
+        from wallet_policy import WalletPolicyRegistry
+
+        for policy in WalletPolicyRegistry(settings).iter_policies():
+            warning = format_repeated_key_warning(policy)
+            if warning is not None:
+                await LongTextPage(card_header={'title': 'Wallet policy'}, text=warning, centered=True,
+                                   left_micron=None, right_micron=microns.Checkmark).show()
+
     async def do_restore(self):
         from tasks.restore_backup_task import restore_backup_task, apply_temporary_seed_from_backup_task
         from utils import start_task
@@ -160,6 +172,7 @@ class RestoreBackupFlow(Flow):
 
             (new_backup_code, error_2) = await spinner_task('Restoring Backup', get_backup_code_task)
             await SuccessPage(text='Restore Complete!').show()
+            await self.warn_of_repeated_keys()
             self.set_result(True)
 
             if self.full_backup:

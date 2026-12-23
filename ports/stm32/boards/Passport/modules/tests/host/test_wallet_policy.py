@@ -290,6 +290,43 @@ def test_policy_rejects_a_path_needing_two_passport_signatures(template):
 
 
 @pytest.mark.parametrize('template', [
+    # Shown as 2 of 3, but the holder of @1 alone could spend.
+    'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*))',
+    'wsh(thresh(2,pk(@0/<0;1>/*),s:pk(@1/<0;1>/*),s:pk(@1/<2;3>/*)))',
+    # In a recovery path only.
+    'wsh(or_d(pk(@0/<0;1>/*),and_v(v:multi(2,@1/<0;1>/*,@1/<2;3>/*,@2/<0;1>/*),older(10))))',
+    # Beside Passport, which must always sign.
+    'wsh(and_v(v:pk(@0/<0;1>/*),multi(2,@1/<0;1>/*,@1/<2;3>/*)))',
+])
+def test_registration_rejects_a_path_needing_two_signatures_from_a_cosigner(template):
+    keys = _policy_keys(template)
+    with pytest.raises(PolicyParseError, match='more than one signature from the same key'):
+        MiniscriptPolicy('Repeated', 'BTC', template, keys, (0,), registering=True)
+    # One registered before the check still loads, and is restored from backups.
+    record = MiniscriptPolicy('Repeated', 'BTC', template, keys, (0,)).serialize()
+    assert MiniscriptPolicy.deserialize(record).template == template
+
+
+@pytest.mark.parametrize('transport', ('json', 'descriptor'))
+def test_repeated_cosigner_is_refused_at_import_but_restored_from_a_backup(transport):
+    # As 2.4.0 registered it, and wrote it in its backups.
+    policy = MiniscriptPolicy(
+        'Repeated', 'BTC', 'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*))',
+        (KEY_INFO, RECOVERY_KEY_INFO), (0,))
+    record = json.loads(json.dumps(policy.serialize()))
+
+    data = encode_policy_transport(policy) if transport == 'json' else policy.full_descriptor()
+    with pytest.raises(PolicyParseError, match='more than one signature from the same key'):
+        decode_policy_transport(
+            data, DerivationChain(),
+            int.from_bytes(bytes.fromhex('6738736c'), 'little'),
+            lambda path: OwnedNode(XPUB))
+
+    assert validate_backup_policy_records(
+        [record], '6738736c', lambda path: OwnedNode(XPUB), lambda network: DerivationChain()) == [record]
+
+
+@pytest.mark.parametrize('template', [
     # Liana's recovery template: the second side of or_d runs only once the first
     # is dissatisfied, which takes no signature.
     'wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:thresh(1,pkh(@0/<2;3>/*),'
@@ -298,9 +335,13 @@ def test_policy_rejects_a_path_needing_two_passport_signatures(template):
     # andor(X, Y, Z) runs Z without Y.
     'wsh(andor(pk(@0/<0;1>/*),older(144),pk(@0/<2;3>/*)))',
     'wsh(or_i(and_v(v:pkh(@0/<2;3>/*),older(52596)),pk(@0/<0;1>/*)))',
+    # Another signer in two paths, beside Passport.
+    'wsh(or_d(pk(@0/<0;1>/*),or_i(and_v(v:pkh(@1/<0;1>/*),older(144)),'
+    'and_v(v:pkh(@1/<2;3>/*),after(840000)))))',
 ])
-def test_policy_accepts_passport_key_once_in_each_path(template):
-    policy = MiniscriptPolicy('Recovery', 'BTC', template, _policy_keys(template), (0,))
+def test_policy_accepts_a_key_once_in_each_path(template):
+    policy = MiniscriptPolicy('Recovery', 'BTC', template, _policy_keys(template), (0,),
+                              registering=True)
     assert policy.owned_key_indexes == (0,)
 
 

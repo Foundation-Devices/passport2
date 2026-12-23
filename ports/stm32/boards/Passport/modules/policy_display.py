@@ -650,6 +650,34 @@ def _generic_path_page(policy, path):
     return '\n'.join(lines)
 
 
+def _repeated_keys(policy):
+    """Return the keys one spending path can need more than one signature from.
+
+    A new registration refuses them, but a P2WSH policy from an earlier release may
+    have one. Each path is checked by itself, as the review shows it.
+    """
+    from wallet_policy import max_key_uses_per_path
+    paths = policy_paths(policy)
+    return [index for index in range(len(policy.keys))
+            if any(max_key_uses_per_path(path['node'], index) > 1 for path in paths)]
+
+
+def format_repeated_key_warning(policy):
+    """Return the page that warns of a key repeated in a spending path, or None."""
+    repeated = _repeated_keys(policy)
+    if not repeated:
+        return None
+    return (
+        '{}\n\n'
+        '{}\n\n'
+        'The same key appears more than once in a spending path, so fewer people may be '
+        'needed to spend than this policy suggests.\n\n'
+        '{}\n{}'
+    ).format(_highlight('Warning'), _escape(policy.name),
+             _highlight('Repeated key' if len(repeated) == 1 else 'Repeated keys'),
+             '\n'.join(_key_line(policy, index) for index in repeated))
+
+
 def format_review_pages(policy):
     paths = policy_paths(policy)
     simple = _classify_simple_inheritance(policy, paths)
@@ -662,6 +690,9 @@ def format_review_pages(policy):
              'way to spend' if len(paths) == 1 else 'ways to spend')
 
     pages = [overview]
+    warning = format_repeated_key_warning(policy)
+    if warning is not None:
+        pages.append(warning)
     if simple:
         pages.extend(_simple_path_pages(policy, simple))
     else:

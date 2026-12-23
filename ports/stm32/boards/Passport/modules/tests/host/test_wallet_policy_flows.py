@@ -346,3 +346,40 @@ def test_policy_name_prompt_preserves_prefill_editing_and_cancel(monkeypatch, na
         assert flow.policy.name == response
         assert flow.policy.policy_id == policy.policy_id
         assert states == ['signers' if external_keys else 'overview']
+
+
+def test_restore_warns_of_each_policy_with_a_repeated_key(monkeypatch):
+    # What do_restore() runs once the settings are restored.
+    import policy_display
+    import wallet_policy
+    signer = KEY_INFO.replace(KEY_INFO[-1], '1')
+    affected, usual = (
+        MiniscriptPolicy(name, 'BTC', template, (KEY_INFO, signer), (0,))
+        for name, template in (('Old', 'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*,@1/<2;3>/*))'),
+                               ('Usual', 'wsh(multi(2,@0/<0;1>/*,@1/<0;1>/*))')))
+    shown = []
+
+    class LongTextPage:
+        def __init__(self, **kwargs):
+            self.text = kwargs['text']
+
+        async def show(self):
+            shown.append(self.text)
+
+    settings = object()
+
+    class Registry:
+        def __init__(self, given):
+            assert given is settings
+
+        def iter_policies(self):
+            return iter((usual, affected))
+
+    monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=settings))
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=LongTextPage))
+    monkeypatch.setattr(wallet_policy, 'WalletPolicyRegistry', Registry)
+    warn = flow_method('restore_backup_flow.py', 'RestoreBackupFlow', 'warn_of_repeated_keys')
+    warn.__globals__['microns'] = SimpleNamespace(Checkmark=None)
+    asyncio.run(warn(None))
+    assert shown == [policy_display.format_repeated_key_warning(affected)]
+    assert 'Old' in shown[0]
