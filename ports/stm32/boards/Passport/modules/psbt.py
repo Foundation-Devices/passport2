@@ -1465,7 +1465,8 @@ class psbtInputProxy(psbtProxy):
         # Returns (addr_type, addr, addr_is_segwit, redeem_script, scriptSig,
         # scriptCode, flags), where flags holds _F_SEGWIT, _F_MULTISIG and _F_P2SH.
         addr_type, addr, addr_is_segwit = utxo.get_address()
-        flags = _F_SEGWIT if addr_is_segwit or self.witness_utxo else 0
+        # The scripts decide, never which field gave the UTXO.
+        flags = _F_SEGWIT if addr_is_segwit else 0
         redeem_script = None
 
         if addr_type == 'p2sh':
@@ -1508,6 +1509,12 @@ class psbtInputProxy(psbtProxy):
         else:
             # p2pkh, p2pk and p2tr: get_address() rejects every other script
             script_sig = utxo.scriptPubKey
+
+        if self.witness_utxo and not flags & _F_SEGWIT:
+            # A witness UTXO is only for SegWit outputs (BIP-174). A legacy signature
+            # commits to no amount, so only the previous transaction can prove this
+            # one's, and a SegWit signature for it would be invalid.
+            raise FatalPSBTIssue('Input #%d is described as SegWit, but its UTXO is not' % my_idx)
 
         script_code = None
         if flags & _F_SEGWIT:
