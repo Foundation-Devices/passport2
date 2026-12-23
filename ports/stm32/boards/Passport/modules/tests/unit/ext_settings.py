@@ -161,6 +161,21 @@ temp.enter_temporary_mode()
 temp.exit_temporary_mode()
 assert temp.get('temporary_seed') is None
 
+# A temporary seed starts with the units and network in use, and its changes to them
+# don't reach the main seed's.
+temp = ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE)
+temp.set('units', 'sats')
+temp.set_volatile('chain', 'TBTC')
+temp.enter_temporary_mode()
+assert temp.get('units') == 'sats' and temp.get('chain') == 'TBTC'
+temp.set('units', 'btc')
+temp.set_volatile('chain', 'BTC')
+# Loading a seed over a temporary one keeps the units and network in use.
+temp.enter_temporary_mode()
+assert temp.get('units') == 'btc' and temp.get('chain') == 'BTC'
+temp.exit_temporary_mode()
+assert temp.get('units') == 'sats' and temp.get('chain') == 'TBTC'
+
 
 # What the driver raises when its redundant reads never agree.
 try:

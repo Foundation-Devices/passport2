@@ -166,7 +166,8 @@ try:
         assert settings.get('words') == (mode == 'words')
         # The flow tells the user when the backup holds the seed already on Passport.
         assert (settings.get('xfp') == settings.current.get('xfp')) == (secret == main_secret)
-        assert settings.get('units') is None and settings.get('multisig') is None
+        # Of the main seed's settings, only the units and network carry over.
+        assert settings.get('units') == 'btc' and settings.get('multisig') is None
         assert_main_unchanged()
 
         # Afterwards it still signs and shows its words: nothing wiped the secret the
@@ -197,7 +198,7 @@ try:
         settings.enter_temporary_mode()
         assert apply(password) == [error]
         assert settings.temporary_overrides == {}
-        assert settings.temporary_settings == settings.default_values()
+        assert settings.temporary_settings == dict(settings.default_values(), units='btc')
         assert_main_unchanged()
         settings.exit_temporary_mode()
 finally:
