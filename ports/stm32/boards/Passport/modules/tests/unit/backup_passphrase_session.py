@@ -3,7 +3,8 @@
 #
 # A backup holds the seed without its passphrase, so a backup made during a
 # passphrase session keeps the base wallet's multisig wallets and wallet policies,
-# and none of the passphrase wallet's.
+# and none of the passphrase wallet's. It keeps every wallet's accounts and derived
+# keys, unless Backup Privacy is on: then it keeps only the base wallet's.
 
 import chains
 import common
@@ -71,6 +72,32 @@ def value(text, key):
     return None
 
 
+def details(xfp, name):
+    # What Passport saves for one wallet as it's used.
+    return ({'name': name, 'acct_num': 1, 'xfp': xfp},
+            {'name': name + ' key', 'index': 0, 'tn': 0, 'xfp': xfp, 'hidden': False},
+            '0.%d.1/8' % xfp,
+            'ext.casa.enabled.' + xfp2str(xfp))
+
+
+def check_details(text, kept, left_out):
+    # Every record of the wallets in kept, and nothing that names one in left_out.
+    assert value(text, 'setting.accounts') == [LEGACY_ACCOUNT] + [item[0] for item in kept]
+    assert value(text, 'setting.derived_keys') == [item[1] for item in kept]
+    addrs = {'84_0': 3, '0.%s.0/8' % xfp2str(BASE.my_fingerprint()): 4}
+    addrs.update({item[2]: 5 for item in kept})
+    assert value(text, 'setting.next_addrs') == addrs
+    for item in kept:
+        assert value(text, 'setting.' + item[3]) is True
+    for item in left_out:
+        assert value(text, 'setting.' + item[3]) is None
+        xfp = item[0]['xfp']
+        assert item[0]['name'] not in text and str(xfp) not in text and xfp2str(xfp) not in text
+
+
+# Saved before accounts named their wallet.
+LEGACY_ACCOUNT = {'name': 'Old', 'acct_num': 2}
+
 originals = (common.settings, common.pa, common.system)
 try:
     common.pa = Seed()
@@ -84,6 +111,15 @@ try:
     registry.save(policy('Base policy', BASE))
     registry.save(policy('Hidden policy', HIDDEN))
 
+    base = details(BASE.my_fingerprint(), 'Everyday')
+    hidden = details(HIDDEN.my_fingerprint(), 'Vacation')
+    settings.set('accounts', [LEGACY_ACCOUNT, base[0], hidden[0]])
+    settings.set('derived_keys', [base[1], hidden[1]])
+    settings.set('next_addrs', {'84_0': 3, '0.%s.0/8' % xfp2str(BASE.my_fingerprint()): 4,
+                                base[2]: 5, hidden[2]: 5})
+    settings.set(base[3], True)
+    settings.set(hidden[3], True)
+
     stash.set_passphrase(PASSPHRASE)
     with stash.SensitiveValues() as sv:
         sv.capture_xpub()
@@ -93,6 +129,24 @@ try:
     assert value(text, 'xfp') == xfp2str(BASE.my_fingerprint())
     assert [record[0] for record in value(text, 'setting.multisig')] == ['Base']
     assert [record['n'] for record in value(text, 'setting.wallet_policies')] == ['Base policy']
+    check_details(text, [base, hidden], [])
+
+    # The setting, during the passphrase session and after it.
+    settings.set('backup_privacy', True)
+    before = {key: ujson.dumps(val) for key, val in settings.current.items()}
+    text = export.render_backup_contents()
+    check_details(text, [base], [hidden])
+    # Only the backup leaves them out.
+    assert {key: ujson.dumps(val) for key, val in settings.current.items()} == before
+
+    stash.set_passphrase('')
+    with stash.SensitiveValues() as sv:
+        sv.capture_xpub()
+    assert settings.get('xfp') == BASE.my_fingerprint()
+    check_details(export.render_backup_contents(), [base], [hidden])
+
+    settings.set('backup_privacy', False)
+    check_details(export.render_backup_contents(), [base, hidden], [])
 finally:
     common.settings, common.pa, common.system = originals
 

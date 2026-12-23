@@ -16,6 +16,13 @@ def test(exec_file):
     return doit
 
 
+@pytest.mark.both_screens
+def test_screen(exec_file, request):
+    # The simulator keeps the screen it was last built for until `just simulator/clean`.
+    screen = exec_file('unit/screen.py').decode()
+    assert screen == request.config.getoption('screen')
+
+
 def test_error_codes(test):
     assert test('error_codes.py') == b'OK'
 
@@ -269,6 +276,7 @@ def test_transaction_review(test):
     assert test('transaction_review.py') == b'OK'
 
 
+@pytest.mark.both_screens
 @pytest.mark.parametrize('case', ('model', 'page', 'flow'))
 def test_signing_overview(test, case):
     assert test('signing_overview.py', CASE=case) == b'OK'
@@ -299,6 +307,7 @@ def test_account_names(test):
     assert test('account_names.py') == b'OK'
 
 
+@pytest.mark.both_screens
 def test_address_layout(test):
     assert test('address_layout.py') == b'OK'
 
@@ -355,10 +364,12 @@ def test_long_text_page_layout(test):
     assert test('long_text_page_layout.py') == b'OK'
 
 
+@pytest.mark.both_screens
 def test_chooser_page_margins(test):
     assert test('chooser_page_margins.py') == b'OK'
 
 
+@pytest.mark.both_screens
 def test_chooser_page_scroll(test):
     assert test('chooser_page_scroll.py') == b'OK'
 
@@ -509,6 +520,15 @@ def test_backup_passphrase_session(test):
 
 def test_passphrase_units_network(test):
     assert test('passphrase_units_network.py') == b'OK'
+
+
+def test_backup_privacy_restore(test):
+    assert test('backup_privacy_restore.py') == b'OK'
+
+
+@pytest.mark.both_screens
+def test_backup_privacy_page(test):
+    assert test('backup_privacy_page.py') == b'OK'
 
 
 def test_bip322(test):

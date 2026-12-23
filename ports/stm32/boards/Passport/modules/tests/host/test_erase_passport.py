@@ -30,6 +30,7 @@ WALLET_SETTINGS = {
     'next_addrs': {'0': 5},
     'derived_keys': [{'name': 'qa12'}],
     'device_name': 'Vault',
+    'backup_privacy': True,
     'setup_flow': {'state': 1},
 }
 

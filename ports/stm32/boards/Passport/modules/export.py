@@ -32,6 +32,31 @@ def ms_has_master_xfp(xpubs, master_xfp):
     return False
 
 
+def without_passphrase_details(key, value, xfp):
+    """Leave out of a setting what names a passphrase wallet: any wallet but the backup's own, xfp.
+
+    Returns None if the whole setting belongs to one. Records from before 2.3.0 may name no
+    wallet, and are kept.
+    """
+    if key in ('accounts', 'derived_keys'):
+        return [record for record in value if record.get('xfp') in (None, xfp)]
+
+    if key == 'next_addrs':
+        # Keys are "<coin type>.<xfp>.<account>/<address type>", where the xfp is a number, or
+        # hex if main_flow.py added it to an older key.
+        own = (str(xfp), xfp2str(xfp))
+        return {addr: index for addr, index in value.items()
+                if '.' not in addr or addr.split('.')[1] in own}
+
+    if key.startswith('ext.'):
+        # "ext.<name>.<property>.<xfp>"
+        parts = key.split('.')
+        if len(parts) > 3 and parts[3] != xfp2str(xfp):
+            return None
+
+    return value
+
+
 def render_backup_contents():
     # simple text format:
     #   key = value
@@ -83,8 +108,9 @@ def render_backup_contents():
 
     COMMENT('User Preferences:')
 
-    # user preferences - sort so that accounts is processed before multisig
-    multisig_ids = []
+    # Settings > Advanced > Backup Privacy
+    exclude_details = settings.get('backup_privacy', False)
+
     settings_dict = None
     if settings.temporary_mode:
         settings_dict = settings.temporary_settings
@@ -99,14 +125,11 @@ def render_backup_contents():
         if k == 'xfp':
             continue         # redundant, and wrong if bip39pw
 
-        # if k == 'accounts':
-        #     # Filter out accounts that have a passphrase
-        #     print('Filtering out accounts that have a bip39_hash')
-        #     v = list(filter(lambda acct: acct.get('bip39_hash', '') == '', v))
-        #     multisig_ids = [acct.get('multisig_id', None) for acct in v]
-        #     multisig_ids = list(filter(lambda ms: ms != None, multisig_ids))  # Don't include None entries
-        #     print('multisig_ids={}'.format(multisig_ids))
-        #
+        if exclude_details:
+            v = without_passphrase_details(k, v, xfp)
+            if v is None:
+                continue
+
         # Only registrations whose MAC matches: a restore adds the MAC again, so it
         # mustn't approve one that was changed or never checked.
         if k == 'multisig':
