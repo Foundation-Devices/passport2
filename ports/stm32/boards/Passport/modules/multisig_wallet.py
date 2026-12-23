@@ -353,16 +353,16 @@ class MultisigWallet:
         return fields
 
     @classmethod
-    def iter_wallets(cls, M=None, N=None, not_idx=None, addr_fmt=None):
+    def iter_wallets(cls, M=None, N=None, not_idx=None, addr_fmt=None, chain_type=None):
         # yield MS wallets we know about, that match at least right M,N if known,
         # and whose MAC matches (see registration_mac.py)
         from registration_mac import VERIFIED
-        for ms, state in cls.list_states(M, N, not_idx, addr_fmt):
+        for ms, state in cls.list_states(M, N, not_idx, addr_fmt, chain_type):
             if state == VERIFIED:
                 yield ms
 
     @classmethod
-    def list_states(cls, M=None, N=None, not_idx=None, addr_fmt=None):
+    def list_states(cls, M=None, N=None, not_idx=None, addr_fmt=None, chain_type=None):
         # Each matching wallet with its registration_mac state, used or not.
         # - this is only place we should be searching this list, please!!
         from common import settings
@@ -390,6 +390,9 @@ class MultisigWallet:
                     if af != addr_fmt:
                         continue
 
+                if chain_type is not None and rec[3].get('ch', 'BTC') != chain_type:
+                    continue
+
                 ms = cls.deserialize(rec, idx)
                 found.append((ms, key.state(ms)))
 
@@ -400,19 +403,19 @@ class MultisigWallet:
         return list(self.xfp_paths.values())
 
     @classmethod
-    def find_match(cls, M, N, xfp_paths, addr_fmt=None):
+    def find_match(cls, M, N, xfp_paths, addr_fmt=None, chain_type=None):
         # Find index of matching wallet
         # - xfp_paths is list of lists: [xfp, *path] like in psbt files
         # - M and N must be known
         # - returns instance, or None if not found
-        for rv in cls.iter_wallets(M, N, addr_fmt=addr_fmt):
+        for rv in cls.iter_wallets(M, N, addr_fmt=addr_fmt, chain_type=chain_type):
             if rv.matching_subpaths(xfp_paths):
                 return rv
 
         return None
 
     @classmethod
-    def find_candidates(cls, xfp_paths, addr_fmt=None, M=None):
+    def find_candidates(cls, xfp_paths, addr_fmt=None, M=None, chain_type=None):
         # Return a list of matching wallets for various M values.
         # - xpfs_paths hsould already be sorted
         # - returns set of matches, of any M value
@@ -422,7 +425,7 @@ class MultisigWallet:
         N = len(xfp_paths)
 
         matches = []
-        for rv in cls.iter_wallets(M=M, N=N, addr_fmt=addr_fmt):
+        for rv in cls.iter_wallets(M=M, N=N, addr_fmt=addr_fmt, chain_type=chain_type):
             if rv.matching_subpaths(xfp_paths):
                 matches.append(rv)
 
