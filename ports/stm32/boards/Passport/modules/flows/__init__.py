@@ -56,6 +56,7 @@ from .rename_device_flow import *
 from .rename_multisig_flow import *
 from .reset_pin_flow import *
 from .restore_backup_flow import *
+from .restore_passphrase_flow import *
 from .restore_seed_flow import *
 from .scv_flow import *
 from .set_chain_flow import *

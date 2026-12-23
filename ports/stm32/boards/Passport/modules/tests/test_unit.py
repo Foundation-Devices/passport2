@@ -87,6 +87,10 @@ def test_passphrase_length(test):
     assert test('passphrase_length.py') == b'OK'
 
 
+def test_saved_passphrases_flow(test):
+    assert test('saved_passphrases_flow.py') == b'OK'
+
+
 def test_t9_space(test):
     assert test('t9_space.py') == b'OK'
 

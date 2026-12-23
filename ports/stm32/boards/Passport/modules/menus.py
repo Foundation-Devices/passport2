@@ -142,7 +142,7 @@ def postmix_menu():
 
 def plus_menu():
     from utils import is_passphrase_active, has_permanent_seed
-    from flows import NewAccountFlow, ApplyPassphraseFlow, TemporarySeedFlow
+    from flows import NewAccountFlow, ApplyPassphraseFlow, RestorePassphraseFlow, TemporarySeedFlow
 
     return [
         {'icon': 'ICON_ADD_ACCOUNT', 'label': 'New Account', 'flow': NewAccountFlow},
@@ -152,6 +152,8 @@ def plus_menu():
          'args': {'passphrase': ''}, 'statusbar': {'title': 'PASSPHRASE'}, 'is_visible': is_passphrase_active},
         {'icon': 'ICON_PASSPHRASE', 'label': 'Change Passphrase', 'flow': ApplyPassphraseFlow,
          'statusbar': {'title': 'PASSPHRASE'}, 'is_visible': is_passphrase_active},
+        {'icon': 'ICON_PASSPHRASE', 'label': 'Load Passphrase', 'flow': RestorePassphraseFlow,
+         'statusbar': {'title': 'PASSPHRASE'}},
         {'icon': 'ICON_HOURGLASS', 'label': 'Temporary Seed', 'flow': TemporarySeedFlow,
          'statusbar': {'title': 'TEMPORARY SEED'}, 'is_visible': lambda: not has_temporary_seed()},
         {'icon': 'ICON_HOURGLASS', 'label': 'Clear Temporary Seed', 'flow': TemporarySeedFlow,
