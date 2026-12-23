@@ -1689,12 +1689,14 @@ class psbtInputProxy(psbtProxy):
         return bool(self.part_sig) and all(
             pubkey in self.subpaths and self.subpaths[pubkey][0] in mine for pubkey in self.part_sig)
 
-    def determine_my_signing_key(self, my_idx, utxo, my_xfp, psbt):
+    def determine_my_signing_key(self, my_idx, utxo, my_xfp, psbt, already_signed=False):
         # See what it takes to sign this particular input
         # - type of script
         # - which pubkey needed
         # - scriptSig value
         # - also validates redeem_script when present
+        # - already_signed: only find the wallet or policy of an input that our keys have
+        #   signed, as if they hadn't. There is still no key left to sign it with.
 
         self.amount = utxo.nValue
 
@@ -1726,7 +1728,7 @@ class psbtInputProxy(psbtProxy):
             # - but if partial sig already in place, ignore that one
             # A set even for one key: the signer tries each key in it.
             for pubkey, path in self.subpaths.items():
-                if self.part_sig and (pubkey in self.part_sig):
+                if not already_signed and self.part_sig and (pubkey in self.part_sig):
                     # pubkey has already signed, so ignore
                     continue
 
@@ -1817,7 +1819,7 @@ class psbtInputProxy(psbtProxy):
                     raise FatalPSBTIssue('Cannot mix legacy multisig and registered wallet policy inputs')
                 # Only activate/import a legacy wallet after exact registered
                 # policy matching has declined this input.
-                if psbt.xpubs:
+                if psbt.xpubs and not already_signed:
                     psbt.handle_xpubs(M, N)
                 if not psbt.active_multisig:
                     import chains
@@ -1847,7 +1849,8 @@ class psbtInputProxy(psbtProxy):
         #             my_idx, addr_type, self.is_segwit or 0,
         #             b2a_hex(addr_or_pubkey), b2a_hex(utxo.scriptPubKey)))
 
-        self.required_key = which_key
+        if not already_signed:
+            self.required_key = which_key
 
     def get_signing_node(self, sv, my_xfp, my_idx, parents=None):
         # The caller wipes the returned node. Until then a node derived here is ours to
@@ -2071,6 +2074,10 @@ class psbtObject(psbtProxy):
         # - we are only supporting a single multisig wallet during signing
         self.active_multisig = None
         self.active_policy = None
+        # Whether we sign any input at all, and whether the wallet above is only that of
+        # inputs we had signed already (see find_signed_wallet).
+        self.signs_any = False
+        self.wallet_already_signed = False
         # The registered wallet policies, once an input needs them.
         self.policies = None
 
@@ -2255,6 +2262,36 @@ class psbtObject(psbtProxy):
             inp.determine_my_signing_key(i, inp.get_utxo(txi.prevout.n), self.my_xfp, self)
             if self.active_multisig or self.active_policy:
                 return
+
+    def find_signed_wallet(self):
+        # With no input left for us to sign, consider_inputs() finds no multisig wallet or
+        # P2WSH policy, and its change would show as a payment. Find the registered one
+        # that the inputs we signed already spend from, so the review shows what it did
+        # when we signed. Nothing is signed here, so an input that matches none isn't
+        # refused.
+        if self.signs_any or self.active_multisig or self.active_policy:
+            return
+
+        for i, txi in self.input_iter():
+            if i % _GC_EVERY == 0:
+                gc.collect()
+            inp = self.inputs[i]
+            if inp.fully_signed or not inp.num_our_keys or not inp.part_sig:
+                continue
+            try:
+                inp.determine_my_signing_key(i, inp.get_utxo(txi.prevout.n), self.my_xfp, self,
+                                             already_signed=True)
+            except MemoryError:
+                raise
+            except Exception:
+                # Maybe after finding a wallet by its paths, but whose script this isn't.
+                self.active_multisig = None
+            if not self.active_policy:
+                # We only sign for one wallet at a time, so the first input settles it. A
+                # policy's review also needs each input's spending paths.
+                break
+
+        self.wallet_already_signed = bool(self.active_multisig or self.active_policy)
 
     def handle_xpubs(self, M, N):
         # Discover a legacy wallet for an input that did not match a registered
@@ -2471,6 +2508,8 @@ class psbtObject(psbtProxy):
             if inp.fully_signed:
                 continue
             keys = inp.required_key
+            if not keys and self.wallet_already_signed:
+                keys = set(key for key in inp.part_sig if key in inp.subpaths)
             if not keys:
                 continue
             # Only the keys we sign with: nothing checks the input's other derivation entries.
@@ -2585,8 +2624,7 @@ class psbtObject(psbtProxy):
         relies_on_taproot = False
         # Whether we sign an input that no registered policy describes.
         signs_outside_policy = False
-        # Whether we sign any input at all.
-        signs_any = False
+        self.signs_any = False
         # The inputs given fully signed, only by keys of ours.
         signed_by_us = set()
         # One bit per digest of each outpoint seen so far, in a table of fixed size: a
@@ -2639,7 +2677,7 @@ class psbtObject(psbtProxy):
             # - also finds appropriate multisig wallet to be used
             inp.determine_my_signing_key(i, utxo, self.my_xfp, self)
             if inp.required_key:
-                signs_any = True
+                self.signs_any = True
             if inp.required_key and not inp.tap_subpaths:
                 signs_one_amount = True
             if inp.required_key and inp.policy_spend_plan is None:
@@ -2754,7 +2792,7 @@ class psbtObject(psbtProxy):
 
         gc.collect()
 
-        if (no_keys or signed_by_us) and not signs_any:
+        if (no_keys or signed_by_us) and not self.signs_any:
             # This is seen when you re-sign same signed file by accident: in a multisig
             # input, or in a payjoin, where our inputs come fully signed by us. Only when
             # we have nothing left to sign: another input of ours still needs us.

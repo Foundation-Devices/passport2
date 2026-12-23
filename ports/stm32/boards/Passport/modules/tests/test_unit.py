@@ -422,6 +422,11 @@ def test_psbt_other_wallet_single_key(test, case):
     assert test('psbt_other_wallet_single_key.py', CASE=case) == b'OK'
 
 
+@pytest.mark.parametrize('case', ('registered', 'far-change', 'not-registered'))
+def test_psbt_signed_change(test, case):
+    assert test('psbt_signed_change.py', CASE=case) == b'OK'
+
+
 def test_psbt_other_wallet_taproot_input(test):
     assert test('psbt_other_wallet_taproot_input.py') == b'OK'
 

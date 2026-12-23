@@ -171,6 +171,7 @@ def scan(psbt_module):  # noqa: F811
         asyncio.run(psbt.validate())
         psbt.find_multisig_wallet()
         psbt.consider_inputs()
+        psbt.find_signed_wallet()
         psbt.consider_keys()
 
     return run
