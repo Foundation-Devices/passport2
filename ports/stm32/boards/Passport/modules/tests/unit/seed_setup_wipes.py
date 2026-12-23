@@ -109,12 +109,6 @@ class Pa:
     async def new_main_secret(self, secret, chain=None):
         self.secrets.append(secret)
 
-    def reset(self):
-        pass
-
-    def login(self):
-        return True
-
 
 class Settings:
     def __init__(self, temporary_mode=False):

@@ -8,10 +8,10 @@ import microns
 
 
 class VerifyPINFlow(Flow):
-    def __init__(self):
+    def __init__(self, name='VerifyPINFlow'):
         self.pin = ''
         self.attempts_left = None
-        super().__init__(initial_state=self.read_attempts, name='VerifyPINFlow')
+        super().__init__(initial_state=self.read_attempts, name=name)
 
     async def read_attempts(self):
         from tasks.verify_pin_task import read_attempts_left
