@@ -139,7 +139,7 @@ class HealthCheckCommonFlow(Flow):
 
     async def show_message(self):
         import stash
-        from utils import escape_text, message_review_warning, stylize_address
+        from utils import escape_text, message_review_warning, sign_message_question
         from pages import LongTextPage, LongQuestionPage
         import microns
         from public_constants import MARGIN_FOR_ADDRESSES
@@ -147,8 +147,6 @@ class HealthCheckCommonFlow(Flow):
         with stash.SensitiveValues() as sv:
             node = sv.derive_path(self.subpath)
             self.address = sv.chain.address(node, self.addr_type)
-
-        display_address = stylize_address(self.address)
 
         result = await LongTextPage(centered=True,
                                     text='\n' + escape_text(self.text),
@@ -160,7 +158,7 @@ class HealthCheckCommonFlow(Flow):
             self.set_result(None)
             return
 
-        result = await LongQuestionPage(text='Sign message with this address?\n\n{}'.format(display_address),
+        result = await LongQuestionPage(text=sign_message_question(self.address, self.subpath),
                                         right_micron=microns.Sign,
                                         margins=MARGIN_FOR_ADDRESSES,
                                         top_margin=8).show()
