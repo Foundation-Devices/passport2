@@ -44,6 +44,12 @@ CHECK_FAILED = ("Passport couldn't check this transaction, so it's not safe to s
     ('My XFP not involved',
      "This transaction lists a multisig wallet that doesn't include this Passport. "
      "Check your software wallet's setup, then export the transaction again."),
+    ("Input #1 is on another network: key path m/84'/0'/0'/0/3 is not for Testnet.",
+     'This transaction is for a different network from the one Passport is set to. '
+     'Check the network in Settings > Bitcoin > Network, then try again.'),
+    ("Output #2 is on another network: key path m/84'/1'/0'/1/3 is not for Mainnet.",
+     'This transaction is for a different network from the one Passport is set to. '
+     'Check the network in Settings > Bitcoin > Network, then try again.'),
     ('Wallet policy change output does not match: script mismatch',
      "The change in this transaction doesn't go back to your wallet. Don't sign it. "
      "Check your software wallet's setup, then create the transaction again."),
@@ -68,7 +74,11 @@ def test_a_check_failure_explains_itself_and_keeps_the_message_as_details(techni
 @pytest.mark.parametrize('message', [
     'This multisig wallet needs your approval. Open the wallet and select Check Wallet, then try again.',
     "This multisig wallet can't be verified. Delete it and import it again from your coordinator.",
-], ids=['held', 'refused'])
+    'This multisig wallet is saved for Mainnet. Passport is set to Testnet.\n\n'
+    'Check the network in Settings > Bitcoin > Network.',
+    'This multisig wallet is saved for Testnet. Passport is set to Mainnet.\n\n'
+    'Check the network in Settings > Bitcoin > Network.',
+], ids=['held', 'refused', 'saved for Mainnet', 'saved for Testnet'])
 def test_a_held_back_or_refused_multisig_wallet_only_says_what_to_do(message):
     assert format_psbt_error(message) == (message, None)
 

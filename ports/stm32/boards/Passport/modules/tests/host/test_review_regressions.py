@@ -64,7 +64,15 @@ def psbt_module(monkeypatch):
            B2A=lambda value: value.hex(), bytes_to_hex_str=lambda value: value.hex(),
            keypath_to_str=lambda value, *args, **kwargs: tuple(value), swab32=lambda value: value,
            get_accounts_by_xfp=None, get_derived_keys=None)
-    module('chains')
+    networks = {'BTC': types.SimpleNamespace(ctype='BTC', b44_cointype=0),
+                'TBTC': types.SimpleNamespace(ctype='TBTC', b44_cointype=1)}
+
+    def current_chain():
+        # As chains.current_chain(): the network in the settings, mainnet by default.
+        settings = getattr(sys.modules['common'], 'settings', None)
+        return networks[settings.get('chain', 'BTC') if settings is not None else 'BTC']
+
+    module('chains', current_chain=current_chain)
     module('common')
     module('history', verify_amount=lambda *args: None,
            OutptValueCache=types.SimpleNamespace(record_amounts=lambda entries: list(entries)))
@@ -177,7 +185,7 @@ def multi_policy_input(monkeypatch, psbt_module):
             return self.node.get_public_key().sec()
 
     chain = types.SimpleNamespace(
-        ctype='BTC', deserialize_node=lambda xpub, fmt: Node(xpub),
+        ctype='BTC', b44_cointype=0, deserialize_node=lambda xpub, fmt: Node(xpub),
         p2sh_address=lambda fmt, witness: script.p2wsh(script.Script(witness)).address())
     monkeypatch.setitem(sys.modules, 'chains', types.SimpleNamespace(current_chain=lambda: chain))
     policy = MiniscriptPolicy('Registered multi', 'BTC',
@@ -268,9 +276,12 @@ def test_legacy_multisig_discovery_still_validates_and_requests_approval(
 
     namespace = psbt_module.psbtObject.handle_xpubs.__globals__
     monkeypatch.setitem(namespace, 'disassemble_multisig_mn', lambda _: (2, 2))
+    # Passport is on Mainnet, where the wallet is saved.
     monkeypatch.setitem(namespace, 'MultisigWallet', types.SimpleNamespace(
-        find_candidates=lambda paths: [legacy] if discovery == 'stored' else [],
-        import_from_psbt=import_wallet, find_match=lambda *args: legacy))
+        find_candidates=lambda paths, chain_type=None: [legacy] if discovery == 'stored' and chain_type == 'BTC'
+        else [],
+        import_from_psbt=import_wallet,
+        find_match=lambda *args, chain_type=None: legacy if chain_type == 'BTC' else None))
     inp.determine_my_signing_key(0, txo, psbt.my_xfp, psbt)
     assert psbt.active_multisig is legacy
     assert psbt.active_policy is None
@@ -307,7 +318,7 @@ def test_wallet_to_import_is_found_before_the_input_checks(
     namespace = psbt_module.psbtObject.handle_xpubs.__globals__
     monkeypatch.setitem(namespace, 'disassemble_multisig_mn', lambda _: (2, 2))
     monkeypatch.setitem(namespace, 'MultisigWallet', types.SimpleNamespace(
-        find_candidates=lambda paths: [], import_from_psbt=lambda m, n, xpubs: (legacy, True)))
+        find_candidates=lambda paths, chain_type=None: [], import_from_psbt=lambda m, n, xpubs: (legacy, True)))
 
     psbt.find_multisig_wallet()
     if include_global_xpubs:
