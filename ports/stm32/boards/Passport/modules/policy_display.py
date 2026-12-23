@@ -650,6 +650,54 @@ def _generic_path_page(policy, path):
     return '\n'.join(lines)
 
 
+def _most_signatures(node, key_index):
+    """Count the most signatures from a key that one way of satisfying node takes.
+
+    Unlike the check at registration, alternatives count one at a time: a review that
+    says "1 of 2" already tells that one key can be enough.
+    """
+    node = _unwrap(node)
+    if node.kind in ('pk_k', 'pk_h'):
+        return 1 if node.value.index == key_index else 0
+    if node.kind in ('multi', 'multi_a'):
+        return min(node.value, sum(1 for key in node.args if key.index == key_index))
+    counts = [_most_signatures(child, key_index) for child in node.args]
+    if node.kind in _OR:
+        return max(counts)
+    if node.kind == 'thresh':
+        return sum(sorted(counts)[-node.value:])
+    if node.kind == 'andor':
+        return max(counts[0] + counts[1], counts[2])
+    return sum(counts)
+
+
+def _repeated_keys(policy):
+    """Return the keys that can sign more than once to spend one way.
+
+    A new registration refuses them, but a P2WSH policy from an earlier release may
+    have one.
+    """
+    paths = policy_paths(policy)
+    return [index for index in range(len(policy.keys))
+            if any(_most_signatures(path['node'], index) > 1 for path in paths)]
+
+
+def format_repeated_key_warning(policy):
+    """Return the page that warns of a key repeated in a spending path, or None."""
+    repeated = _repeated_keys(policy)
+    if not repeated:
+        return None
+    return (
+        '{}\n\n'
+        '{}\n\n'
+        'The same key appears more than once in a spending path, so fewer people may be '
+        'needed to spend than this policy suggests.\n\n'
+        '{}\n{}'
+    ).format(_highlight('Warning'), _escape(policy.name),
+             _highlight('Repeated key' if len(repeated) == 1 else 'Repeated keys'),
+             '\n'.join(_key_line(policy, index) for index in repeated))
+
+
 def format_review_pages(policy):
     paths = policy_paths(policy)
     simple = _classify_simple_inheritance(policy, paths)
@@ -662,6 +710,9 @@ def format_review_pages(policy):
              'way to spend' if len(paths) == 1 else 'ways to spend')
 
     pages = [overview]
+    warning = format_repeated_key_warning(policy)
+    if warning is not None:
+        pages.append(warning)
     if simple:
         pages.extend(_simple_path_pages(policy, simple))
     else:
