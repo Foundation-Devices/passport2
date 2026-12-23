@@ -87,6 +87,9 @@ def format_psbt_error(message):
             message,
         )
 
+    if 'unknown payment script' in lower:
+        return "This transaction has an output that Passport can't show, so it can't be signed.", message
+
     if lower.startswith('transaction is already fully signed'):
         return 'This transaction is already fully signed. Check its status in your software wallet.', message
 

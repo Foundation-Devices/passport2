@@ -50,6 +50,8 @@ CHECK_FAILED = ("Passport couldn't check this transaction, so it's not safe to s
     ("Output #2 is on another network: key path m/84'/1'/0'/1/3 is not for Mainnet.",
      'This transaction is for a different network from the one Passport is set to. '
      'Check the network in Settings > Bitcoin > Network, then try again.'),
+    ("('Unknown payment script', \"b'ja'\")",
+     "This transaction has an output that Passport can't show, so it can't be signed."),
     ('Wallet policy change output does not match: script mismatch',
      "The change in this transaction doesn't go back to your wallet. Don't sign it. "
      "Check your software wallet's setup, then create the transaction again."),
