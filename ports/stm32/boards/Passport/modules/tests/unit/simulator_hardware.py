@@ -10,7 +10,7 @@ import lvgl as lv
 import machine
 from display import Display
 from passport_lv import Keypad
-from pincodes import PinAttempt
+from pincodes import BootloaderError, EPIN_OLD_AUTH_FAIL, PinAttempt
 
 
 # Erase Passport and the update flow end with machine.reset().
@@ -48,11 +48,15 @@ try:
 
     try:
         pa.change(old_pin=b'1234', new_pin=b'0000')
-    except ValueError:
-        pass
+    except BootloaderError as err:
+        assert err.args[1] == EPIN_OLD_AUTH_FAIL
     else:
         raise AssertionError('a wrong current PIN was accepted')
     assert common.settings.current['__pin__'] == '56789'
+    # It uses up an attempt, and a PIN change gives them all back.
+    assert common.settings.current['__attempts_left__'] == 20
+    pa.change(old_pin=b'56789', new_pin=b'0000')
+    assert common.settings.current['__attempts_left__'] == 21
 finally:
     common.settings = saved_settings
 

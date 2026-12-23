@@ -30,10 +30,6 @@ async def save_seed_task(on_done, seed_bits):
             # Recapture XFP, etc. for new secret
             await pa.new_main_secret(secret)
 
-            # Check and reload secret
-            pa.reset()
-            pa.login()
-
         with stash.SensitiveValues() as sv:
             sv.capture_xpub(save=True)
 

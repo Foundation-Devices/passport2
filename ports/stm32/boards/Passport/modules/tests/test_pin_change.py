@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Compile pins.c with a stand-in secure element and change the PIN twice in one session."""
+"""Compile pins.c with a stand-in secure element, change the PIN twice in one session, and check
+that the session never carries the PIN after login."""
 
 import os
 import re
@@ -89,17 +90,23 @@ void xor_mixin(uint8_t* acc, uint8_t* more, int len) {
     for (int i = 0; i < len; i++) acc[i] ^= more[i];
 }
 ''' + pins_c + r'''
-// pincodes.py keeps pin[:pin_len] and sends it back padded with zeros.
-static void round_trip(pinAttempt_t* args, int change_flags, const char* new_pin) {
+// pincodes.py keeps pin[:pin_len] and sends it back padded with zeros, with the old and new
+// PIN the user typed for this call.
+static void round_trip(pinAttempt_t* args, int change_flags, const char* old_pin, const char* new_pin) {
     char pin[MAX_PIN_LEN] = {0};
     memcpy(pin, args->pin, args->pin_len);
     memcpy(args->pin, pin, MAX_PIN_LEN);
     args->change_flags = change_flags;
-    memcpy(args->old_pin, pin, MAX_PIN_LEN);
-    args->old_pin_len = args->pin_len;
+    memset(args->old_pin, 0, MAX_PIN_LEN);
+    memcpy(args->old_pin, old_pin, strlen(old_pin));
+    args->old_pin_len = strlen(old_pin);
     memset(args->new_pin, 0, MAX_PIN_LEN);
     memcpy(args->new_pin, new_pin, strlen(new_pin));
     args->new_pin_len = strlen(new_pin);
+}
+static void assert_no_pin(const pinAttempt_t* args) {
+    assert(args->pin_len == 0);
+    assert(check_all_zeros((void*)args->pin, MAX_PIN_LEN));
 }
 static void log_in(pinAttempt_t* args, const char* pin) {
     memset(args, 0, sizeof(*args));
@@ -107,24 +114,26 @@ static void log_in(pinAttempt_t* args, const char* pin) {
     memcpy(args->pin, pin, strlen(pin));
     args->pin_len = strlen(pin);
     assert(pin_setup_attempt(args) == 0);
-    round_trip(args, 0, "");
+    round_trip(args, 0, "", "");
     assert(pin_login_attempt(args) == 0);
+    assert_no_pin(args);
 }
-static void change_pin(pinAttempt_t* args, const char* new_pin) {
-    round_trip(args, CHANGE_WALLET_PIN, new_pin);
+static void change_pin(pinAttempt_t* args, const char* old_pin, const char* new_pin) {
+    round_trip(args, CHANGE_WALLET_PIN, old_pin, new_pin);
     assert(pin_change(args) == 0);
-    assert(args->pin_len == (int)strlen(new_pin));
-    assert(memcmp(args->pin, new_pin, strlen(new_pin)) == 0);
-    round_trip(args, 0, "");
+    assert_no_pin(args);
+    round_trip(args, 0, "", "");
     assert(pin_fetch_secret(args) == 0);
 }
 int main(void) {
     pinAttempt_t args;
     pin_hash_attempt(KEYNUM_pin_hash, "12345678", 8, pin_slot);
     log_in(&args, "12345678");
-    // A shorter PIN: the rest of the old one must not stay under the HMAC.
-    change_pin(&args, "4321");
-    change_pin(&args, "13579");
+    change_pin(&args, "12345678", "4321");
+    // The old PIN is the one the user types now, so a stale one is refused.
+    round_trip(&args, CHANGE_WALLET_PIN, "12345678", "1111");
+    assert(pin_change(&args) == EPIN_OLD_AUTH_FAIL);
+    change_pin(&args, "4321", "13579");
     log_in(&args, "13579");
     return 0;
 }

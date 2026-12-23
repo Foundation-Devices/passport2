@@ -11,7 +11,8 @@
 
 import common
 from uasyncio import sleep_ms
-from errors import Error
+from tasks.verify_pin_task import read_attempts_left
+from pincodes import BootloaderError, EPIN_OLD_AUTH_FAIL
 
 
 async def change_pin_task(on_done, old_pin, new_pin):
@@ -27,7 +28,11 @@ async def change_pin_task(on_done, old_pin, new_pin):
         pa.change(**args)
         # print('change_pin_task() SUCCESS!')
         await sleep_ms(2000)
-        await on_done(True, None)
+        await on_done(True, None, None)
     except Exception as err:
         # print('change_pin_task(): ERROR: err={}'.format(err))
-        await on_done(False, Error.SECURE_ELEMENT_ERROR)
+        attempts_left = None
+        # A wrong current PIN uses up an attempt, but this call doesn't bring the count back.
+        if isinstance(err, BootloaderError) and err.args[1] == EPIN_OLD_AUTH_FAIL:
+            attempts_left = read_attempts_left()
+        await on_done(False, attempts_left, err)
