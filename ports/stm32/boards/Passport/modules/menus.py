@@ -491,6 +491,19 @@ def developer_pubkey_menu():
     ]
 
 
+def backup_privacy_menu():
+    from common import settings
+
+    # export.py applies it when a backup is made.
+    return [
+        {'icon': 'ICON_BACKUP',
+         'label': 'Exclude',
+         'action': lambda item, context: settings.set('backup_privacy', not settings.get('backup_privacy', False)),
+         'is_toggle': True,
+         'value': lambda context: settings.get('backup_privacy', False)},
+    ]
+
+
 def advanced_menu():
     from flows import ViewSeedWordsFlow, ErasePassportFlow, ShowSecurityWordsSettingFlow
     from flows import ClearUTXOCacheFlow, LoadTransactionFlow
@@ -502,6 +515,9 @@ def advanced_menu():
          'args': {'setting_name': 'signing_overview', 'default_value': False,
                   'text': 'Show a summary of each transaction before its details when signing.',
                   'options': [{'label': 'Show', 'value': True}, {'label': "Don't Show", 'value': False}]}},
+        {'icon': 'ICON_BACKUP', 'label': 'Backup Privacy', 'submenu': backup_privacy_menu,
+         'args': {'text': 'Exclude account and derived key details for passphrase wallets from future backups.\n\n'
+                          "These backups won't restore those details."}},
         {'icon': 'ICON_SEED', 'label': 'View Seed Words', 'flow': ViewSeedWordsFlow, 'is_visible': has_seed,
          'statusbar': {'title': 'SEED WORDS', 'icon': 'ICON_SEED'},
          'args': {'qr_button': True}},

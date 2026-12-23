@@ -16,3 +16,15 @@ jobs:
         with:
           packages: xvfb
       - run: xvfb-run -a nix develop .#build -c just test
+
+  simulator-tests-pass-mono:
+    name: Simulator tests pass on mono?
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb
+      - run: xvfb-run -a nix develop .#build -c just test-mono
