@@ -13,6 +13,7 @@ from serializations import CTxOut, hash160
 from taproot import output_script
 from ubinascii import unhexlify
 from utils import swab32
+import common
 import trezorcrypto
 
 
@@ -57,8 +58,21 @@ OTHER_BIP84_SUBPATH = [OTHER_XFP, PURPOSE_84, COIN_0, ACCOUNT_0, 1, 7]
 OTHER_BIP86_SUBPATH = [OTHER_XFP, PURPOSE_86, COIN_0, ACCOUNT_0, 1, 8]
 
 
+class Settings:
+    # Only the network, which decides the coin type change must have: Mainnet unless set.
+    chain = 'BTC'
+
+    def get(self, key, default=None):
+        return self.chain if key == 'chain' else default
+
+
+original_settings = common.settings
+settings = common.settings = Settings()
+
+
 class MockOutput:
     validate = psbtOutputProxy.validate
+    other_chain_path = psbtOutputProxy.other_chain_path
 
     def __init__(self, script_pubkey, subpaths=None, tap_subpaths=None, redeem_script=None,
                  witness_script=None):
@@ -345,4 +359,15 @@ for subpath in (BIP84_CHANGE_SUBPATH[:-1] + [1000], BIP84_CHANGE_SUBPATH + [0, 7
     assert mixed_depth_warnings(BELOW_RECEIVE_SUBPATH, single_sig_change(subpath)) == \
         ['Suspicious Change Outputs'], subpath
 
+# Change on the other network's coin type is refused, in each direction.
+COIN_1 = 0x80000000 | 1
+settings.chain = 'TBTC'
+single_sig_change([MY_XFP, PURPOSE_84, COIN_1, ACCOUNT_0, 1, 7])
+for network, coin, name in (('TBTC', COIN_0, 'Testnet'), ('BTC', COIN_1, 'Mainnet')):
+    settings.chain = network
+    validate_must_fail(MockOutput(NATIVE_P2WPKH, subpaths={PUBKEY: [MY_XFP, PURPOSE_84, coin, ACCOUNT_0, 1, 7]}),
+                       "Output #0 is on another network: key path m/84'/%d'/0'/1/7 is not for %s." % (
+                           coin & 0x7fffffff, name))
+
+common.settings = original_settings
 return_value.write(b'OK')
