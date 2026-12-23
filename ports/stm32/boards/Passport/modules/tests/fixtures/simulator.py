@@ -13,8 +13,9 @@ class SimulatorSocket:
     UNIX_SOCKET_PATH = b'/tmp/passport-simulator.sock'
     TEST_SPI_FLASH_PATH = 'work/test_spi_flash.bin'
 
-    def __init__(self, simulator_dir):
+    def __init__(self, simulator_dir, screen):
         self.simulator_dir = simulator_dir
+        self.screen = screen
         self.pipe = None
         self.process = None
         self.socket_path = None
@@ -29,7 +30,7 @@ class SimulatorSocket:
         self._remove_server_socket()
         self._remove_test_spi_flash(simulator_dir)
         simulator_cmd = simulator_dir + '/simulator.py'
-        self.process = subprocess.Popen([simulator_cmd, 'color', '--unit-test'], cwd=simulator_dir,
+        self.process = subprocess.Popen([simulator_cmd, self.screen, '--unit-test'], cwd=simulator_dir,
                                         preexec_fn=os.setsid)
 
     def _remove_server_socket(self):
@@ -129,8 +130,8 @@ class SimulatorSocket:
 
 # Get a connection to the simulator.
 @pytest.fixture
-def simulator(simulatordir):
-    connection = SimulatorSocket(simulatordir)
+def simulator(simulatordir, request):
+    connection = SimulatorSocket(simulatordir, request.config.getoption('screen'))
     try:
         yield connection
     finally:

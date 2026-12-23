@@ -74,6 +74,11 @@ test:
   just simulator/build color
   cd ports/stm32/boards/Passport/modules/tests && python3 -m pytest . --simulatordir={{justfile_directory()}}/simulator
 
+# Run the layout tests on the mono screen.
+test-mono:
+  just simulator/build mono
+  cd ports/stm32/boards/Passport/modules/tests && python3 -m pytest test_unit.py -m both_screens --screen=mono --simulatordir={{justfile_directory()}}/simulator
+
 # Lint the codebase.
 lint: (run-in-docker "just ports/stm32/lint") (run-in-docker "just extmod/foundation-rust/lint")
 

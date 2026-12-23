@@ -35,6 +35,7 @@ async def erase_passport_task(on_done, full_reset):
         settings.remove('next_addrs')
         settings.remove('derived_keys')
         settings.remove('device_name')
+        settings.remove('backup_privacy')
         for key in saved_flow_keys:
             settings.remove(key)
 
