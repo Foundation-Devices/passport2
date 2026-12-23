@@ -185,6 +185,10 @@ def test_seedqr_zoom(test):
     assert test('seedqr_zoom.py') == b'OK'
 
 
+def test_animated_qr_size(test):
+    assert test('animated_qr_size.py') == b'OK'
+
+
 def test_seedqr_zoom_page(test):
     assert test('seedqr_zoom_page.py') == b'OK'
 

@@ -15,6 +15,10 @@ from .qr_type import QRType
 
 from foundation import ur
 
+# Characters a part gains from number 1 to 65535, over 5 hours of animation: 4 digits,
+# and 2 bytes of CBOR. The encoder's fragment length leaves room for more.
+_PART_NUMBER_GROWTH = 4 + 2 * 2
+
 
 class UR2Decoder(DataDecoder):
     def __init__(self):
@@ -100,6 +104,14 @@ class UR2Encoder(DataEncoder):
         """Returns the next part of the UR encoder"""
 
         return ur.encoder_next_part()
+
+    def max_part_len(self, first_part):
+        """Returns the length of the longest part to expect, given the first one"""
+
+        # Parts are "ur:<type>/<number>-<count>/...", with no last one, even when the data
+        # fits in one. The number is there in digits, and again in CBOR as two characters
+        # per byte.
+        return len(first_part) + _PART_NUMBER_GROWTH
 
 
 class UR2Sampler(DataSampler):
