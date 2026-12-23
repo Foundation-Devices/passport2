@@ -20,8 +20,10 @@ FRAMES = 25
 
 
 class Settings:
+    qr_size_idx = 2
+
     def get(self, key, default=None):
-        return 2 if key == 'last_qr_size_idx' else default
+        return self.qr_size_idx if key == 'last_qr_size_idx' else default
 
     def set(self, key, value):
         pass
@@ -49,11 +51,27 @@ def show(qr_data):
     return page
 
 
+def assert_steady(qr_data):
+    # Returns the pixels per module
+    page = show(qr_data)
+    page.update()
+    version = page.qrcode.lvgl_root.get_last_version()
+    num_modules = page.qrcode.num_modules
+    for _ in range(FRAMES - 1):
+        page.update()
+        assert page.qrcode.lvgl_root.get_last_version() == version
+        assert page.qrcode.num_modules == num_modules
+    scale = page.qrcode.res // num_modules
+    page.unmount()
+    return scale
+
+
 saved = (common.ui, common.settings)
 Display()
 common.ui, common.settings = UI(), Settings()
 parent = lv.obj(lv.scr_act())
-parent.set_size(220, 229)
+# The space a page gets on the color screen.
+parent.set_size(212, 229)
 try:
     psbt = bytes(420)
 
@@ -66,15 +84,15 @@ try:
     assert max(lengths) <= encoder.max_part_len(parts[0])
 
     # The page draws every part at the size of the first.
-    page = show(ur.new_psbt(psbt))
-    page.update()
-    version = page.qrcode.lvgl_root.get_last_version()
-    num_modules = page.qrcode.num_modules
-    for _ in range(FRAMES - 1):
-        page.update()
-        assert page.qrcode.lvgl_root.get_last_version() == version
-        assert page.qrcode.num_modules == num_modules
-    page.unmount()
+    assert_steady(ur.new_psbt(psbt))
+
+    # Each size setting draws its own module size, also with the longest part counts.
+    for length in (2579, 20000):
+        scales = []
+        for idx in range(3):
+            common.settings.qr_size_idx = idx
+            scales.append(assert_steady(ur.new_psbt(bytes(length))))
+        assert scales == [5, 4, 3], (length, scales)
 
     # Parts are numbered, and get longer, even when the data fits in one.
     encoder = make_qr_encoder(QRType.UR2)

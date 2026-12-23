@@ -20,8 +20,11 @@ _FRAME_TIME = const(300)
 # Supported QR code versions.
 #
 # Assumes ECC L for alphanumeric and binary capacity.
+#
+# UR parts come out shorter than the alphanumeric length. The smallest one keeps them
+# within version 5: lv.qrcode draws version 6 as 8 on the color screen, like the medium size.
 _VERSIONS = [
-    {'alphanumeric': 224, 'binary': 154},  # Version 7
+    {'alphanumeric': 212, 'binary': 154},  # Version 7
     {'alphanumeric': 335, 'binary': 230},  # Version 9
     {'alphanumeric': 535, 'binary': 367},  # Version 12
 ]
