@@ -150,6 +150,16 @@ class SecretStash:
 
 def set_passphrase(passphrase=''):
     from common import settings
+
+    # Units and network changes made with a passphrase active last until it's cleared.
+    was_active = get_passphrase() != ''
+    if passphrase != '' and not was_active:
+        settings.set_volatile('base_chain', settings.get('chain', 'BTC'))
+    elif passphrase == '' and was_active:
+        settings.set_volatile('chain', settings.get('base_chain', 'BTC'))
+        settings.clear_volatile('base_chain')
+        settings.clear_volatile('units')
+
     settings.set_volatile('bip39_passphrase', passphrase)
 
 
