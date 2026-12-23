@@ -27,7 +27,15 @@ extern "C" {
  */
 #define LV_QRCODE_IMG_BUF_SIZE(size) LV_CANVAS_BUF_SIZE_INDEXED_1BIT((size), (size))
 
-#define LV_QRCODE_MODULES_BUF_SIZE(max_version) (((((max_version)*4 + 17) * ((max_version)*4 + 17) + 7) / 8) + 1)
+/* A QR code of up to max_version, as qrcodegen packs it. */
+#define LV_QRCODE_CODE_SIZE(max_version) (((((max_version)*4 + 17) * ((max_version)*4 + 17) + 7) / 8) + 1)
+
+/**
+ * Size of the modules buffer: the QR code, then as much scratch space to make it in.
+ * The scratch space isn't in the widget, which would take one large block of the heap
+ * for every QR code shown.
+ */
+#define LV_QRCODE_MODULES_BUF_SIZE(max_version) (2 * LV_QRCODE_CODE_SIZE(max_version))
 
     extern const lv_obj_class_t lv_qrcode_class;
 
@@ -37,7 +45,6 @@ extern "C" {
         void *modules_buf;
         int32_t max_version;
         int32_t last_version;
-        uint8_t tmp[LV_QRCODE_MODULES_BUF_SIZE(40)];
     } lv_qrcode_t;
 
     /**********************
