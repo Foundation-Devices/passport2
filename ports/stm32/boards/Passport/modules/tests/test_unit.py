@@ -525,6 +525,8 @@ def test_backup_privacy_restore(test):
 @pytest.mark.both_screens
 def test_backup_privacy_page(test):
     assert test('backup_privacy_page.py') == b'OK'
+def test_passphrase_units_network(test):
+    assert test('passphrase_units_network.py') == b'OK'
 
 
 def test_bip322(test):

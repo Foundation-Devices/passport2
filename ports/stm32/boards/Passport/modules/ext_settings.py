@@ -604,8 +604,14 @@ class ExtSettings:
         if self.temporary_mode:
             return
 
+        # The temporary seed starts with the units and network in use
+        units, chain = self.get('units'), self.get('chain')
         self.temporary_mode = True
         self.temporary_settings = self.default_values()
+        if units is not None:
+            self.set('units', units)
+        if chain is not None:
+            self.set_volatile('chain', chain)
 
     def exit_temporary_mode(self):
         for kn in SECRET_VOLATILE_KEYS:
