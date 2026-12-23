@@ -100,21 +100,10 @@ static int se_config_write(uint8_t* config) {
 
 // One-time config and lockdown of the chip
 //
-// CONCERN: Must not be possible to call this function after replacing
-// the chip deployed originally. But key secrets would have been lost
-// by then anyway... looks harmless, and regardless once the datazone
-// is locked, none of this code will work... but:
-//
-// IMPORTANT: If they blocked the real chip, and provided a blank one for
-// us to write the (existing) pairing secret into, they would see the pairing
-// secret in cleartext. They could then restore original chip and access freely.
-//
-// PASSPORT NOTE: We can eliminate the above by having the factory bootloader
-//                be different than the normal bootloader. The factory bootloader
-//                will have the one-time setup code only, not the runtime code.
-//                The normal bootloader will NOT have the one-time setup code,
-//                but WILL have the main runtime code. So swapping in blank
-//                SE would not trigger us to write the pairing secret in the clear.
+// The pairing secret goes over the bus in the clear here, so this must only
+// ever see a freshly picked one: flash_first_boot() refuses to run on a board
+// that already holds ROM secrets, where a blank-looking chip would otherwise
+// receive the existing secret.
 //
 int se_setup_config(rom_secrets_t* secrets) {
     uint8_t config[128] = {0};

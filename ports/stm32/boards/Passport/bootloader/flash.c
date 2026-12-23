@@ -375,11 +375,16 @@ secresult flash_first_boot(void) {
     uint8_t                     zeros[HASH_LEN]      = {0};
     passport_firmware_header_t* fwhdr                = (passport_firmware_header_t*)FW_HDR;
     uint8_t*                    fwptr                = (uint8_t*)fwhdr + FW_HEADER_SIZE;
-    bool                        secrets_already_programmed;
 
     rom_secrets_t local_secrets = {0};
 
     if (sizeof(rom_secrets_t) > 2048) return ERR_ROM_SECRETS_TOO_BIG;
+
+    // ROM secrets are written only once the SE is set up and locked, so a board that holds them was provisioned
+    // before. If its SE now reads as unconfigured, the chip was replaced or something else answers on its bus,
+    // and setting it up would send the existing pairing secret over that bus in the clear.
+    if (is_pairing_secret_programmed(rom_secrets->pairing_secret, sizeof(rom_secrets->pairing_secret)))
+        return ERR_SE_UNCONFIGURED_AFTER_PROVISIONING;
 
     if (verify_header(fwhdr) != SEC_TRUE) return ERR_INVALID_FIRMWARE_HEADER;
 
@@ -387,27 +392,19 @@ secresult flash_first_boot(void) {
 
     if (verify_signature(fwhdr, fw_hash, sizeof(fw_hash)) == SEC_FALSE) return ERR_INVALID_FIRMWARE_SIGNATURE;
 
-    secrets_already_programmed =
-        is_pairing_secret_programmed(rom_secrets->pairing_secret, sizeof(rom_secrets->pairing_secret));
-
-    if (secrets_already_programmed)
-        memcpy(&local_secrets, rom_secrets, sizeof(local_secrets));
-    else
-        pick_pairing_secret(&local_secrets);
+    pick_pairing_secret(&local_secrets);
 
     rc = se_setup_config(&local_secrets);
     if (rc != 0) return ERR_UNABLE_TO_CONFIGURE_SE;
 
-    if (!secrets_already_programmed) {
-        HAL_SuspendTick();
+    HAL_SuspendTick();
 #ifdef JUST_PROGRAM_ROM_SECRETS
-        rc = flash_rom_secrets(&local_secrets);
+    rc = flash_rom_secrets(&local_secrets);
 #else
-        rc = flash_bootloader(&local_secrets);
+    rc = flash_bootloader(&local_secrets);
 #endif /* JUST_PROGRAM_ROM_SECRETS */
-        HAL_ResumeTick();
-        if (rc < 0) return ERR_UNABLE_TO_WRITE_ROM_SECRETS;
-    }
+    HAL_ResumeTick();
+    if (rc < 0) return ERR_UNABLE_TO_WRITE_ROM_SECRETS;
 
 #ifdef LOCKED
     // We need to lockdown the flash BEFORE programming the first board_hash into the SE so that the correct

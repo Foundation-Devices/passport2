@@ -802,6 +802,12 @@ int main(void) {
                 ui_show_fatal_error("Unable to set firmware timestamp in Secure Element during first boot.");
                 break;
 
+            case ERR_SE_UNCONFIGURED_AFTER_PROVISIONING:
+                ui_show_fatal_error(
+                    "Your Passport may have been tampered with.\n\n"
+                    "The Secure Element configuration doesn't match the device. Contact Foundation Support.");
+                break;
+
             default:
                 ui_show_fatal_error("Unexpected error on first boot.");
                 break;
