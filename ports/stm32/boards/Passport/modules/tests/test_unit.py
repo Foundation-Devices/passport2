@@ -503,6 +503,10 @@ def test_backup_passphrase_session(test):
     assert test('backup_passphrase_session.py') == b'OK'
 
 
+def test_passphrase_units_network(test):
+    assert test('passphrase_units_network.py') == b'OK'
+
+
 def test_bip322(test):
     assert test('bip322.py') == b'OK'
 
