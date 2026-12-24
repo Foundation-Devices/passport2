@@ -1224,6 +1224,9 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
 
 {exp}
 
+{cosigners_title}
+{cosigners}
+
 {network_title}
 {network}
 
@@ -1238,6 +1241,8 @@ wallet first. Differences: '''.format(recolor(COPPER_HEX, 'WARNING:')) + ', '.jo
             name=escape_text(self.name),
             policy_title=recolor(HIGHLIGHT_TEXT_HEX, 'Policy:'),
             exp=exp,
+            cosigners_title=recolor(HIGHLIGHT_TEXT_HEX, 'Cosigners'),
+            cosigners='\n'.join(xfp2str(xfp) for xfp, _, _ in self.xpubs),
             network_title=recolor(HIGHLIGHT_TEXT_HEX, 'Network'),
             network=self.chain.name,
             addr_title=recolor(HIGHLIGHT_TEXT_HEX, 'Addresses'),
