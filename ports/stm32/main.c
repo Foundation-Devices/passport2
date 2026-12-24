@@ -100,6 +100,8 @@ STATIC pyb_uart_obj_t pyb_uart_repl_obj;
 STATIC uint8_t pyb_uart_repl_rxbuf[MICROPY_HW_UART_REPL_RXBUF];
 #endif
 
+extern void qa_crash_save(const char *what, uint32_t from, const void *regs);
+
 void NORETURN __fatal_error(const char *msg) {
     #if defined(MICROPY_PASSPORT)
     // Passport has no LEDs and no one reads its console, so waiting here only freezes
@@ -107,6 +109,7 @@ void NORETURN __fatal_error(const char *msg) {
     // its timeout counts SysTick, which doesn't run inside a fault. So restart at once,
     // unless fault debugging is on (pyb.fault_debug(True)).
     if (!pyb_hard_fault_debug) {
+        qa_crash_save(msg, (uint32_t)__builtin_return_address(0), NULL);
         NVIC_SystemReset();
     }
     #endif
@@ -138,6 +141,7 @@ void NORETURN __fatal_error(const char *msg) {
 void nlr_jump_fail(void *val) {
     #if defined(MICROPY_PASSPORT)
     if (!pyb_hard_fault_debug) {
+        qa_crash_save("nlr", (uint32_t)__builtin_return_address(0), NULL);
         __fatal_error("");      // Restarts before anything is written to the console.
     }
     #endif
@@ -155,6 +159,7 @@ void MP_WEAK __assert_func(const char *file, int line, const char *func, const c
     (void)func;
     #if defined(MICROPY_PASSPORT)
     if (!pyb_hard_fault_debug) {
+        qa_crash_save("asrt", (uint32_t)line, NULL);
         __fatal_error("");      // Restarts before anything is written to the console.
     }
     #endif

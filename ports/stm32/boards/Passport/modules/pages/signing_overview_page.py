@@ -68,6 +68,8 @@ class Drawing(View):
                         self.draw(shape, x, y, clip)
         except Exception as e:
             print('Signing Overview: {}'.format(e))
+            import qalog
+            qalog.log('OVERVIEW ERROR', repr(e))
         finally:
             if not passport.IS_COLOR:
                 driver.antialiasing = 1

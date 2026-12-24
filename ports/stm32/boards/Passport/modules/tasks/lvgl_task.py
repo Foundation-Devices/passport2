@@ -4,7 +4,7 @@
 # lvgl_task.py - Main LVGL loop
 
 from uasyncio import sleep_ms
-from utime import ticks_ms
+from utime import ticks_ms, ticks_diff
 import lvgl as lv
 import passport
 
@@ -54,8 +54,11 @@ def draw():
             lv.tick_inc(new_tick - _last_tick)
         _last_tick = new_tick
 
+    import qalog
+    start = ticks_ms()
     try:
         lv.timer_handler()
+        qalog.add_time(ticks_diff(ticks_ms(), start))
     except BaseException as e:
         # An exception that leaves lv_timer_handler() partway, such as a MemoryError
         # while drawing, leaves it marked as running, so it never runs again: the
@@ -63,6 +66,15 @@ def draw():
         try:
             import sys
             sys.print_exception(e)
+        except BaseException:
+            pass
+        try:
+            import uio
+            trace = uio.StringIO()
+            sys.print_exception(e, trace)
+            qalog.log('DRAW FATAL', trace.getvalue().replace('\n', ' / '))
+            qalog.card_depth = 0
+            qalog.flush()
         except BaseException:
             pass
         _system.reset()
