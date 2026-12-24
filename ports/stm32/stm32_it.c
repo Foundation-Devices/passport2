@@ -148,8 +148,55 @@ typedef struct {
 // Cortex-M7 up for good.
 int pyb_hard_fault_debug = 0;
 
+// QA builds only: keeps what crashed in the RTC's backup registers, which a restart
+// doesn't clear. qalog.py writes them to the microSD card after it.
+void qa_crash_save(const char *what, uint32_t from, const ExceptionRegisters_t *regs) {
+    extern uint32_t _ram_start, _estack, _etext;
+    RCC->APB4ENR |= RCC_APB4ENR_RTCAPBEN;
+    (void)RCC->APB4ENR;
+    PWR->CR1 |= PWR_CR1_DBP;
+    for (volatile int i = 0; i < 1000 && !(PWR->CR1 & PWR_CR1_DBP); i++) {
+    }
+    volatile uint32_t *out = &RTC->BKP0R;
+    if (out[0] == 0x51434841) {
+        return;     // The first of several says the most.
+    }
+    uint32_t name = 0;
+    for (int i = 0; i < 4 && what[i]; i++) {
+        name |= (uint32_t)(uint8_t)what[i] << (24 - 8 * i);
+    }
+    uint32_t sp = regs ? (uint32_t)regs : __get_MSP();
+    out[1] = name;
+    out[2] = from;
+    out[3] = sp;
+    out[4] = SCB->CFSR;
+    out[5] = SCB->HFSR;
+    out[6] = SCB->BFAR;
+    out[7] = HAL_GetTick();
+    int n = 8;
+    if (!(sp & 3) && sp >= (uint32_t)&_ram_start && sp + sizeof(*regs) <= (uint32_t)&_estack) {
+        if (regs) {
+            out[n++] = regs->pc;
+            out[n++] = regs->lr;
+            out[n++] = regs->r0;
+            out[n++] = regs->r1;
+        }
+        // The return addresses still on the stack, the closest first.
+        for (const uint32_t *p = (const uint32_t *)sp; n < 32 && p < &_estack; p++) {
+            if ((*p & 1) && *p > 0x08000000 && *p < (uint32_t)&_etext) {
+                out[n++] = *p;
+            }
+        }
+    }
+    while (n < 32) {
+        out[n++] = 0;
+    }
+    out[0] = 0x51434841;
+}
+
 void HardFault_C_Handler(ExceptionRegisters_t *regs) {
     if (!pyb_hard_fault_debug) {
+        qa_crash_save("Hard", 0, regs);
         powerctrl_mcu_reset();
     }
 
