@@ -153,6 +153,12 @@ def signing(monkeypatch, tmp_path):
             super().__init__(('qr', qr_type, qr_data, left_micron, right_micron, (statusbar or {}).get('title')),
                              results['qr'])
 
+        async def show(self):
+            result = await super().show()
+            if isinstance(result, MemoryError):
+                raise result
+            return result
+
     class ErrorPage(Page):
         # Its right micron unless scripted.
         def __init__(self, text, **kwargs):
@@ -230,7 +236,8 @@ def signing(monkeypatch, tmp_path):
         'data_codecs.data_sampler': types.SimpleNamespace(DataSampler=object),
         'utils': types.SimpleNamespace(handle_fatal_error=reraise, spinner_task=spinner_task,
                                        get_folder_path=lambda folder: folder, HexWriter=HexWriter,
-                                       Base64Writer=Base64Writer),
+                                       Base64Writer=Base64Writer,
+                                       with_technical_details=lambda friendly, e: [friendly, str(e)]),
         'views': types.ModuleType('views'),
         'views.view': types.SimpleNamespace(View=object),
         'ubinascii': binascii,
@@ -297,6 +304,23 @@ def test_qr_signing_reports_a_psbt_too_large_for_qr_codes(signing):
 
     assert signing.run(signing.flows.SignPsbtQRFlow) is False
     assert signing.events == [TOO_LARGE]
+
+
+# Once signed, spending fewer coins is no help: the message is about the QR code.
+def test_out_of_memory_for_the_qr_codes_offers_microsd(signing):
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'MicroSD', 'Checkmark', 'SIGNED')
+    signing.scanned = Value(Value.PSBT, SIGNED)
+    result = signing.run(signing.flows.SignPsbtQRFlow, qr=[MemoryError('4004 bytes')], error=[False], success=[True])
+
+    assert result is True
+    assert signing.events == [qr, ('error', [TOO_LARGE[1], '4004 bytes']), ('save', 'QR-part.psbt'), SAVED]
+
+
+def test_out_of_memory_for_the_qr_codes_goes_back_to_the_file_on_microsd(signing):
+    result = signing.run(signing.flows.SignPsbtMicroSDFlow, success=[False, True], qr=[MemoryError('4004 bytes')])
+
+    assert isinstance(result, SignedPsbt)
+    assert signing.events[-2:] == [('error', [TOO_LARGE_ON_MICROSD[1], '4004 bytes']), SAVED]
 
 
 def psbt(length):

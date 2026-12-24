@@ -97,9 +97,8 @@ class SignPsbtFlow(Flow):
                     bfd.seek(0)
                     return bfd.getvalue()
         except MemoryError as e:
-            from psbt_display import TOO_LARGE
             from utils import with_technical_details
-            await ErrorPage(text=with_technical_details(TOO_LARGE, e)).show()
+            await ErrorPage(text=with_technical_details(self.TOO_LARGE_FOR_QR, e)).show()
         except OSError:
             # FixedBytesIO is full.
             await ErrorPage(text=self.TOO_LARGE_FOR_QR).show()

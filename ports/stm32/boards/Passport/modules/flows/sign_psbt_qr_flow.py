@@ -159,9 +159,8 @@ How would you like to proceed?"
                                       left_micron=microns.MicroSD,
                                       right_micron=microns.Checkmark).show()
         except MemoryError as e:
-            from psbt_display import TOO_LARGE
             from utils import with_technical_details
-            await self.offer_microsd(with_technical_details(TOO_LARGE, e))
+            await self.offer_microsd(with_technical_details(self.TOO_LARGE_FOR_QR, e))
             return
 
         if not result:

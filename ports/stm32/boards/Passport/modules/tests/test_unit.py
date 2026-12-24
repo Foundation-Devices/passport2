@@ -200,6 +200,10 @@ def test_animated_qr_size(test):
     assert test('animated_qr_size.py') == b'OK'
 
 
+def test_qr_page_fragmented_heap(test):
+    assert test('qr_page_fragmented_heap.py') == b'OK'
+
+
 def test_seedqr_zoom_page(test):
     assert test('seedqr_zoom_page.py') == b'OK'
 
