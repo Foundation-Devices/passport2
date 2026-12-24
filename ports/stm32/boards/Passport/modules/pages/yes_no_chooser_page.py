@@ -17,7 +17,8 @@ class YesNoChooserPage(ChooserPage):
                  text=None,
                  initial_value=True,
                  left_micron=None,
-                 right_micron=None):
+                 right_micron=None,
+                 text_margins=None):
         options = [
             {'label': yes_text, 'value': True},
             {'label': no_text, 'value': False}
@@ -33,4 +34,5 @@ class YesNoChooserPage(ChooserPage):
             item_icon=None,
             initial_value=options[0].get('value'),
             left_micron=left_micron,
-            right_micron=right_micron)
+            right_micron=right_micron,
+            text_margins=text_margins)
