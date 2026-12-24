@@ -20,7 +20,7 @@ from display import Display
 from pages import MenuPage
 from views import Card
 
-TEXT = ('Exclude account and derived key details for passphrase wallets from future backups.\n\n'
+TEXT = ('Exclude account and derived key details for passphrase wallets from future backups.\n'
         "These backups won't restore those details.")
 
 

@@ -373,6 +373,11 @@ def test_long_text_page_layout(test):
 
 
 @pytest.mark.both_screens
+def test_chooser_page_text(test):
+    assert test('chooser_page_text.py') == b'OK'
+
+
+@pytest.mark.both_screens
 def test_chooser_page_margins(test):
     assert test('chooser_page_margins.py') == b'OK'
 

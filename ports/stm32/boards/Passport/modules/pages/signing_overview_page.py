@@ -5,87 +5,167 @@
 
 import lvgl as lv
 import passport
+from micropython import const
 from pages import LongTextPage
-from styles import Stylize
-from styles.colors import COPPER, COPPER_HEX, HIGHLIGHT_TEXT, LIGHT_GREY, TEXT_GREY
-from views import Icon, Label, View
+from signing_overview_chart import ARC, ARROW, ICON, LINE, RECT, STRIP_HEIGHT, TEXT, Chart
+from views import View
+
+FONT = lv.font_montserrat_16 if passport.IS_COLOR else lv.font_montserrat_16_mono
+# Wider than any text, so that none wraps.
+WIDEST = const(999)
+
+
+def text_width(text):
+    size = lv.point_t()
+    lv.txt_get_size(size, text, FONT, 0, 0, WIDEST, lv.TEXT_FLAG.NONE)
+    return size.x
+
+
+class Drawing(View):
+    # Draws a chart's shapes, on top of the view's background.
+    def __init__(self, bands, width, height):
+        super().__init__()
+        self.bands = bands
+        self.set_size(width, height)
+        self.set_no_scroll()
+        # Not in the way of the keys, which scroll the page.
+        self.clear_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.CLICK_FOCUSABLE)
+
+        # Drawing uses these again and again, as it runs several times per scroll step.
+        self.coords = lv.area_t()
+        self.area = lv.area_t()
+        self.points = [lv.point_t() for _ in range(3)]
+        self.rect_dsc = lv.draw_rect_dsc_t()
+        self.arc_dsc = lv.draw_arc_dsc_t()
+        self.line_dsc = lv.draw_line_dsc_t()
+        self.label_dsc = lv.draw_label_dsc_t()
+        self.img_dsc = lv.draw_img_dsc_t()
+        for dsc in (self.rect_dsc, self.arc_dsc, self.line_dsc, self.label_dsc, self.img_dsc):
+            dsc.init()
+        self.line_dsc.width = 2
+        self.label_dsc.font = FONT
+        self.img_dsc.recolor_opa = 255
+        self.colors = {}
+
+    def mount(self, lvgl_parent):
+        super().mount(lvgl_parent)
+        # Goes away with the view.
+        self.lvgl_root.add_event_cb(self.on_draw, lv.EVENT.DRAW_MAIN, None)
+
+    def on_draw(self, event):
+        # An exception must not leave this callback: it would skip the rest of LVGL's redraw.
+        driver = lv.disp_get_default().driver
+        try:
+            if not passport.IS_COLOR:
+                # Else LVGL inks every pixel an edge touches, however little.
+                driver.antialiasing = 0
+            clip = event.get_clip_area()
+            self.lvgl_root.get_coords(self.coords)
+            x, y = self.coords.x1, self.coords.y1
+            for top, bottom, shapes in self.bands:
+                if y + top <= clip.y2 and y + bottom >= clip.y1:
+                    for shape in shapes:
+                        self.draw(shape, x, y, clip)
+        except Exception as e:
+            print('Signing Overview: {}'.format(e))
+        finally:
+            if not passport.IS_COLOR:
+                driver.antialiasing = 1
+
+    def color(self, hex_color):
+        color = self.colors.get(hex_color)
+        if color is None:
+            color = self.colors[hex_color] = lv.color_hex(hex_color)
+        return color
+
+    def place(self, x1, y1, x2, y2):
+        area = self.area
+        area.x1, area.y1, area.x2, area.y2 = x1, y1, x2, y2
+        return area
+
+    def draw(self, shape, x, y, clip):
+        kind = shape[0]
+        if kind == RECT:
+            _, x1, y1, x2, y2, color, to, down = shape
+            dsc = self.rect_dsc
+            dsc.bg_color = self.color(color)
+            dsc.bg_grad_dir = lv.GRAD_DIR.NONE if to is None else lv.GRAD_DIR.VER if down else lv.GRAD_DIR.HOR
+            if to is not None:
+                dsc.bg_grad_color = self.color(to)
+            lv.draw_rect(self.place(x + x1, y + y1, x + x2, y + y2), clip, dsc)
+        elif kind == ARC:
+            _, center_x, center_y, radius, width, angle, degrees, colors = shape
+            dsc = self.arc_dsc
+            dsc.width = width
+            for i, color in enumerate(colors):
+                if color is None:
+                    continue
+                start = angle + round(i * degrees / len(colors))
+                end = angle + round((i + 1) * degrees / len(colors))
+                if start > end:
+                    start, end = end, start
+                dsc.color = self.color(color)
+                # A degree over the next one, so that no gap shows between them.
+                lv.draw_arc(x + center_x, y + center_y, radius, max(0, start - 1), end + 1, clip, dsc)
+        elif kind == LINE:
+            _, x1, y1, x2, y2, color = shape
+            start, end = self.points[:2]
+            start.x, start.y, end.x, end.y = x + x1, y + y1, x + x2, y + y2
+            self.line_dsc.color = self.color(color)
+            lv.draw_line(start, end, clip, self.line_dsc)
+        elif kind == ARROW:
+            _, tip_x, tip_y, height, color = shape
+            tip, above, below = self.points
+            tip.x, tip.y = x + tip_x, y + tip_y
+            above.x, above.y = tip.x - height, tip.y - height
+            below.x, below.y = tip.x - height, tip.y + height
+            dsc = self.rect_dsc
+            dsc.bg_color = self.color(color)
+            dsc.bg_grad_dir = lv.GRAD_DIR.NONE
+            lv.draw_triangle(self.points, clip, dsc)
+        elif kind == TEXT:
+            _, text_x, text_y, text, color = shape
+            text_x, text_y = x + text_x, y + text_y
+            self.label_dsc.color = self.color(color)
+            lv.draw_label(self.place(text_x, text_y, text_x + WIDEST, text_y + FONT.line_height), clip,
+                          self.label_dsc, text, None)
+        elif kind == ICON:
+            _, icon_x, icon_y, name, color = shape
+            icon = getattr(lv, name)
+            icon_x, icon_y = x + icon_x, y + icon_y
+            self.img_dsc.recolor = self.color(color)
+            lv.draw_img(self.place(icon_x, icon_y, icon_x + icon.header.w - 1, icon_y + icon.header.h - 1), clip, icon,
+                        self.img_dsc)
 
 
 class SigningOverviewPage(LongTextPage):
+    # The review pages that follow show everything, so this one needn't be read to its end.
     def __init__(self, overview, chain, card_header=None):
-        from constants import CARD_EXTRA_HEIGHT
+        import constants
+        from display import Display
 
-        super().__init__(card_header=card_header, centered=True, require_scroll_to_end=True)
-        # Narrower margins than a text page's, as the boxes have their own, so that most
-        # rows fit on one line. The right one keeps the amounts clear of the scrollbar.
-        with Stylize(self.container) as default:
-            default.pad(left=4, right=8)
+        super().__init__(card_header=card_header, centered=True, margins=0)
+        # The room under the card's header, which is set once the page is on screen.
+        border = constants.CARD_BORDER_WIDTH + (0 if passport.IS_COLOR else constants.CARD_OUTER_MONO_BORDER_WIDTH)
+        width = Display.WIDTH - constants.CARD_PAD_LEFT - constants.CARD_PAD_RIGHT - \
+            2 * (constants.CARD_BORDER_WIDTH + border)
+        height = constants.CARD_CONTENT_HEIGHT_WITH_HEADER - border
+        chart = Chart(overview, chain.render_value, text_width, width, height)
+        self.home = chart.home
+        self.container.add_child(Drawing(chart.bands, width, chart.height))
+        if chart.strip:
+            self.add_child(Drawing(chart.strip, width, STRIP_HEIGHT))
 
-        # The inputs and outputs hang off a line down the left.
-        tree = self.box(self.container, LIGHT_GREY, lv.BORDER_SIDE.LEFT)
-        for name, coins, total, unverified in overview.sources:
-            box = self.box(tree, LIGHT_GREY)
-            self.label(box, name)
-            self.line(box, '{} coin{}'.format(coins, '' if coins == 1 else 's'),
-                      'Unverified' if unverified else ' '.join(chain.render_value(total)),
-                      COPPER if unverified else TEXT_GREY)
-        for label, value, own, warn in overview.rows():
-            color = COPPER if warn or value is None else TEXT_GREY
-            line = self.line(tree, label, 'Unverified' if value is None else chain.render_value(value)[0], color)
-            line.insert_child(0, Icon('ICON_WARNING' if warn else 'ICON_SMALL_CHECKMARK' if own else 'ICON_FORWARD',
-                                      color=HIGHLIGHT_TEXT if own and not warn else color))
+    def go_home(self):
+        # The summary, which has the sources above it and the outputs below it.
+        self.container.lvgl_root.update_layout()
+        self.container.lvgl_root.scroll_to_y(self.home, lv.ANIM.OFF)
 
-        if overview.paths is not None:
-            box = self.box(self.container, HIGHLIGHT_TEXT)
-            self.label(box, 'Possible signing paths' if len(overview.paths) > 1 else 'Signing path', HIGHLIGHT_TEXT)
-            self.label(box, '\n'.join(overview.paths) if overview.paths else 'None',
-                       TEXT_GREY if overview.paths else COPPER)
+    def mount(self, lvgl_parent):
+        super().mount(lvgl_parent)
+        self.go_home()
 
-        if overview.warnings:
-            footer = self.status_line('ICON_WARNING', COPPER_HEX, overview.footer())
-            self.container.add_child(footer)
-        else:
-            footer = self.label(self.container, overview.footer())
-        # Scrolled to the end, clear of the card's bottom edge, which overlaps the page.
-        with Stylize(footer) as default:
-            default.pad(bottom=CARD_EXTRA_HEIGHT)
-
-    def box(self, parent, color, side=lv.BORDER_SIDE.FULL):
-        full = side == lv.BORDER_SIDE.FULL
-        box = View(flex_flow=lv.FLEX_FLOW.COLUMN)
-        box.set_size(lv.pct(100), lv.SIZE.CONTENT)
-        with Stylize(box) as default:
-            default.border_width(1 if passport.IS_COLOR else 2)
-            default.border_color(color)
-            default.border_side(side)
-            default.radius(6 if full else 0)
-            default.pad(top=4, bottom=4, left=6 if full else 2, right=6 if full else 0)
-            default.pad_row(4)
-        parent.add_child(box)
-        return box
-
-    def label(self, parent, text, color=TEXT_GREY):
-        label = Label(text, color=color, center=True, recolor=False)
-        label.set_width(lv.pct(100))
-        parent.add_child(label)
-        return label
-
-    def line(self, parent, left, right, color):
-        # The right text on the right, beside the left text if it fits, else whole on
-        # the next line.
-        line = View(flex_flow=lv.FLEX_FLOW.ROW_WRAP)
-        line.set_size(lv.pct(100), lv.SIZE.CONTENT)
-        with Stylize(line) as default:
-            default.flex_align(main=lv.FLEX_ALIGN.END, cross=lv.FLEX_ALIGN.CENTER)
-            default.pad_col(2)
-        line.add_child(Label(left, color=color, recolor=False))
-        # Fills the first line. LVGL wraps a line by the size of the items that don't
-        # grow, so this one never pushes the right text down, nor makes it wrap.
-        spacer = View()
-        spacer.set_size(0, 0)
-        with Stylize(spacer) as default:
-            default.flex_grow(1)
-        line.add_child(spacer)
-        line.add_child(Label(right, color=color, recolor=False))
-        parent.add_child(line)
-        return line
+    async def display(self, auto_close_timeout=None):
+        await super().display(auto_close_timeout)
+        # Again, as display() sets the card's header, which shortens the page.
+        self.go_home()
