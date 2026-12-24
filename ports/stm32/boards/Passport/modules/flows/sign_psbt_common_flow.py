@@ -206,17 +206,26 @@ class SignPsbtCommonFlow(Flow):
 
     async def show_overview(self):
         import common
+        import qalog
         from pages import Page
+        from utime import ticks_ms, ticks_diff
 
         try:
             from pages.signing_overview_page import SigningOverviewPage
-            result = await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+            start = ticks_ms()
+            page = SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'})
+            qalog.log('TIME', 'overview built in {} ms'.format(ticks_diff(ticks_ms(), start)))
+            qalog.start_timing()
+            result = await page.show()
+            qalog.end_timing('overview')
+            page = None
             if result:
                 # Free its memory for the first review page, which may have a long OP_RETURN
                 # message. That page shows before the next redraw, so this empty one never does.
                 common.ui.set_page(Page())
             return result
-        except Exception:
+        except Exception as e:
+            qalog.log('OVERVIEW ERROR', repr(e))
             self.overview = None
 
     def review_pages(self):
