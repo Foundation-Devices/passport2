@@ -15,8 +15,16 @@ from uasyncio import sleep_ms
 
 async def erase_passport_task(on_done, full_reset):
 
-    from common import pa, settings
+    from common import flash_cache, pa, settings
     from flows import saved_flow_keys
+    from history import OutptValueCache
+
+    def erase_wallet_data():
+        settings.save()
+        settings.erase_old_copies()
+        # The saved input amounts can be matched to the coins the wallet spent and received.
+        OutptValueCache.clear()
+        flash_cache.erase_old_copies()
 
     if full_reset:
         settings.clear()
@@ -41,13 +49,24 @@ async def erase_passport_task(on_done, full_reset):
 
     await sleep_ms(1)
 
+    # Done before the seed is erased. If power is lost in between, the seed is still there
+    # to erase again. The other way round, Passport would look erased but keep this data.
+    try:
+        erase_wallet_data()
+        erased = True
+    except Exception:
+        # The seed must be erased even if this data can't be.
+        erased = False
+    await sleep_ms(1)
+
     # Save a blank secret (all zeros is a special case)
     empty_secret = bytes(SE_SECRET_LEN)
     pa.change(new_secret=empty_secret)
+    await sleep_ms(1)
 
-    await sleep_ms(1)
-    settings.save()
-    await sleep_ms(1)
+    if not erased:
+        erase_wallet_data()
+        await sleep_ms(1)
 
     # print('erase_passport_task calling on_done() 1')
     await on_done(None)
