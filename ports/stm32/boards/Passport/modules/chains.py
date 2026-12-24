@@ -184,34 +184,74 @@ class ChainsBase:
         return txt, label
 
     @staticmethod
-    def op_return_payload(script):
-        # Return the payload of a single-push OP_RETURN script, or None when the script
-        # isn't a form we can render. Sizes are checked against the actual script length,
-        # so a mis-declared push can never over-read.
+    def op_return_pushes(script):
+        # Return what an OP_RETURN script pushes, in order: bytes for each data push, or the
+        # name of an opcode that pushes a number, such as the OP_13 that starts a Runestone.
+        # None when the script holds anything else. Sizes are checked against the actual
+        # script length, so a mis-declared push can never over-read.
         ll = len(script)
+        pushes = []
+        pos = 1
 
-        if ll == 1:
+        while pos < ll:
+            opcode = script[pos]
+            pos += 1
+
+            if opcode == 0x00:
+                pushes.append('OP_0')
+                continue
+            if opcode == 0x4f:
+                pushes.append('OP_1NEGATE')
+                continue
+            if 0x51 <= opcode <= 0x60:
+                pushes.append('OP_%d' % (opcode - 0x50))
+                continue
+
+            if opcode <= 0x4b:
+                # direct push: the opcode itself is the payload length
+                size = opcode
+            elif opcode == 0x4c and pos + 1 <= ll:
+                # OP_PUSHDATA1
+                size = script[pos]
+                pos += 1
+            elif opcode == 0x4d and pos + 2 <= ll:
+                # OP_PUSHDATA2, little-endian length
+                size = script[pos] | (script[pos + 1] << 8)
+                pos += 2
+            else:
+                return None
+
+            if pos + size > ll:
+                return None
+
+            pushes.append(script[pos:pos + size])
+            pos += size
+
+        return pushes
+
+    @classmethod
+    def op_return_message(cls, script):
+        # The text to show for an OP_RETURN script, or None when it isn't a form we can render.
+        pushes = cls.op_return_pushes(script)
+        if pushes is None:
+            return None
+        if not pushes:
             # bare OP_RETURN, no payload
-            return b''
+            return ''
 
-        opcode = script[1]
+        if len(pushes) == 1 and not isinstance(pushes[0], str):
+            try:
+                return pushes[0].decode()
+            except UnicodeError:
+                # Not valid UTF-8, so show the raw bytes rather than failing the render.
+                # This build defines UnicodeError but not UnicodeDecodeError, and its
+                # bytes type has no .hex(), so both differ from CPython here.
+                return b2a_hex(pushes[0]).decode()
 
-        if 0x01 <= opcode <= 0x4b:
-            # direct push: the opcode itself is the payload length
-            start, size = 2, opcode
-        elif opcode == 0x4c and ll >= 3:
-            # OP_PUSHDATA1
-            start, size = 3, script[2]
-        elif opcode == 0x4d and ll >= 4:
-            # OP_PUSHDATA2, little-endian length
-            start, size = 4, script[2] | (script[3] << 8)
-        else:
-            return None
-
-        if start + size != ll:
-            return None
-
-        return script[start:start + size]
+        # One line per push, the data always in hex, so no push can pass for another. An
+        # empty data push still gets a line.
+        return '\n'.join(push if isinstance(push, str) else b2a_hex(push).decode() or '(empty)'
+                         for push in pushes)
 
     @classmethod
     def render_address(cls, script):
@@ -240,20 +280,13 @@ class ChainsBase:
         if ll == 34 and script[0:2] == b'\x51\x20':
             return tcc.codecs.bech32_encode(cls.bech32_hrp, 1, script[2:], tcc.codecs.BECH32_ENCODING_BECH32M)
 
-        # OP_RETURN carrying a single data push: bare, direct, PUSHDATA1 or PUSHDATA2
+        # OP_RETURN: bare, or followed only by pushes
         if ll >= 1 and script[0] == 0x6a:
-            message = cls.op_return_payload(script)
+            message = cls.op_return_message(script)
             if message is not None:
-                try:
-                    text = message.decode()
-                except UnicodeError:
-                    # Not valid UTF-8, so show the raw bytes rather than failing the render.
-                    # This build defines UnicodeError but not UnicodeDecodeError, and its
-                    # bytes type has no .hex(), so both differ from CPython here.
-                    text = b2a_hex(message).decode()
                 # Always keep the "OP_RETURN:\n" prefix: render_output() splits on that
                 # newline to recover the message body.
-                return 'OP_RETURN:\n{}'.format(text)
+                return 'OP_RETURN:\n{}'.format(message)
 
         raise ValueError('Unknown payment script', repr(script))
 
