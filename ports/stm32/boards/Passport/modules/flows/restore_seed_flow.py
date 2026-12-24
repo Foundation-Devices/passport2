@@ -99,13 +99,16 @@ class RestoreSeedFlow(Flow):
 
         if choice == 'backup':
             from flows import RestoreBackupFlow
-            from pages import InfoPage
+            from pages import InfoPage, LongSuccessPage
+            import passport
 
             if not await RestoreBackupFlow(temporary=True).run():
                 self.set_result(False)
                 return
 
-            await SuccessPage(text='Temporary seed applied').show()
+            page_class = SuccessPage if passport.IS_COLOR else LongSuccessPage
+            await page_class(text='Temporary seed applied.\n\nBack up any changes before clearing the '
+                                  'temporary seed or restarting.').show()
             if settings.get('xfp') == settings.current.get('xfp'):
                 await InfoPage('This is the same seed as your main wallet').show()
             await self.finish()

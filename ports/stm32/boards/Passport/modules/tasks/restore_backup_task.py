@@ -17,8 +17,15 @@ from backup_reader import read_backup_file
 from ubinascii import unhexlify as a2b_hex
 from errors import Error
 from pincodes import SE_SECRET_LEN
+from public_constants import MUSIG_ASK, MUSIG_REQUIRE
 
 NON_RESTORABLE_BACKUP_SETTINGS = ('bip39_passphrase', 'root_xfp', 'xfp', 'xpub')
+
+# What a temporary seed takes from its backup, with the extensions ("ext."): the wallet's own
+# settings. The Passport's (DEVICE_SETTINGS) must stay out, since they're saved to flash even
+# while a temporary seed is active.
+TEMPORARY_BACKUP_SETTINGS = ('accounts', 'derived_keys', 'multisig', 'multisig_policy', 'next_addrs',
+                             'units', 'wallet_policies')
 
 
 def restore_settings_from_backup(vals, settings):
@@ -31,6 +38,68 @@ def restore_settings_from_backup(vals, settings):
             continue
 
         settings.set(setting_key, vals[k])
+
+
+def load_temporary_settings_from_backup(vals, settings):
+    # The units in use carry over to a temporary seed, but a backup without any uses the default.
+    settings.remove('units')
+    for k in vals:
+        if not k.startswith('setting.'):
+            continue
+
+        setting_key = k[8:]
+        # Skip Verification has to be chosen on this Passport.
+        if setting_key == 'multisig_policy' and vals[k] not in (MUSIG_ASK, MUSIG_REQUIRE):
+            continue
+
+        if setting_key in TEMPORARY_BACKUP_SETTINGS or setting_key.startswith('ext.'):
+            settings.set(setting_key, vals[k])
+
+
+def check_backup_registrations(raw, node, vals):
+    # Checks the multisig wallets and wallet policies in vals against the backup's seed, and
+    # adds their MACs. Raises if the wallet policies can't be used.
+    def derive_backup_node(path):
+        child = node.clone()
+        for element in path:
+            child.derive(element)
+        return child
+
+    # Wallet policies are security-critical and cannot be restored as
+    # opaque settings.  Validate their identity, xpub encodings, network,
+    # and declared Passport-owned key against the backup's root node before
+    # changing the Secure Element secret.
+    policy_records = vals.get('setting.wallet_policies', [])
+    if policy_records:
+        from utils import xfp2str
+        from wallet_policy import validate_backup_policy_records
+        expected_fingerprint = xfp2str(node.my_fingerprint()).lower()
+
+        vals['setting.wallet_policies'] = validate_backup_policy_records(
+            policy_records, expected_fingerprint, derive_backup_node,
+            chains.get_chain)
+    elif not isinstance(policy_records, list):
+        raise ValueError('wallet_policies')
+
+    # Multisig configs are checked too, but one that fails is dropped
+    # rather than failing the restore, since it can be imported again.
+    if 'setting.multisig' in vals:
+        from multisig_wallet import validate_backup_multisig_records
+        vals['setting.multisig'] = validate_backup_multisig_records(
+            vals['setting.multisig'], node.my_fingerprint(), derive_backup_node)
+
+    # A backup is trusted like the seed in it, so its registrations get their MAC
+    # from the restored seed (see registration_mac.py).
+    from registration_mac import RegistrationKey
+    with RegistrationKey(raw) as key:
+        if 'setting.multisig' in vals:
+            from multisig_wallet import MultisigWallet
+            vals['setting.multisig'] = [key.sign(MultisigWallet.deserialize(record))
+                                        for record in vals['setting.multisig']]
+        if policy_records:
+            from wallet_policy import MiniscriptPolicy
+            vals['setting.wallet_policies'] = [key.sign(MiniscriptPolicy.deserialize(record))
+                                               for record in vals['setting.wallet_policies']]
 
 
 def read_backup_secret(decryption_password, backup_file_path):
@@ -79,17 +148,34 @@ def read_backup_secret(decryption_password, backup_file_path):
 
 
 async def apply_temporary_seed_from_backup_task(on_done, decryption_password, backup_file_path):
+    # Like a restore, but into the temporary settings only: nothing is saved.
     from common import settings
+    from settings_migration import migrate_old_settings
 
     backup, error = read_backup_secret(decryption_password, backup_file_path)
-    if error is None:
-        raw, _chain, node, _vals = backup
-        stash.blank_object(node)
-        settings.set_volatile('temporary_seed', raw)
-        with stash.SensitiveValues() as sv:
-            sv.capture_xpub(save=True)
+    if error is not None:
+        await on_done(error)
+        return
+    raw, chain, node, vals = backup
 
-    await on_done(error)
+    try:
+        check_backup_registrations(raw, node, vals)
+    except Exception:
+        stash.blank_object(raw)
+        await on_done(Error.CORRUPT_BACKUP_FILE)
+        return
+    finally:
+        stash.blank_object(node)
+
+    # The settings own the seed from here, and wipe it when it's cleared.
+    settings.set_volatile('temporary_seed', raw)
+    load_temporary_settings_from_backup(vals, settings)
+    with stash.SensitiveValues() as sv:
+        sv.chain = chain
+        sv.capture_xpub(save=True)
+    migrate_old_settings()
+
+    await on_done(None)
 
 
 async def restore_backup_task(on_done, decryption_password, backup_file_path):
@@ -111,50 +197,8 @@ async def _restore_backup(on_done, raw, chain, node, vals):
     from common import pa, settings
 
     try:
-        def derive_backup_node(path):
-            child = node.clone()
-            for element in path:
-                child.derive(element)
-            return child
-
-        # Wallet policies are security-critical and cannot be restored as
-        # opaque settings.  Validate their identity, xpub encodings, network,
-        # and declared Passport-owned key against the backup's root node before
-        # changing the Secure Element secret.
-        policy_records = vals.get('setting.wallet_policies', [])
-        if policy_records:
-            from utils import xfp2str
-            from wallet_policy import validate_backup_policy_records
-            expected_fingerprint = xfp2str(node.my_fingerprint()).lower()
-
-            vals['setting.wallet_policies'] = validate_backup_policy_records(
-                policy_records, expected_fingerprint, derive_backup_node,
-                chains.get_chain)
-        elif not isinstance(policy_records, list):
-            await on_done(Error.CORRUPT_BACKUP_FILE)
-            return
-
-        # Multisig configs are checked too, but one that fails is dropped
-        # rather than failing the restore, since it can be imported again.
-        if 'setting.multisig' in vals:
-            from multisig_wallet import validate_backup_multisig_records
-            vals['setting.multisig'] = validate_backup_multisig_records(
-                vals['setting.multisig'], node.my_fingerprint(), derive_backup_node)
-
-        # A backup is trusted like the seed in it, so its registrations get their MAC
-        # from the restored seed (see registration_mac.py).
-        from registration_mac import RegistrationKey
-        with RegistrationKey(raw) as key:
-            if 'setting.multisig' in vals:
-                from multisig_wallet import MultisigWallet
-                vals['setting.multisig'] = [key.sign(MultisigWallet.deserialize(record))
-                                            for record in vals['setting.multisig']]
-            if policy_records:
-                from wallet_policy import MiniscriptPolicy
-                vals['setting.wallet_policies'] = [key.sign(MiniscriptPolicy.deserialize(record))
-                                                   for record in vals['setting.wallet_policies']]
-
-    except Exception as e:
+        check_backup_registrations(raw, node, vals)
+    except Exception:
         await on_done(Error.CORRUPT_BACKUP_FILE)
         return
 

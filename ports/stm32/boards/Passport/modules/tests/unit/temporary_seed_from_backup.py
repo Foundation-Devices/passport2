@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Apply a temporary seed from an encrypted microSD backup, and check that only the
-# temporary seed changes and that it doesn't survive a restart.
+# Apply a temporary seed and its wallet settings from an encrypted microSD backup, and check
+# that nothing is saved: clearing the temporary seed or a restart brings the main wallet back.
 
 import os
 
@@ -13,13 +13,19 @@ import compat7z
 import stash
 import trezorcrypto
 import uasyncio as asyncio
+import ujson
 from constants import BACKUP_FILE_HEADER
 from errors import Error
 from ext_settings import ExtSettings
 from foundation import secp256k1
+from multisig_wallet import MultisigWallet
+from public_constants import AF_P2SH, AF_P2WPKH, AF_P2WSH, MUSIG_ASK, MUSIG_REQUIRE, MUSIG_SKIP
+from registration_mac import VERIFIED
 from tasks.get_seed_words_task import get_seed_words_task
 from tasks.restore_backup_task import apply_temporary_seed_from_backup_task
 from ubinascii import hexlify as b2a_hex
+from utils import get_accounts, get_derived_keys, get_next_addr, is_extension_enabled, xfp2str
+from wallet_policy import MiniscriptPolicy, WalletPolicyRegistry
 
 PATH = 'temporary-seed-backup.7z'
 CODE = '1111-2222-3333-4444-5555'
@@ -74,16 +80,59 @@ def node_of(secret):
     return stash.SecretStash.decode(secret)[2]
 
 
-def write_backup(secret, password, xprv=None):
-    # The lines Passport writes, with settings that a temporary seed must not apply.
-    lines = (
-        'chain = "BTC"',
-        'xprv = "%s"' % (xprv or BTC.serialize_private(node_of(secret))),
+def account_xpub(root, path, addr_type=None):
+    node = root.clone()
+    for element in path:
+        node.derive(0x80000000 | element)
+    return BTC.serialize_public(node, addr_type) if addr_type else BTC.serialize_public(node)
+
+
+def policy_of(secret):
+    root = node_of(secret)
+    return MiniscriptPolicy('Single', 'BTC', 'wsh(pk(@0/**))', (
+        "[%s/84'/0'/0']%s" % (xfp2str(root.my_fingerprint()).lower(), account_xpub(root, (84, 0, 0))),), (0,))
+
+
+def wallet_settings(secret):
+    # What a Passport in use has in its backup.
+    root = node_of(secret)
+    xfp = root.my_fingerprint()
+    cosigner = node_of(stash.SecretStash.encode(seed_bits=bytes(range(40, 56))))
+    deriv = "m/48'/0'/0'/2'"
+    keys = [(node.my_fingerprint(), deriv, account_xpub(node, (48, 0, 0, 2), AF_P2SH)) for node in (root, cosigner)]
+    return {
+        'accounts': [{'name': 'Savings', 'acct_num': 1, 'xfp': xfp}, {'name': 'Everyday', 'acct_num': 0, 'xfp': xfp}],
+        'derived_keys': [{'name': 'Child', 'tn': 0, 'index': 3, 'xfp': xfp}],
+        'ext.casa.enabled.' + xfp2str(xfp): True,
+        'multisig': [MultisigWallet('Vault', (1, 2), keys, 1, addr_fmt=AF_P2WSH, deriv=deriv).serialize()],
+        'multisig_policy': MUSIG_ASK,
+        'next_addrs': {'0.%d.1/%d' % (xfp, AF_P2WPKH): 7},
+        'units': 'sats',
+        'wallet_policies': [policy_of(secret).serialize()],
+        # Wrong, and must come from the seed instead.
+        'xfp': 0x11111111,
+        'xpub': 'not this one',
+        'root_xfp': 0x22222222,
+        # The Passport's own. These would be saved to flash.
+        'device_name': 'Other Passport',
+        'pin_prefix_hash': 'ab' * 32,
+        'screen_brightness': 5,
+        'terms_ok': 1,
+        # Neither the wallet's nor kept.
+        'backup_quiz': True,
+        'setup_mode': 'manual_done',
+    }
+
+
+def write_backup(secret, password, xprv=None, chain='BTC', settings=None):
+    # The lines Passport writes.
+    lines = [
+        'chain = "%s"' % chain,
+        'xprv = "%s"' % (xprv or chains.get_chain(chain).serialize_private(node_of(secret))),
         'raw_secret = "%s"' % b2a_hex(secret).rstrip(b'0').decode(),
-        'setting.xfp = 286331153',
-        'setting.units = "sats"',
-        'setting.multisig = []',
-    )
+    ]
+    for key, value in (wallet_settings(secret) if settings is None else settings).items():
+        lines.append('setting.%s = %s' % (key, ujson.dumps(value)))
     builder = compat7z.Builder(password=password)
     builder.add_data((BACKUP_FILE_HEADER + '\n'.join(lines) + '\n').encode())
     prefix, footer = builder.save('passport-backup.txt')
@@ -138,6 +187,7 @@ try:
     common.settings = settings = ExtSettings(slots=SLOTS, slot_size=SLOT_SIZE)
     settings.set('xfp', MAIN_XFP)
     settings.set('units', 'btc')
+    settings.set('device_name', 'Mine')
     settings.save()
     main_settings = dict(settings.current)
     main_flash = bytes(common.sf.data)
@@ -166,8 +216,28 @@ try:
         assert settings.get('words') == (mode == 'words')
         # The flow tells the user when the backup holds the seed already on Passport.
         assert (settings.get('xfp') == settings.current.get('xfp')) == (secret == main_secret)
-        # Of the main seed's settings, only the units and network carry over.
-        assert settings.get('units') == 'btc' and settings.get('multisig') is None
+
+        # The wallet is as it was on the Passport that made the backup.
+        assert [account['name'] for account in get_accounts()] == ['Everyday', 'Savings']
+        assert [key['name'] for key in get_derived_keys()] == ['Child']
+        assert get_next_addr(1, AF_P2WPKH, xfp, 0, False) == 7
+        assert is_extension_enabled('casa') and not is_extension_enabled('postmix')
+        assert settings.get('units') == 'sats' and settings.get('chain') == 'BTC'
+        assert settings.get('multisig_policy') == MUSIG_ASK
+        # Its multisig wallet and wallet policy can be used without a review.
+        assert [(ms.name, state) for ms, state in MultisigWallet.list_states()] == [('Vault', VERIFIED)]
+        assert [(policy.policy_id, state) for policy, state in WalletPolicyRegistry(settings).list_states()] == \
+            [(policy_of(secret).policy_id, VERIFIED)]
+
+        # This Passport's settings, and every saved one, are still its own.
+        assert settings.get('device_name') == 'Mine' and settings.get('screen_brightness') is None
+        assert settings.get('backup_quiz') is None and settings.get('setup_mode') is None
+        assert_main_unchanged()
+
+        # Changing the wallet's settings now doesn't save them either.
+        settings.set('units', 'btc')
+        settings.set('accounts', [])
+        settings.save()
         assert_main_unchanged()
 
         # Afterwards it still signs and shows its words: nothing wiped the secret the
@@ -189,18 +259,59 @@ try:
         settings.exit_temporary_mode()
         assert temporary_seed == bytearray(len(temporary_seed))
         assert settings.get('xfp') == MAIN_XFP
+        assert settings.get('units') == 'btc'
+        for key in ('accounts', 'derived_keys', 'multisig', 'multisig_policy', 'next_addrs', 'wallet_policies'):
+            assert settings.get(key) is None, key
+        assert_main_unchanged()
 
-    # A wrong code, and a backup whose secret doesn't match its xprv, change nothing.
-    write_backup(cases[0][1], CODE, xprv=BTC.serialize_private(xprv_node))
-    for password, error in (('0000-0000-0000-0000-0000', Error.INVALID_BACKUP_CODE),
-                            (SIX_WORDS, Error.INVALID_BACKUP_CODE),
-                            (CODE, Error.CORRUPT_BACKUP_FILE)):
+    # A backup from before 2.3.0, made on Testnet with the default units: its records don't
+    # name their wallet, so they become the temporary seed's.
+    old_secret = cases[0][1]
+    write_backup(old_secret, CODE, chain='TBTC', settings={
+        'accounts': [{'name': 'Old', 'acct_num': 1}],
+        'ext.casa.enabled': True,
+        'next_addrs': {'1/%d' % AF_P2WPKH: 4},
+    })
+    settings.enter_temporary_mode()
+    assert apply(CODE) == [None]
+    old_xfp = node_of(old_secret).my_fingerprint()
+    assert get_accounts() == [{'name': 'Old', 'acct_num': 1, 'xfp': old_xfp}]
+    assert settings.get('next_addrs') == {'0.%s.1/%d' % (xfp2str(old_xfp), AF_P2WPKH): 4}
+    assert is_extension_enabled('casa')
+    assert settings.get('chain') == 'TBTC' and settings.get('units') is None
+    assert settings.get('multisig') is None and settings.get('wallet_policies') is None
+    assert_main_unchanged()
+    settings.exit_temporary_mode()
+    assert chains.current_chain() is BTC
+
+    # A backup can't turn the multisig checks off, even if this Passport's main wallet has.
+    settings.set('multisig_policy', MUSIG_SKIP)
+    for policy_value, expected in ((MUSIG_REQUIRE, MUSIG_REQUIRE), (MUSIG_SKIP, None), (99, None), ('0', None)):
+        write_backup(old_secret, CODE, settings={'multisig_policy': policy_value})
+        settings.enter_temporary_mode()
+        assert apply(CODE) == [None]
+        assert settings.get('multisig_policy') == expected, (policy_value, settings.get('multisig_policy'))
+        settings.exit_temporary_mode()
+        assert settings.get('multisig_policy') == MUSIG_SKIP
+    settings.remove('multisig_policy')
+
+    # A wrong code, a backup whose secret doesn't match its xprv, and one with another seed's
+    # wallet policy change nothing.
+    def assert_refused(password, error):
         settings.enter_temporary_mode()
         assert apply(password) == [error]
         assert settings.temporary_overrides == {}
         assert settings.temporary_settings == dict(settings.default_values(), units='btc')
         assert_main_unchanged()
         settings.exit_temporary_mode()
+
+    write_backup(old_secret, CODE, xprv=BTC.serialize_private(xprv_node))
+    assert_refused('0000-0000-0000-0000-0000', Error.INVALID_BACKUP_CODE)
+    assert_refused(SIX_WORDS, Error.INVALID_BACKUP_CODE)
+    assert_refused(CODE, Error.CORRUPT_BACKUP_FILE)
+    write_backup(old_secret, CODE, settings=dict(
+        wallet_settings(old_secret), wallet_policies=[policy_of(main_secret).serialize()]))
+    assert_refused(CODE, Error.CORRUPT_BACKUP_FILE)
 finally:
     common.sf, common.settings, common.pa, compat7z.urandom, backup_reader.CardSlot = original
     try:
