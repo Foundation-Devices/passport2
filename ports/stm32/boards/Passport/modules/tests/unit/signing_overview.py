@@ -14,6 +14,7 @@ if not passport.IS_COLOR:
 
 import common
 import lvgl as lv
+import microns
 import pages
 import signing_overview
 import uasyncio
@@ -137,45 +138,66 @@ def test_model():
         ['Other accounts', 2, 11, False],
         ['Other wallets', 1, 70, False]], overview.sources
     assert overview.paths is None
-    assert overview.rows() == [('Output 1', 1, False, False), ('Change', 10, True, False), ('Fee', 1000, False, False)]
-    assert overview.footer() == 'Full details follow'
+    assert overview.rows() == (
+        [('Output 1', 1, False, False), ('Change', 10, True, False), ('Fee', 1000, False, False)], [])
+    assert overview.total() == sum(1000 + index for index in range(197)) + 81
+    assert overview.footer() is None
 
     # A multisig input names its wallet.
     multisig = Transaction([Input(9, keys=2)], sends(1))
     multisig.active_multisig = type('Wallet', (), {'name': 'Vault'})
     assert Overview(multisig).sources == [['Vault', 1, 9, False]]
 
-    # Up to 3 recipients one by one; past that, the first 2 and the rest summed. The
-    # rows kept don't grow with the outputs.
-    rows = Overview(Transaction([Input(10 ** 6)], sends(3))).rows()
-    assert [row[0] for row in rows] == ['Output 1', 'Output 2', 'Output 3', 'Fee'], rows
-    overview = Overview(Transaction([Input(10 ** 6)], sends(50, (7,))))
-    assert len(overview.sends.rows) == 3
-    assert overview.rows() == [('Output 1', 1, False, False), ('Output 2', 2, False, False),
-                               ('+48 more', sum(range(3, 51)), False, False), ('Change', 7, True, False),
-                               ('Fee', 1000, False, False)], overview.rows()
-    assert overview.footer() == 'All 50 outputs follow'
+    # Up to 3 rows on the first screen. Past that it sums the recipients, after the change
+    # and the fee, and lists them below.
+    overview = Overview(Transaction([Input(10 ** 6)], sends(2)))
+    assert [row[0] for row in overview.rows()[0]] == ['Output 1', 'Output 2', 'Fee'] and not overview.rows()[1]
+    rows, below = Overview(Transaction([Input(10 ** 6)], sends(3))).rows()
+    assert rows == [('Fee', 1000, False, False), ('3 outputs', 6, False, False)], rows
+    assert below == [('Output {}'.format(value), value, False, False) for value in (1, 2, 3)], below
+    # Up to 30 are listed; past that, the first 29 and the rest summed. The rows kept
+    # don't grow with the outputs.
+    rows, below = Overview(Transaction([Input(10 ** 6)], sends(30, (7,)))).rows()
+    assert rows == [('Change', 7, True, False), ('Fee', 1000, False, False), ('30 outputs', 465, False, False)], rows
+    assert len(below) == 30 and below[-1] == ('Output 30', 30, False, False), below
+    overview = Overview(Transaction([Input(10 ** 6)], sends(50, (7, 8))))
+    assert len(overview.sends.rows) == 30
+    rows, below = overview.rows()
+    assert rows == [('2 x Change', 15, True, False), ('Fee', 1000, False, False),
+                    ('50 outputs', 1275, False, False)], rows
+    assert len(below) == 30 and below[-2:] == [('Output 29', 29, False, False),
+                                               ('+21 more', sum(range(30, 51)), False, False)], below
+    # One recipient and much change: the change is what's listed.
+    rows, below = Overview(Transaction([Input(10 ** 6)], sends(1, (5, 6)))).rows()
+    assert rows == [('Output 1', 1, False, False), ('Fee', 1000, False, False), ('2 x Change', 11, True, False)], rows
+    assert below == [('Change 1', 5, True, False), ('Change 2', 6, True, False)], below
 
     # No change, and an OP_RETURN, numbered as the review numbers its pages.
     overview = Overview(Transaction([Input(10 ** 6)], [(0, OP_RETURN, False), (5, P2WPKH, False)]))
-    assert overview.rows()[:2] == [('OP_RETURN', 0, False, False), ('Output 2', 5, False, False)]
+    assert overview.rows()[0][:2] == [('OP_RETURN', 0, False, False), ('Output 2', 5, False, False)]
     assert overview.footer() == 'No change output'
 
     # A self-send: every output is ours.
     overview = Overview(Transaction([Input(10 ** 6)], sends(0, (5, 6)), self_send=True))
-    assert overview.rows() == [('Self-Send 1', 5, True, False), ('Self-Send 2', 6, True, False),
-                               ('Fee', 1000, False, False)]
+    assert overview.rows() == ([('Self-Send 1', 5, True, False), ('Self-Send 2', 6, True, False),
+                                ('Fee', 1000, False, False)], [])
     assert overview.footer() == 'Sending to yourself'
+    rows, below = Overview(Transaction([Input(10 ** 6)], sends(0, (5, 6, 7)), self_send=True)).rows()
+    assert rows == [('Fee', 1000, False, False), ('3 Self-Sends', 18, True, False)], rows
+    assert [row[0] for row in below] == ['Self-Send 1', 'Self-Send 2', 'Self-Send 3'], below
 
     # Rows with a warning in the review carry one, and the footer counts them all, even
     # one hidden in a summed row.
     warnings = [(SUSPICIOUS, (2, 'reason', 'path')), ('Big Fee', 'Large fee')]
     overview = Overview(Transaction([Input(10 ** 6)], sends(1, (5, 6)), warnings))
-    assert overview.rows() == [('Output 1', 1, False, False), ('Change 1', 5, True, False),
-                               ('Change 2', 6, True, True), ('Fee', 1000, False, True)], overview.rows()
+    rows, below = overview.rows()
+    assert rows == [('Output 1', 1, False, False), ('Fee', 1000, False, True), ('2 x Change', 11, True, True)], rows
+    assert below == [('Change 1', 5, True, False), ('Change 2', 6, True, True)], below
     assert overview.footer() == '2 warnings follow'
-    overview = Overview(Transaction([Input(10 ** 6)], sends(0, (1, 2, 3, 4)), [(SUSPICIOUS, (3, 'reason', 'path'))]))
-    assert overview.rows()[2] == ('+2 more', 7, True, True)
+    overview = Overview(Transaction([Input(10 ** 6)], sends(0, [1] * 40), [(SUSPICIOUS, (39, 'reason', 'path'))]))
+    rows, below = overview.rows()
+    assert rows[-1] == ('40 x Change', 40, True, True), rows
+    assert below[0] == ('Change 1', 1, True, False) and below[-1] == ('+11 more', 11, True, True), below
     assert overview.footer() == '1 warning follows'
 
     # An unverified fee: the inputs whose amounts aren't proven, and the fee, say so.
@@ -184,7 +206,7 @@ def test_model():
     transaction.fee_is_verified = False
     overview = Overview(transaction)
     assert overview.sources == [['Primary', 1, 5, False], ['Other wallets', 1, 6, True]]
-    assert overview.rows()[-1] == ('Fee', None, False, True)
+    assert overview.rows()[0][-1] == ('Fee', None, False, True) and overview.total() is None
 
     # A policy: the paths its inputs can use, as the policy pages name them.
     policy = recovery_policy()
@@ -227,79 +249,185 @@ class Keypad:
         pass
 
 
-def texts(view):
-    # Every label's text, in order, and every view that holds one.
-    found = []
-    for child in view.children or ():
-        if hasattr(child, 'text') and isinstance(child.text, str) and not child.children:
-            found.append((child.text, child))
-        found += texts(child)
-    return found
-
-
 def coords(view):
     area = lv.area_t()
     view.lvgl_root.get_coords(area)
     return area
 
 
+def pixels():
+    # Reads the screen as drawn. The simulator draws all of it into one buffer, two bytes
+    # a pixel on colour and a bit on mono.
+    from display import Display
+
+    lv.scr_act().invalidate()
+    lv.refr_now(None)
+    line = Display.LINE_SIZE_BYTES
+    data = lv.disp_get_default().driver.draw_buf.buf1.__dereference__(line * Display.HEIGHT)
+    if passport.IS_COLOR:
+        return lambda x, y: data[y * line + x * 2] | data[y * line + x * 2 + 1] << 8
+    return lambda x, y: data[y * line + (x >> 3)] >> (7 - (x & 7)) & 1
+
+
+def check_texts(drawing):
+    # Its texts, in order. Each is whole on the page, clear of the others.
+    from pages.signing_overview_page import text_width
+    from signing_overview_chart import TEXT
+
+    boxes = []
+    for top, bottom, shapes in drawing.bands:
+        for shape in drawing.shapes(shapes):
+            if shape[0] == TEXT:
+                _, x, y, text, _ = shape
+                # From the top of its capitals to its baseline.
+                box = x, y + 3, x + text_width(text) - 1, y + 13
+                assert 0 <= box[0] and box[2] < drawing.width and 0 <= box[1] and box[3] < drawing.height, (text, box)
+                assert top <= y and bottom >= y + 17, (text, top, bottom)
+                for other, (x1, y1, x2, y2) in boxes:
+                    assert box[2] < x1 or x2 < box[0] or box[3] < y1 or y2 < box[1], (text, other)
+                boxes.append((text, box))
+    return [text for text, _ in boxes]
+
+
 def test_page():
     from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT
     from display import Display
-    from pages.signing_overview_page import SigningOverviewPage
+    from pages import signing_overview_page
+    from signing_overview_chart import RECT, STRIP_HEIGHT, Chart
+    from styles.colors import FLOW_TOTAL_HEX, WHITE_HEX
     from views import Card
 
     common.settings = Settings({'accounts': ACCOUNTS, 'xfp': XFP})
     common.ui, common.keypad = UI(), Keypad()
+    # What the drawing reports: LVGL can't take an exception.
+    errors = []
+    signing_overview_page.print = errors.append
+    charts = []
+
+    def chart(*args):
+        charts.append(Chart(*args))
+        return charts[-1]
+    signing_overview_page.Chart = chart
     big = 2099999997690000
     warnings = [(SUSPICIOUS, (5, 'reason', 'path')), ('Big Fee', 'Large fee')]
     policy = recovery_policy()
-    # Too wide for mono's box, so it takes two lines there.
-    wraps = () if passport.IS_COLOR else ('Possible signing paths',)
-    # (transaction, texts shown, its footer, texts not shown)
-    for transaction, shown, footer, hidden in (
-            # Every amount in full, even the largest, on a line of its own if need be.
+    unverified = Transaction([Input(5, keys=0, proven=False)], sends(1), [('Unverified Fee', 'message')])
+    unverified.fee_is_verified = False
+    # (transaction, all of its texts, in order, or some; its warnings; whether it scrolls)
+    for transaction, shown, footer, scrolls in (
+            (Transaction([Input(5 * 10 ** 6)], [(32 * 10 ** 5, P2WPKH, False), (1798240, P2WPKH, True)], fee=1760),
+             ['Primary', '1 coin', '0.05000000 BTC', 'Output 1', '0.03200000', 'Change', '0.01798240', 'Fee',
+              '0.00001760'], None, False),
+            # Every amount in full, even the largest.
             (Transaction([Input(big + 1), Input(big, account=1)], sends(5, (big,)), warnings, fee=big + 1),
-             ['Primary', '1 coin', '20999999.97690001 BTC', 'Savings', '20999999.97690000 BTC', 'Output 1',
-              '0.00000001', '+3 more', '0.00000012', 'Change', '20999999.97690000', 'Fee'],
-             '2 warnings follow', []),
-            (Transaction([Input(3 * 10 ** 6, keys=0)], sends(1)), ['Other wallets', '0.03000000 BTC'],
-             'No change output', []),
-            (Transaction([Input(10 ** 6)], sends(0, (5, 6)), self_send=True), ['Self-Send 1', 'Self-Send 2'],
-             'Sending to yourself', []),
+             ['Primary', '1 coin', '20999999.97690001', 'Savings', '1 coin', '20999999.97690000', '2 sources',
+              '2 coins', '41999999.95380001', 'Change', '20999999.97690000', 'Fee', '20999999.97690001', '5 outputs',
+              '0.00000015', 'Output 1', '0.00000001', 'Output 2', '0.00000002', 'Output 3', '0.00000003', 'Output 4',
+              '0.00000004', 'Output 5', '0.00000005'], '2 warnings follow', True),
+            # The footer that isn't a warning, where there's room for it.
+            (Transaction([Input(3 * 10 ** 6, keys=0)], sends(1)),
+             ['Other wallets', '0.03000000 BTC'] + (['No change output'] if passport.IS_COLOR else []), None, False),
+            (Transaction([Input(10 ** 6) for _ in range(212)], sends(0, (5, 6)), self_send=True),
+             ['212 coins', 'Self-Send 1', 'Self-Send 2'], None, False),
+            (unverified, ['Unverified', 'Output 1', '0.00000001', 'Fee', 'Unverified'], '1 warning follows', False),
+            (Transaction([Input(10 ** 9)], sends(150)), ['150 outputs', 'Output 29', '+121 more', '0.00010890'], None,
+             True),
             # The heading says whether one path or several are possible.
-            (policy_transaction(policy, (0xfffffffd,)), ['Recovery', 'Signing path', 'Spend now (1-of-1)'],
-             'No change output', ['Possible signing paths']),
-            (policy_transaction(policy, (10,)), ['Recovery', 'Possible signing paths'], 'No change output',
-             ['Signing path'])):
+            (policy_transaction(policy, (0xfffffffd,)), ['Recovery', 'Signing path', 'Spend now (1-of-1)'], None,
+             not passport.IS_COLOR),
+            (policy_transaction(policy, (10,)), ['Recovery', 'Possible signing paths', 'Spend now (1-of-1)'], None,
+             True)):
         overview = Overview(transaction)
         card = Card(title='Overview')
+        card.set_pos(CARD_PAD_LEFT, STATUSBAR_HEIGHT)
         card.set_size(Display.WIDTH - (CARD_PAD_LEFT + CARD_PAD_RIGHT),
                       Display.HEIGHT - (CARD_PAD_BOTTOM + STATUSBAR_HEIGHT))
         card.mount(lv.scr_act())
-        page = SigningOverviewPage(overview, Chain())
+        page = signing_overview_page.SigningOverviewPage(overview, Chain())
+        group = lv.group_create()
         try:
             card.set_page(page)
             lv.scr_act().update_layout()
-            labels = texts(page)
-            shown_texts = [text for text, _ in labels]
-            for text in shown + [footer]:
-                assert text in shown_texts, (text, shown_texts)
-            for text in hidden:
-                assert text not in shown_texts, (text, shown_texts)
-            # Nothing runs past the right edge of the page's text, and no name, amount,
-            # heading or footer wraps but those that must.
-            right = coords(page.container).x2 - page.container.lvgl_root.get_style_pad_right(0)
-            for text, label in labels:
-                area = coords(label)
-                assert area.x2 <= right, (text, area.x2, right)
-                if (text in shown or text == footer) and text not in wraps:
-                    root = label.lvgl_root
-                    height = area.y2 - area.y1 + 1 - root.get_style_pad_top(0) - root.get_style_pad_bottom(0)
-                    assert height <= root.get_style_text_font(lv.PART.MAIN).line_height, (text, height)
+            page.attach(group)
+            # Forward works at once, without scrolling to the end.
+            assert page.right_micron is microns.Forward and page.reviewed
+
+            flow = page.container.children[0]
+            found = check_texts(flow)
+            assert [text for text in found if text in shown] == shown, (shown, found)
+            assert ('Signing path' in shown) == ('Signing path' in found), found
+
+            # It fills the page, down to the warnings, which stay on screen.
+            root = page.container.lvgl_root
+            whole, view, area = coords(page), coords(page.container), coords(flow)
+            assert (area.x1, area.x2) == (whole.x1, whole.x2), (area.x1, area.x2, whole.x1, whole.x2)
+            assert view.y2 - view.y1 + 1 == charts[-1].view, (view.y1, view.y2, charts[-1].view)
+            if footer:
+                strip = page.children[1]
+                assert check_texts(strip) == [footer]
+                bottom = coords(strip)
+                assert bottom.y2 - bottom.y1 + 1 == STRIP_HEIGHT
+                assert bottom.y1 == view.y2 + 1 and bottom.y2 == whole.y2, (bottom.y1, view.y2, bottom.y2, whole.y2)
+            else:
+                assert len(page.children) == 1 and view.y2 == whole.y2
+
+            # It opens on the summary, below the sources if several. The line with the
+            # total is on it, in its colour, and beside it the page is white.
+            assert root.get_scroll_y() == page.home, (root.get_scroll_y(), page.home)
+            assert (page.home > 0) == (len(overview.sources) > 1)
+            total = [shape for _, _, shapes in flow.bands if isinstance(shapes, list) for shape in shapes
+                     if shape[0] == RECT and shape[5] == FLOW_TOTAL_HEX and shape[3] - shape[1] > 60]
+            if overview.total() is not None:
+                x, y = area.x1 + total[0][1], area.y1 + total[0][2]
+                pixel = pixels()
+                assert view.y1 <= y < view.y2
+                # Its top edge, as the largest amount fills the rest.
+                assert pixel(x, y) == lv.color_hex(FLOW_TOTAL_HEX).full, pixel(x, y)
+                white = lv.color_hex(WHITE_HEX).full if passport.IS_COLOR else 1
+                assert pixel(whole.x1, view.y1 + 1) == white, pixel(whole.x1, view.y1 + 1)
+
+            # The keys scroll all of it, drawing it without an error. The rows below the
+            # first screen are made as they come on screen, and only a few are kept, however
+            # many there are: enough for all those on screen, which are then made once.
+            for key, left in ((lv.KEY.UP, root.get_scroll_top), (lv.KEY.DOWN, root.get_scroll_bottom)):
+                assert key == lv.KEY.UP or (left() > 0) == scrolls, left()
+                for _ in range(60):
+                    if left() <= 0:
+                        break
+                    before = left()
+                    group.send_data(key)
+                    assert left() < before, before
+                    lv.refr_now(None)
+                    y = coords(flow).y1
+                    on_screen = [shapes for top, bottom, shapes in flow.bands if not isinstance(shapes, list) and
+                                 y + top <= view.y2 and y + bottom >= view.y1]
+                    assert all(index in flow.kept for index in on_screen), (on_screen, flow.kept)
+                    assert len(flow.kept) <= signing_overview_page.MOST_KEPT, len(flow.kept)
+                assert left() <= 0
+            below = len(charts[-1].below)
+            assert below == sum(not isinstance(shapes, list) for _, _, shapes in flow.bands)
+            assert not below or below - 1 in flow.kept, flow.kept
+
+            # If there's no room for one, the kept ones make room.
+            if below:
+                failures = [MemoryError()]
+
+                def full(index):
+                    if failures:
+                        raise failures.pop()
+                    return charts[-1].listed(index)
+                flow.listed = full
+                flow.kept.pop(0, None)
+                assert flow.shapes(0) and not failures and list(flow.kept) == [0], flow.kept
+            assert not errors, errors
+            assert lv.disp_get_default().driver.antialiasing
         finally:
+            page.detach()
             page.unmount()
             card.unmount()
+            group._del()
+    del signing_overview_page.print
+    signing_overview_page.Chart = Chart
 
 
 class ReviewFlow(SignPsbtCommonFlow):
@@ -320,8 +448,13 @@ class ReviewFlow(SignPsbtCommonFlow):
 class ReviewPage:
     shown = []
     responses = []
+    # Texts whose page there's no room for, the first time.
+    no_room = []
 
     def __init__(self, text, **kwargs):
+        if text in self.no_room:
+            self.no_room.remove(text)
+            raise MemoryError('no room for the page')
         self.shown.append(text)
 
     async def show(self):
@@ -381,6 +514,7 @@ async def test_flow():
     assert args['text'] == 'Show a summary of each transaction before its details when signing.'
     page = SettingPage(**args)
     assert page.get_setting() is False
+    assert page.text_view.text == args['text']
     page.save_setting(True)
     assert common.settings.get('signing_overview') is True
 
@@ -420,6 +554,14 @@ async def test_flow():
         assert built == [transaction]
         assert await run_flow(transaction, True, [True, False, False]) == (None, review[:2] + review[:1])
         assert built == [transaction]
+        OverviewPage.fail = False
+
+        # No room for a review page after the overview: it goes on from that page without
+        # the overview, instead of ending there.
+        for text in review:
+            ReviewPage.no_room = [text]
+            assert await run_flow(transaction, True, [True] * (len(review) + 1)) == ('signed', ['overview'] + review)
+            assert not ReviewPage.no_room and built == [transaction]
     finally:
         pages.LongTextPage, signing_overview.Overview, signing_overview_page.SigningOverviewPage = originals
         OverviewPage.fail = False
