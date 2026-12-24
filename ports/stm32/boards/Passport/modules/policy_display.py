@@ -770,16 +770,31 @@ def format_signing_pages(policy, compatible_indexes=None, unusable_indexes=()):
     pages = () if unusable_indexes and not compatible_indexes else \
         _signing_pages(policy, compatible_indexes)
     if not unusable_indexes:
-        return pages
+        # With no usable path at all, that's the only thing to say.
+        return pages if compatible_indexes == () else _with_other_paths(policy, pages)
     # Passport still signs a Taproot leaf whose timelocks this transaction can't
     # meet, so the review names those paths too.
     all_paths = policy_paths(policy)
-    return pages + ((
+    return _with_other_paths(policy, pages + ((
         'Wallet\n{}\n\n'
         "{} these paths, which this transaction can't use:\n{}\n\n"
         "Its timelocks don't allow them, so the network won't accept these signatures."
     ).format(_escape(policy.name), 'Passport also signs' if compatible_indexes else 'Passport signs',
-             '\n'.join(_path_name(all_paths[index]) for index in unusable_indexes)),)
+             '\n'.join(_path_name(all_paths[index]) for index in unusable_indexes)),))
+
+
+def _with_other_paths(policy, pages):
+    """Name on the first page the paths without a key of Passport's.
+
+    Their keys control the wallet, change included, even when this transaction can't use
+    them, and the paths that Passport signs don't show that.
+    """
+    others = [_path_name(path) for path in policy_paths(policy)
+              if not any(key in policy.owned_key_indexes for key in path['keys'])]
+    if not others:
+        return pages
+    return ('{}\n\nThis wallet can also be spent without this Passport:\n{}'.format(pages[0], '\n'.join(others)),) + \
+        tuple(pages[1:])
 
 
 def _signing_pages(policy, compatible_indexes):
