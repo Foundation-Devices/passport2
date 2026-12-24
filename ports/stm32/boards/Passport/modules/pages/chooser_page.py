@@ -16,6 +16,8 @@ import common
 #   options=[{'label': 'Mainnet', value: 'BTC'}, {'label': 'Testnet', value: 'TBTC'}]
 #   options=[{'label': 'Off', value: 0}, {'label': '25%', value: 25}, {'label': '50%', value: 50},
 #            {'label': '75%', value: 75}, {'label': '100%', value: 100}]
+#
+# `text_margins` is (top, bottom, sides), for a text too long for the usual ones.
 
 
 class ChooserPage(Page):
@@ -23,7 +25,7 @@ class ChooserPage(Page):
             self, card_header=None, statusbar=None, options=[],
             initial_value=None, on_change=None, scroll_fix=False,
             icon=None, icon_color=CHOOSER_ICON, text=None, center=False, item_icon='ICON_SMALL_CHECKMARK',
-            left_micron=None, right_micron=None, icon_pad=0):
+            left_micron=None, right_micron=None, icon_pad=0, text_margins=None):
 
         from views import ListItem, View
         import passport
@@ -87,9 +89,13 @@ class ChooserPage(Page):
 
             self.text_view = Label(text=self.text, color=NORMAL_TEXT)
             self.text_view.set_width(lv.pct(100))
+            # Air around the text, unless the icon above it already gives it some.
+            if text_margins is None:
+                text_margins = (0, 12, 0) if icon is not None else (20, 18, 16) if passport.IS_COLOR else (12, 12, 14)
+            top, bottom, sides = text_margins
             with Stylize(self.text_view) as default:
                 default.text_align(lv.TEXT_ALIGN.CENTER)
-                default.pad(bottom=12)
+                default.pad(top=top, bottom=bottom, left=sides, right=sides)
             self.add_child(self.text_view)
 
         # Add a scroll container for the list items, but disable scrollbars until attached

@@ -267,15 +267,16 @@ async def check(psbt, sources, paths=None):
         return found[0]
 
     sent = 0
-    for label, value, own, warn in overview.rows():
+    rows, below = overview.rows()
+    assert not below, 'Every output is shown here'
+    for label, value, own, warn in rows:
         if label == 'Fee':
             continue
-        assert not label.startswith('+'), 'Every output is shown here'
         title = 'Change Amount' if label == 'Change' else label + '/'
         assert render_amount(flow.chain, value) in page(title), (label, pages)
         if not own:
             sent += value
-    assert sent + sum(value for label, value, own, _ in overview.rows() if own) == psbt.total_value_out
+    assert sent + sum(value for label, value, own, _ in rows if own) == psbt.total_value_out
 
     fee = [text for text in pages if 'Network Fee' in text]
     if overview.fee is None:
@@ -327,10 +328,13 @@ async def every_output(settings):
     finally:
         pages.LongTextPage, signing_overview_page.SigningOverviewPage, sign_psbt_common_flow.spinner_task = originals
 
-    # On, the overview comes first and sums up the last recipients. The pages after it
-    # are the same as with it off.
+    # On, the overview comes first and sums up the outputs. The pages after it are the same
+    # as with it off.
     overview = shown[True][0]
-    assert [row[0] for row in overview.rows()] == ['Output 1', 'Output 2', '+3 more', 'Change 1', 'Change 2', 'Fee']
+    rows, below = overview.rows()
+    assert rows == [('2 x Change', 499000, True, False), ('Fee', 1000, False, False),
+                    ('5 outputs', 600000, False, False)], rows
+    assert [row[:2] for row in below] == [('Output {}'.format(index + 1), 100000 + 10000 * index) for index in range(5)]
     review = shown[False]
     assert shown[True][1:] == review
     # Each output on a page of its own, with its title, amount and full address. Change
@@ -359,16 +363,17 @@ async def run_test():
         settings.set('accounts', [{'name': 'Savings', 'acct_num': 1, 'xfp': XFP}])
         psbt = await read(SINGLE_SIG_PSBT)
         overview = await check(psbt, [['Primary', 3, 1000000, False], ['Savings', 1, 250000, False]])
-        assert overview.rows() == [('Output 1', 900000, False, False), ('Change', 349000, True, False),
-                                   ('Fee', 1000, False, False)], overview.rows()
-        assert overview.footer() == 'Full details follow'
+        assert overview.rows() == ([('Output 1', 900000, False, False), ('Change', 349000, True, False),
+                                    ('Fee', 1000, False, False)], []), overview.rows()
+        assert overview.footer() is None
     elif CASE == 'multisig':
         settings.set('chain', 'TBTC')
         settings.set('xfp', XFP)
         wallet = MultisigWallet('Vault', (2, 2), MULTISIG_XPUBS, -1, addr_fmt=AF_P2WSH, chain_type='TBTC')
         psbt = await read(MULTISIG_PSBT, wallet)
         overview = await check(psbt, [['Vault', 2, 100000, False]])
-        assert overview.rows() == [('Output 1', 99000, False, False), ('Fee', 1000, False, False)], overview.rows()
+        assert overview.rows() == (
+            [('Output 1', 99000, False, False), ('Fee', 1000, False, False)], []), overview.rows()
         assert overview.footer() == 'No change output'
     else:
         policy = MiniscriptPolicy('Recovery', 'BTC', 'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older(10))))',
@@ -380,8 +385,8 @@ async def run_test():
         psbt = await read(POLICY_PSBT)
         # Its sequence disables relative timelocks, so only the path without one is usable.
         overview = await check(psbt, [['Recovery', 1, 100000, True]], ['Spend now (1-of-1)'])
-        assert overview.rows() == [('Output 1', 40000, False, False), ('Change', 59000, True, False),
-                                   ('Fee', None, False, True)], overview.rows()
+        assert overview.rows() == ([('Output 1', 40000, False, False), ('Change', 59000, True, False),
+                                    ('Fee', None, False, True)], []), overview.rows()
         assert overview.footer() == '1 warning follows'
 
 
