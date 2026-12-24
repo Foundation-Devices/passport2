@@ -70,7 +70,9 @@ STATIC mp_obj_t mod_passport_System_make_new(const mp_obj_type_t* type,
 ///     """
 ///     Perform a warm reset of the system (should be mostly the same as turning it off and then on).
 ///     """
+extern void qa_crash_save(const char *what, uint32_t from, const void *regs);
 STATIC mp_obj_t mod_passport_System_reset(mp_obj_t self) {
+    qa_crash_save("rset", 0, NULL);
     passport_reset();
     return mp_const_none;
 }
