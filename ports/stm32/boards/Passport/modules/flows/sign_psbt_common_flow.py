@@ -192,10 +192,19 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(None)
 
     async def show_overview(self):
+        import qalog
+        from utime import ticks_ms, ticks_diff
         try:
             from pages.signing_overview_page import SigningOverviewPage
-            return await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
-        except Exception:
+            start = ticks_ms()
+            page = SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'})
+            qalog.log('TIME', 'overview built in {} ms'.format(ticks_diff(ticks_ms(), start)))
+            qalog.start_timing()
+            result = await page.show()
+            qalog.end_timing('overview')
+            return result
+        except Exception as e:
+            qalog.log('OVERVIEW ERROR', repr(e))
             self.overview = None
 
     def review_pages(self):

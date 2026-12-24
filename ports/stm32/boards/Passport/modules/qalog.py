@@ -17,6 +17,9 @@ _buf_len = 0
 _seq = 0
 _started = False
 
+# While a page is timed: how many redraws took over 3 ms, their total and longest (ms).
+timing = None
+
 # The card slot is busy while a flow holds it: flushing then would unmount it under them.
 card_depth = 0
 
@@ -66,9 +69,10 @@ def _context():
         import chains
         from utils import xfp2str, has_temporary_seed
         xfp = common.settings.get('xfp')
-        return 'chain={} xfp={}{}'.format(chains.current_chain().ctype,
-                                          xfp2str(xfp) if xfp is not None else '-',
-                                          ' temp' if has_temporary_seed() else '')
+        import gc
+        return 'chain={} xfp={}{} free={}'.format(chains.current_chain().ctype,
+                                                  xfp2str(xfp) if xfp is not None else '-',
+                                                  ' temp' if has_temporary_seed() else '', gc.mem_free())
     except Exception:
         return ''
 
@@ -78,7 +82,8 @@ def log(kind, msg=''):
     try:
         if not _started:
             _started = True
-            log('BOOT', 'qa-1221 build, ' + _context())
+            log('BOOT', 'qa-1224 build, ' + _context())
+            _log_crash()
         _seq += 1
         import utime
         line = '{} {} {} {}\n'.format(_seq, utime.ticks_ms(), kind, msg)
@@ -88,6 +93,42 @@ def log(kind, msg=''):
             _buf_len -= len(_buf.pop(0))
     except Exception:
         pass
+
+
+def _log_crash():
+    # What qa_crash_save() in stm32_it.c kept in the RTC's backup registers.
+    import passport
+    if passport.IS_SIMULATOR:
+        return
+    import machine
+    log('RESET', 'cause={}'.format(machine.reset_cause()))
+    mem32 = machine.mem32
+    mem32[0x580244f4] = mem32[0x580244f4] | 1 << 16
+    mem32[0x58024800] = mem32[0x58024800] | 1 << 8
+    regs = [mem32[0x58004050 + 4 * i] & 0xffffffff for i in range(32)]
+    if regs[0] != 0x51434841:
+        return
+    mem32[0x58004050] = 0
+    log('CRASH', ' '.join('{:08x}'.format(reg) for reg in regs[1:]))
+
+
+def start_timing():
+    global timing
+    timing = [0, 0, 0]
+
+
+def add_time(ms):
+    if timing is not None and ms > 3:
+        timing[0] += 1
+        timing[1] += ms
+        timing[2] = max(timing[2], ms)
+
+
+def end_timing(name):
+    global timing
+    if timing is not None:
+        log('TIME', '{} redraws={} total={} ms longest={} ms'.format(name, *timing))
+        timing = None
 
 
 def text_of(page):
