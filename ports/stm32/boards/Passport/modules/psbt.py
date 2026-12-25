@@ -2167,7 +2167,14 @@ class psbtObject(psbtProxy):
         # print('self.num_inputs = {}'.format(self.num_inputs ))
 
         # all the ins are in sequence starting at this position
-        self.vin_start = _skip_n_objs(fd, num_in, 'CTxIn')
+        self.vin_start = fd.tell()
+        for _ in range(num_in):
+            fd.seek(32 + 4, 1)
+            # BIP-174 also requires every scriptSig to be empty. The signed PSBT keeps
+            # this transaction as it is, and other wallets would refuse to open it.
+            if deser_compact_size(fd) != 0:
+                raise FatalPSBTIssue('Unsigned transaction must not include signature data')
+            fd.seek(4, 1)
 
         # next is outputs
         self.num_outputs = deser_compact_size(fd)
