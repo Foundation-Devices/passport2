@@ -61,6 +61,11 @@ class CardMissingError(RuntimeError):
     pass
 
 
+def safe_filename(filename):
+    # Names typed on Passport or set by a wallet can have characters that FAT refuses. '/' would name a folder.
+    return ''.join('_' if ch in ' "*/:<>?\\|' or ch < ' ' else ch for ch in filename)
+
+
 class CardSlot:
     # Touch interface must be disabled during any SD Card usage!
     last_change = None
@@ -154,7 +159,6 @@ class CardSlot:
         # - assuming we will write to it, so cannot exist
         # - return None,None if no SD card or can't mount, etc.
         # - no UI here please
-        import ure
         import uos
 
         assert self.active      # used out of context mgr
@@ -169,16 +173,16 @@ class CardSlot:
         ext = '.' + ext
 
         # look for existing numbered files, even if some are deleted, and pick next
-        # highest filename
+        # highest filename. Names that differ only by case are the same file on FAT.
         highest = 0
-        pat = ure.compile(basename + r'-(\d+)' + ext)
+        prefix, suffix = (basename + '-').lower(), ext.lower()
 
         files = uos.ilistdir(path)
         for fn, *var in files:
-            m = pat.match(fn)
-            if not m:
-                continue
-            highest = max(highest, int(m.group(1)))
+            fn = fn.lower()
+            number = fn[len(prefix):-len(suffix)]
+            if fn.startswith(prefix) and fn.endswith(suffix) and number.isdigit():
+                highest = max(highest, int(number))
 
         fname = path + '/' + basename + ('-%03d' % (highest + 1)) + ext
 
