@@ -13,10 +13,29 @@ from pincodes import SE_SECRET_LEN
 from uasyncio import sleep_ms
 
 
+def remove_dev_pubkey():
+    # Without this, firmware signed with the previous owner's key would still install.
+    from common import system
+    from utils import clear_cached_pubkey, is_all_zero, read_user_firmware_pubkey
+
+    if system.is_user_firmware_installed():
+        # The bootloader needs the key to start this firmware, so it has to stay.
+        return True
+
+    was_read, pubkey = read_user_firmware_pubkey()
+    if was_read and is_all_zero(pubkey):
+        return True
+
+    clear_cached_pubkey()
+    return system.set_user_firmware_pubkey(bytearray(64))
+
+
 async def erase_passport_task(on_done, full_reset):
 
     from common import pa, settings
     from flows import saved_flow_keys
+
+    dev_pubkey_removed = remove_dev_pubkey()
 
     if full_reset:
         settings.clear()
@@ -50,5 +69,6 @@ async def erase_passport_task(on_done, full_reset):
     await sleep_ms(1)
 
     # print('erase_passport_task calling on_done() 1')
-    await on_done(None)
+    await on_done(None if dev_pubkey_removed else
+                  'Seed and wallet settings erased. The Developer PubKey is still installed.')
     # print('erase_passport_task calling on_done() 2')
