@@ -71,7 +71,8 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
             if not result_2:
                 return
 
-        securely_blank_file(self.file_path)
+        if self.added_signature:
+            securely_blank_file(self.file_path)
         self.goto(self.show_success)
 
     def write_psbt_fn(self, filename):
