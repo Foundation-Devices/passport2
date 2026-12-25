@@ -17,8 +17,14 @@ from backup_reader import read_backup_file
 from ubinascii import unhexlify as a2b_hex
 from errors import Error
 from pincodes import SE_SECRET_LEN
+from public_constants import MUSIG_ASK, MUSIG_REQUIRE
 
-NON_RESTORABLE_BACKUP_SETTINGS = ('bip39_passphrase', 'root_xfp', 'xfp', 'xpub')
+# With the extensions ("ext."), all that a restore takes from a backup's settings. The rest belongs to the
+# Passport it was made on, or protects this one: Auto-Shutdown and Security Words keep the values set here.
+RESTORABLE_BACKUP_SETTINGS = (
+    'accounts', 'backup_privacy', 'derived_keys', 'device_name', 'last_qr_brightness', 'last_qr_size_idx',
+    'multisig', 'multisig_policy', 'next_addrs', 'screen_brightness', 'signing_overview', 'units',
+    'wallet_policies')
 
 
 def restore_settings_from_backup(vals, settings):
@@ -27,7 +33,11 @@ def restore_settings_from_backup(vals, settings):
             continue
 
         setting_key = k[8:]
-        if setting_key in NON_RESTORABLE_BACKUP_SETTINGS:
+        if setting_key not in RESTORABLE_BACKUP_SETTINGS and not setting_key.startswith('ext.'):
+            continue
+
+        # Skip Verification has to be chosen on this Passport.
+        if setting_key == 'multisig_policy' and vals[k] not in (MUSIG_ASK, MUSIG_REQUIRE):
             continue
 
         settings.set(setting_key, vals[k])
