@@ -23,12 +23,21 @@ class ErasePassportFlow(Flow):
         self.success_page.set_result(True)
 
     async def confirm_erase(self):
+        from common import system
+
+        page_class = QuestionPage if passport.IS_COLOR else LongQuestionPage
+        if system.is_user_firmware_installed():
+            if not await page_class(
+                "Custom firmware is installed, so the Developer PubKey can't be erased.\n\n" +
+                    'To erase it too, install official Foundation firmware first.\n\nContinue without it?').show():
+                self.set_result(False)
+                return
+
         if not await QuestionPage(
                 'Are you sure you want to erase this Passport? All funds will be lost if not backed up.').show():
             self.set_result(False)
             return
 
-        page_class = QuestionPage if passport.IS_COLOR else LongQuestionPage
         if not await page_class(
             'Without a proper backup, you could lose all funds associated with this device.\n\n' +
                 'Please confirm you understand these risks.').show():
@@ -61,9 +70,9 @@ class ErasePassportFlow(Flow):
             machine.reset()
 
         else:
-            # This should neer happen now, since erase_passport_task only returns None
+            # The seed and settings are erased, but the Developer PubKey isn't. Retry erases again.
             result = await ErrorPage(
-                text='Erasing Passport has failed: {}'.format(error),
+                text=error,
                 left_micron=microns.Shutdown,
                 right_micron=microns.Retry).show()
             if result:
