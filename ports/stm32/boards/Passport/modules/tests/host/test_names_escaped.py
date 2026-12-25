@@ -146,8 +146,10 @@ def test_a_single_key_type_names_the_existing_key(load):
 def test_the_signed_page_escapes_file_names(load):
     module = runpy.run_path(str(MODULES / 'flows/sign_psbt_flow.py'))
     flow_class = next(value for value in module.values() if hasattr(value, 'show_signed'))
+    flow = object.__new__(flow_class)
+    flow.added_signature = True
 
-    asyncio.run(flow_class.show_signed(object.__new__(flow_class), 'Signed file\n/sd/' + NAME))
+    asyncio.run(flow.show_signed('Signed file\n/sd/' + NAME))
 
     assert Page.shown == ['Signed file\n/sd/' + ESCAPED]
 

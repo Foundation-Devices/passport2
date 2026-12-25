@@ -25,10 +25,13 @@ TOO_LARGE_ON_MICROSD = ('error', 'This transaction is too large to show as a QR 
 # The page after signing, by its first line: once the PSBT is saved to microSD, and before
 # QR signing ends without saving it.
 SAVED = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Updated PSBT')
+ALREADY_SIGNED = ('success', 'Already signed', 'ScanQR', 'Checkmark', 'Updated PSBT')
 FINISH = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Did your wallet scan the signed transaction?')
 
 
 class SignedPsbt:
+    signs_any = True
+
     def __init__(self, data=SIGNED):
         self.data = data
 
@@ -281,6 +284,12 @@ def test_microsd_signing_shows_the_signed_psbt_as_a_psbt_ur(signing, encoder, sa
     assert signing.saved.read_bytes() == saved
     qr = ('qr', 'UR2', ('psbt', SIGNED), 'Back', 'Checkmark', 'SIGNED')
     assert signing.events == [('save', 'tx-part.psbt'), ('blank', signing.picked), SAVED, qr, SAVED, qr]
+
+
+def test_a_psbt_passport_signed_before_keeps_the_original_file(signing, monkeypatch):
+    monkeypatch.setattr(SignedPsbt, 'signs_any', False)
+    signing.run(signing.flows.SignPsbtMicroSDFlow, success=[True])
+    assert signing.events == [('save', 'tx-part.psbt'), ALREADY_SIGNED]
 
 
 def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
