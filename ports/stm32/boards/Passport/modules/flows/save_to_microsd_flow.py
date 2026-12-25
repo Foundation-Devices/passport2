@@ -116,7 +116,9 @@ class SaveToMicroSDFlow(Flow):
 
     async def success(self):
         from pages import SuccessPage
-        await SuccessPage(text='Saved {} as {}'.format(self.success_text, self.out_full),
+        from utils import escape_text
+
+        await SuccessPage(text='Saved {} as {}'.format(self.success_text, escape_text(self.out_full)),
                           right_micron=self.show_check) \
             .show(auto_close_timeout=self.auto_timeout)
         self.set_result(self.out_full)

@@ -56,12 +56,12 @@ class TemporarySeedFlow(Flow):
 
     async def use_child_seed(self):
         from derived_key import get_key_type_from_tn
-        from utils import spinner_task
+        from utils import escape_text, spinner_task
         from tasks import save_seed_task
         from pages import ErrorPage, SuccessPage, InfoPage
         import microns
 
-        result = await InfoPage('{} will be used as a temporary seed'.format(self.key['name']),
+        result = await InfoPage('{} will be used as a temporary seed'.format(escape_text(self.key['name'])),
                                 left_micron=microns.Back).show()
 
         if not result:
