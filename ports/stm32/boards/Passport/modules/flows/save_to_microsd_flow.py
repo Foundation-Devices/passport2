@@ -20,9 +20,10 @@ class SaveToMicroSDFlow(Flow):
                  progress_text=None,  # Shown while writing, instead of "Writing <success_text>"
                  failure_text=None):  # Shown on a write error, with the error and file name as details
         import microns
+        from files import safe_filename
         from utils import bind, show_card_missing
 
-        self.filename = filename.replace(' ', '_')
+        self.filename = safe_filename(filename)
         self.data = data
         self.write_fn = write_fn
         self.success_text = success_text
