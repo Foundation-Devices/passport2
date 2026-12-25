@@ -395,12 +395,12 @@ def swap_policy_key(record):
     swapped = MiniscriptPolicy(record['n'], record['net'], record['t'], (record['k'][0], OTHER_POLICY_KEY),
                                tuple(record['o']))
     record.update(k=[key.canonical() for key in swapped.keys], id=swapped.policy_id)
-    return swapped.policy_id
+    return swapped.registration_id
 
 
-def policy_used(env, policy_id):
+def policy_used(env, registration_id):
     registry = policy_registry(env)
-    return (getattr(registry.get(policy_id), 'name', None),
+    return (getattr(registry.get(registration_id), 'name', None),
             [policy.name for policy in registry.iter_policies()],
             [policy.name for policy in registry.iter_policies('6738736c')])
 
@@ -409,34 +409,33 @@ def test_policy_registration_adds_the_mac(env):
     policy = make_policy()
     policy_registry(env).save(policy)
     assert env.common.settings.current['wallet_policies'][0]['mac']
-    assert policy_used(env, policy.policy_id) == ('Recovery', ['Recovery'], ['Recovery'])
+    assert policy_used(env, policy.registration_id) == ('Recovery', ['Recovery'], ['Recovery'])
 
 
 def test_a_swapped_policy_key_is_refused(env):
     policy_registry(env).save(make_policy())
-    policy_id = swap_policy_key(env.common.settings.current['wallet_policies'][0])
-    assert policy_used(env, policy_id) == (None, [], [])
-    assert policy_registry(env).find(policy_id)[1] == REFUSED
+    registration_id = swap_policy_key(env.common.settings.current['wallet_policies'][0])
+    assert policy_used(env, registration_id) == (None, [], [])
+    assert policy_registry(env).find(registration_id)[1] == REFUSED
 
 
 def test_a_changed_owned_key_is_refused(env):
-    policy = make_policy()
-    policy_registry(env).save(policy)
+    policy_registry(env).save(make_policy())
     env.common.settings.current['wallet_policies'][0]['o'] = [1]
-    assert policy_registry(env).find(policy.policy_id)[1] == REFUSED
+    assert [state for _, state in policy_registry(env).list_states()] == [REFUSED]
 
 
 def test_a_policy_without_a_mac_is_held_back_until_kept(env):
     policy = make_policy()
     policy_registry(env).save(policy)
     del env.common.settings.current['wallet_policies'][0]['mac']
-    assert policy_used(env, policy.policy_id) == (None, [], [])
-    held, state = policy_registry(env).find(policy.policy_id)
+    assert policy_used(env, policy.registration_id) == (None, [], [])
+    held, state = policy_registry(env).find(policy.registration_id)
     assert state == HELD
 
     policy_registry(env).approve(held)
     assert len(env.common.settings.current['wallet_policies']) == 1
-    assert policy_used(env, policy.policy_id) == ('Recovery', ['Recovery'], ['Recovery'])
+    assert policy_used(env, policy.registration_id) == ('Recovery', ['Recovery'], ['Recovery'])
 
 
 def import_policy_again(env, monkeypatch, policy):
@@ -484,10 +483,10 @@ def test_policy_renames_keep_the_mac_valid(env):
     policy = make_policy()
     registry = policy_registry(env)
     registry.save(policy)
-    registry.rename(policy.policy_id, 'Family')
-    registry.rename_keys(policy.policy_id, ('', 'Sister'))
-    registry.rename_key(policy.policy_id, 1, 'Brother')
-    renamed = registry.get(policy.policy_id)
+    registry.rename(policy.registration_id, 'Family')
+    registry.rename_keys(policy.registration_id, ('', 'Sister'))
+    registry.rename_key(policy.registration_id, 1, 'Brother')
+    renamed = registry.get(policy.registration_id)
     assert (renamed.name, renamed.key_names) == ('Family', ('', 'Brother'))
 
 
@@ -495,8 +494,8 @@ def test_policy_rename_does_not_approve_a_held_policy(env):
     policy = make_policy()
     policy_registry(env).save(policy)
     del env.common.settings.current['wallet_policies'][0]['mac']
-    policy_registry(env).rename(policy.policy_id, 'Family')
-    assert policy_registry(env).find(policy.policy_id)[1] == HELD
+    policy_registry(env).rename(policy.registration_id, 'Family')
+    assert policy_registry(env).find(policy.registration_id)[1] == HELD
 
 
 @pytest.mark.parametrize('state', [HELD, REFUSED])
@@ -505,10 +504,10 @@ def test_held_and_refused_policies_can_be_deleted(env, state):
     record = env.common.settings.current['wallet_policies'][0]
     if state == HELD:
         del record['mac']
-        policy_id = record['id']
+        registration_id = make_policy().registration_id
     else:
-        policy_id = swap_policy_key(record)
-    assert run_task('wallet_policy_task.py', policy_id, name='delete_wallet_policy_task') is None
+        registration_id = swap_policy_key(record)
+    assert run_task('wallet_policy_task.py', registration_id, name='delete_wallet_policy_task') is None
     assert env.common.settings.current['wallet_policies'] == []
 
 
@@ -518,4 +517,4 @@ def test_temporary_seed_policies_use_its_key(env):
     main_record = dict(env.common.settings.current['wallet_policies'][0])
     env.common.settings = Settings(temporary_seed=bytearray(TEMPORARY_SECRET))
     env.common.settings.current['wallet_policies'] = [main_record]
-    assert policy_registry(env).find(policy.policy_id)[1] == REFUSED
+    assert policy_registry(env).find(policy.registration_id)[1] == REFUSED

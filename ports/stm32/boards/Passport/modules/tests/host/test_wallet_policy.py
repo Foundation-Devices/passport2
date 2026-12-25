@@ -500,7 +500,7 @@ def test_registry_validates_records_and_quarantines_corruption():
     registry = WalletPolicyRegistry(settings)
     policy = make_policy()
     registry.save(policy)
-    assert registry.get(policy.policy_id).name == policy.name
+    assert registry.get(policy.registration_id).name == policy.name
     with pytest.raises(PolicyParseError, match='already'):
         registry.save(policy)
 
@@ -508,12 +508,12 @@ def test_registry_validates_records_and_quarantines_corruption():
     assert [item.policy_id for item in registry.iter_policies()] == [policy.policy_id]
     assert len(registry.invalid_records) == 1
 
-    registry.rename(policy.policy_id, 'New Name')
-    assert registry.get(policy.policy_id).name == 'New Name'
-    registry.rename_keys(policy.policy_id, ('', 'Family Recovery'))
-    assert registry.get(policy.policy_id).key_names == ('', 'Family Recovery')
-    registry.delete(policy.policy_id)
-    assert registry.get(policy.policy_id) is None
+    registry.rename(policy.registration_id, 'New Name')
+    assert registry.get(policy.registration_id).name == 'New Name'
+    registry.rename_keys(policy.registration_id, ('', 'Family Recovery'))
+    assert registry.get(policy.registration_id).key_names == ('', 'Family Recovery')
+    registry.delete(policy.registration_id)
+    assert registry.get(policy.registration_id) is None
 
 
 @pytest.mark.usefixtures('seed')
@@ -668,8 +668,8 @@ def test_transport_does_not_treat_local_signer_names_as_coordinator_data():
 def test_address_request_derives_independently_and_response_is_bound():
     import json
     policy = make_policy()
-    registry = types.SimpleNamespace(get=lambda policy_id:
-                                     policy if policy_id == policy.policy_id else None)
+    registry = types.SimpleNamespace(get=lambda registration_id:
+                                     policy if registration_id == policy.registration_id else None)
     request = {
         'format': 'passport-address-verification',
         'version': 1,
@@ -681,7 +681,7 @@ def test_address_request_derives_independently_and_response_is_bound():
     }
     decoded, selected, address = decode_address_request(
         bytearray(json.dumps(request), 'utf-8'), DerivationChain(), registry,
-        policy.policy_id)
+        policy.registration_id)
     assert selected is policy
     assert address.startswith('test-address-')
     response = json.loads(encode_address_response(decoded, address, '6738736c'))
@@ -693,7 +693,12 @@ def test_address_request_derives_independently_and_response_is_bound():
 
     request['index'] = True
     with pytest.raises(PolicyParseError, match='index'):
-        decode_address_request(json.dumps(request), DerivationChain(), registry)
+        decode_address_request(json.dumps(request), DerivationChain(), registry, policy.registration_id)
+    with pytest.raises(PolicyMismatchError, match='not registered'):
+        decode_address_request(json.dumps(request), DerivationChain(), registry, 'other')
+    request['policy_id'] = 'other'
+    with pytest.raises(PolicyMismatchError, match='different wallet policy'):
+        decode_address_request(json.dumps(request), DerivationChain(), registry, policy.registration_id)
 
 
 def test_policy_microsd_read_is_bounded_before_json_decode():

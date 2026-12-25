@@ -163,7 +163,7 @@ def encode_policy_transport(policy):
     })
 
 
-def decode_address_request(data, chain, registry, expected_policy_id=None):
+def decode_address_request(data, chain, registry, registration_id):
     data = _transport_text(data, 'Address verification request is not UTF-8 text')
     if not isinstance(data, str) or not data or len(data) > MAX_TRANSPORT_LENGTH:
         raise PolicyResourceError('Address verification request is empty or too large')
@@ -181,12 +181,11 @@ def decode_address_request(data, chain, registry, expected_policy_id=None):
     network = request.get('network')
     if network != getattr(chain, 'ctype', None):
         raise PolicyMismatchError(_network_mismatch_message(network))
-    policy_id = request.get('policy_id')
-    if expected_policy_id is not None and policy_id != expected_policy_id:
-        raise PolicyMismatchError('Address request is for a different wallet policy')
-    policy = registry.get(policy_id)
+    policy = registry.get(registration_id)
     if policy is None:
         raise PolicyMismatchError('Wallet policy is not registered on this Passport')
+    if request.get('policy_id') != policy.policy_id:
+        raise PolicyMismatchError('Address request is for a different wallet policy')
     checksum = request.get('descriptor_checksum')
     if not isinstance(checksum, str) or checksum.lower() != policy.descriptor_check().lower():
         raise PolicyMismatchError('Policy checksum does not match the registered wallet')
