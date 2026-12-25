@@ -10,6 +10,7 @@ import microns
 class VerifyPINFlow(Flow):
     def __init__(self, name='VerifyPINFlow'):
         self.pin = ''
+        self.pin_prefix = None  # Of the right PIN, for its security words
         self.attempts_left = None
         super().__init__(initial_state=self.read_attempts, name=name)
 
@@ -39,12 +40,15 @@ class VerifyPINFlow(Flow):
         self.goto(self.check_pin)
 
     async def check_pin(self):
+        from public_constants import NUM_DIGITS_FOR_SECURITY_WORDS
         from tasks import verify_pin_task
         from utils import spinner_task
 
         (ok, self.attempts_left, _error) = await spinner_task('Validating PIN', verify_pin_task, args=[self.pin])
+        prefix = self.pin[:NUM_DIGITS_FOR_SECURITY_WORDS]
         self.pin = ''
         if ok:
+            self.pin_prefix = prefix
             self.set_result(True)
         elif self.attempts_left is None:
             self.goto(self.show_read_error)
