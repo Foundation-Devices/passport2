@@ -124,7 +124,7 @@ async def run():
             page.set_result(True)
 
     task = asyncio.create_task(check_page())
-    flow = ViewWalletPolicyFlow(policy.policy_id)
+    flow = ViewWalletPolicyFlow(policy.registration_id)
     await flow.show_details()
     await task
     assert flow.result

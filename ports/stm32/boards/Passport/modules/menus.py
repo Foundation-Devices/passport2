@@ -459,7 +459,7 @@ def wallet_policy_menu():
                 'icon': 'ICON_TWO_KEYS',
                 'label': escape_text(policy.name),
                 'submenu': wallet_policy_item_menu if state == VERIFIED else unverified_wallet_policy_item_menu,
-                'args': {'context': policy.policy_id},
+                'args': {'context': policy.registration_id},
             })
     else:
         items = [{

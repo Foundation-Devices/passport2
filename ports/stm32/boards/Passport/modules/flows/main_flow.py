@@ -67,4 +67,4 @@ class MainFlow(Flow):
             from wallet_policy import WalletPolicyRegistry
             for policy, state in WalletPolicyRegistry(settings).list_states():
                 if state != VERIFIED:
-                    await ReviewWalletPolicyFlow(policy.policy_id).run()
+                    await ReviewWalletPolicyFlow(policy.registration_id).run()
