@@ -58,7 +58,6 @@ class Settings:
         # A volatile override, as ExtSettings keeps it.
         self.overrides = {} if temporary_seed is None else {'temporary_seed': temporary_seed}
         self.saves = 0
-        self.max_json_len = 8192 - 32
 
     def get(self, key, default=None):
         return self.overrides.get(key, self.current.get(key, default))
@@ -73,10 +72,8 @@ class Settings:
         self.set(key, value)
         self.save()
 
-    # wallet_policy._preflight() sizes the store it writes to.
-    @property
-    def temporary_settings(self):
-        return self.current
+    def check_room(self, key, value, spare):
+        pass
 
 
 @pytest.fixture

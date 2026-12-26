@@ -56,6 +56,9 @@ class MemorySettings:
     def set(self, key, value):
         self.current[key] = value
 
+    def check_room(self, key, value, spare):
+        pass
+
     def save(self):
         pass
 

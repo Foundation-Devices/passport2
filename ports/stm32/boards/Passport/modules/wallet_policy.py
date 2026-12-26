@@ -1195,16 +1195,6 @@ class WalletPolicyRegistry:
                 found, found_state = saved, state
         return found, found_state
 
-    def _preflight(self, records):
-        current = (self.settings.temporary_settings if getattr(self.settings, 'temporary_mode', False)
-                   else self.settings.current)
-        candidate = dict(current)
-        candidate[POLICY_STORAGE_KEY] = records
-        encoded_len = len(json.dumps(candidate))
-        maximum = getattr(self.settings, 'max_json_len', 8192 - 32)
-        if encoded_len > maximum - SETTINGS_HEADROOM:
-            raise PolicyResourceError('Not enough settings space to store this policy safely')
-
     def save(self, policy):
         from registration_mac import RegistrationKey
         records = list(self._records())
@@ -1213,7 +1203,9 @@ class WalletPolicyRegistry:
             raise PolicyParseError('This wallet policy is already registered')
         with RegistrationKey(settings=self.settings) as key:
             records.append(key.sign(policy))
-        self._preflight(records)
+        # Only a new policy leaves this much room. A change to a saved one just has to fit, so
+        # that one can always be deleted to make room.
+        self.settings.check_room(POLICY_STORAGE_KEY, records, SETTINGS_HEADROOM)
         self.settings.set(POLICY_STORAGE_KEY, records)
 
     def approve(self, policy):
@@ -1225,7 +1217,6 @@ class WalletPolicyRegistry:
 
     def delete(self, registration_id):
         records = [record for record in self._records() if _registration_id(record) != registration_id]
-        self._preflight(records)
         self.settings.set(POLICY_STORAGE_KEY, records)
 
     def _update(self, registration_id, change):
@@ -1233,7 +1224,6 @@ class WalletPolicyRegistry:
         for position, record in enumerate(records):
             if _registration_id(record) == registration_id:
                 records[position] = change(MiniscriptPolicy.deserialize(record)).serialize()
-                self._preflight(records)
                 self.settings.set(POLICY_STORAGE_KEY, records)
                 return
         raise PolicyParseError('Wallet policy was not found')

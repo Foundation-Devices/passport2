@@ -6,6 +6,12 @@ import gc
 from flows import Flow, SaveToMicroSDFlow
 
 
+def _save_error(error, text):
+    from errors import Error
+    from ext_settings import SETTINGS_FULL
+    return SETTINGS_FULL if error is Error.USER_SETTINGS_FULL else text
+
+
 def _decode_policy(data):
     import chains
     import stash
@@ -536,7 +542,7 @@ class RenameWalletPolicyFlow(Flow):
             'Renaming policy', rename_wallet_policy_task,
             args=[self.policy.registration_id, result])
         if error is not None:
-            await ErrorPage('Unable to rename wallet policy.').show()
+            await ErrorPage(_save_error(error, 'Unable to rename wallet policy.')).show()
             self.set_result(False)
             return
         from flows import AutoBackupFlow
@@ -609,7 +615,7 @@ class NameWalletPolicyKeysFlow(Flow):
             'Saving signer names', rename_wallet_policy_keys_task,
             args=[self.policy.registration_id, self.key_names])
         if error is not None:
-            await ErrorPage('Unable to save signer names.').show()
+            await ErrorPage(_save_error(error, 'Unable to save signer names.')).show()
             self.set_result(False)
             return
         await SuccessPage('Signer names saved').show()
