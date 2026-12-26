@@ -466,6 +466,10 @@ def test_multisig_descriptor_import(test):
     assert test('multisig_descriptor_import.py') == b'OK'
 
 
+def test_multisig_import_comments(test):
+    assert test('multisig_import_comments.py') == b'OK'
+
+
 def test_multisig_import_names(test):
     assert test('multisig_import_names.py') == b'OK'
 

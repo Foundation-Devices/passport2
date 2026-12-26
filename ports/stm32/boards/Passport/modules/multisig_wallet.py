@@ -782,6 +782,7 @@ class MultisigWallet:
         only_name = 'A descriptor can only come with a Name line, import aborted.'
         has_descriptor = False
         has_config = False
+        given = set()
 
         if isinstance(config, (bytes, bytearray)):
             config = config.decode('utf-8')
@@ -804,12 +805,13 @@ class MultisigWallet:
                 continue
 
             # remove comments
+            ln = desc
             comm = ln.find('#')
             if comm == 0:
-                if ':' in ln:   # Could be a derivation path in a comment
-                    # Strip off the comment and let the line get trimmed/parsed below
-                    ln = ln[1:]
-                else:
+                # Some wallets write the keys' derivation path in a comment. Any other
+                # setting in one was turned off by whoever wrote it.
+                ln = ln[1:]
+                if ln.split(':', 1)[0].strip().lower() != 'derivation':
                     continue
             elif comm != -1 and ln[0:4] != "Name":
                 if not ln[comm + 1:comm + 2].isdigit():
@@ -828,9 +830,16 @@ class MultisigWallet:
                     continue
             else:
                 label, value = ln.split(':', 1)
-                label = label.lower()
+                label = label.strip().lower()
 
             value = value.strip()
+
+            # Each of these is for the whole wallet, so a second one contradicts the first.
+            # A Derivation line is only for the keys below it, and can come again.
+            if label in ('name', 'policy', 'format'):
+                assert label not in given, \
+                    'More than one %s line, import aborted.' % (label[0].upper() + label[1:])
+                given.add(label)
 
             if label in ('policy', 'derivation', 'format') or len(label) == 8:
                 assert not has_descriptor, only_name
