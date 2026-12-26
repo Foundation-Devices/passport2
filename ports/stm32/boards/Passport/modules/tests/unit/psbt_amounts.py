@@ -29,6 +29,7 @@ class MockInput:
         self.num_our_keys = 1
         self.required_key = b'key'
         self.is_segwit = False
+        self.is_multisig = False
         self.tap_subpaths = {}
         self.witness_utxo = False
         self.policy_spend_plan = None
@@ -47,6 +48,7 @@ class MockInputPSBT:
     def __init__(self, values):
         self.inputs = [MockInput(value) for value in values]
         self.my_xfp = 0
+        self.active_multisig = None
         self.active_policy = None
         self.total_value_in = None
         self.fee_is_verified = True

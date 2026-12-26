@@ -268,6 +268,9 @@ history_says = None
 
 def fee_is_verified(*inputs):
     psbt = MockPSBT(*inputs)
+    if not inputs[0].witness_script:
+        # A single-sig input of Passport's is refused beside a multisig wallet's.
+        psbt.active_multisig = None
     psbtObject.consider_inputs(psbt)
     return psbt.fee_is_verified
 

@@ -2583,8 +2583,9 @@ class psbtObject(psbtProxy):
         signs_one_amount = False
         # Whether an amount counts only because every signature of ours commits to it.
         relies_on_taproot = False
-        # Whether we sign an input that no registered policy describes.
-        signs_outside_policy = False
+        # Whether we sign an input with a single key, that no multisig wallet or
+        # registered policy describes.
+        signs_single_key = False
         # Whether we sign any input at all.
         signs_any = False
         # The inputs given fully signed, only by keys of ours.
@@ -2642,8 +2643,8 @@ class psbtObject(psbtProxy):
                 signs_any = True
             if inp.required_key and not inp.tap_subpaths:
                 signs_one_amount = True
-            if inp.required_key and inp.policy_spend_plan is None:
-                signs_outside_policy = True
+            if inp.required_key and inp.policy_spend_plan is None and not inp.is_multisig:
+                signs_single_key = True
 
             if inp.witness_utxo and not inp.utxo:
                 # Without its previous transaction, the input's amount is only what the
@@ -2672,8 +2673,14 @@ class psbtObject(psbtProxy):
         # say "Policy transaction", and the prompt names the policy. Any other input
         # we signed would never be shown. Other mixes are refused as each input is
         # matched; only an input that matches no wallet gets here.
-        if self.active_policy and signs_outside_policy:
+        if signs_single_key and self.active_policy:
             raise FatalPSBTIssue('Cannot mix registered wallet policy and single-sig inputs')
+
+        # An output to the multisig wallet is change when we sign an input of that
+        # wallet. With a single-sig input of ours beside it, the review would show our
+        # own coins going to the cosigners as change, with no warning.
+        if signs_single_key and self.active_multisig:
+            raise FatalPSBTIssue('Cannot mix multisig and single-sig inputs')
 
         del prevouts
         if any(witness_inputs_to_verify):
