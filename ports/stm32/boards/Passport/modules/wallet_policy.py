@@ -58,7 +58,7 @@ def validate_backup_policy_records(records, expected_fingerprint, derive_node,
         raise PolicyParseError('Wallet-policy backup records must be a list')
 
     expected_fingerprint = expected_fingerprint.lower()
-    validated_records = []
+    validated = []
     policy_ids = set()
     for record in records:
         policy = MiniscriptPolicy.deserialize(record)
@@ -71,8 +71,11 @@ def validate_backup_policy_records(records, expected_fingerprint, derive_node,
         if policy.policy_id in policy_ids:
             raise PolicyParseError('Duplicate wallet policy in backup')
         policy_ids.add(policy.policy_id)
-        validated_records.append(policy.serialize())
-    return validated_records
+        # Older firmware could register one wallet twice, and nothing can be signed while
+        # both are in use: keep the first.
+        if not any(kept.same_wallet(policy) for kept in validated):
+            validated.append(policy)
+    return [policy.serialize() for policy in validated]
 
 
 def _max_key_uses_per_path(node, key_index):
@@ -656,6 +659,42 @@ class MiniscriptPolicy:
             digest.update(_encode_field(key.canonical()))
         return hexlify(digest.digest()).decode('ascii')
 
+    def owned_key(self):
+        return self.keys[self.owned_key_indexes[0]]
+
+    @property
+    def registration_id(self):
+        # The policy ID is the same for every signer. A seed and its passphrase wallet can
+        # be two of them, and each registers the policy with its own key.
+        return '{}:{}'.format(self.policy_id, self.owned_key_indexes[0])
+
+    def _script_ids(self):
+        # The receive and change scripts' identities, with a hash that names each derived
+        # key in its place.
+        def resolve(key_index, branch, _):
+            name = _sha256('{}/{}'.format(self.keys[key_index].canonical(), branch).encode())
+            return name if self.context == 'tr' else b'\x02' + name
+
+        ids = set()
+        for branch in (0, 1):
+            if self.context == 'tr':
+                from taproot import taproot_tree_helper
+                _, merkle_root = taproot_tree_helper(self._compile_tree(self.script_tree, resolve, branch, 0))
+                ids.add(resolve(self.internal_key.index, self.internal_key.branches[branch], 0) + merkle_root)
+            else:
+                ids.add(_sha256(compile_miniscript(self.miniscript, resolve, branch, 0, 'wsh')))
+        return ids
+
+    def same_wallet(self, other):
+        """Whether both give the same addresses to the same keys, however each template is
+        written: pk() is c:pk_k(), and /** is /<0;1>/*. The policy ID hashes the text."""
+        if self.policy_id == other.policy_id:
+            return True
+        if self.network != other.network or self.context != other.context or \
+                {key.canonical() for key in self.keys} != {key.canonical() for key in other.keys}:
+            return False
+        return self._script_ids() == other._script_ids()
+
     def serialize(self):
         record = {
             'v': POLICY_FORMAT_VERSION,
@@ -884,19 +923,19 @@ class MiniscriptPolicy:
             timelocks=policy_timelocks(self.miniscript),
             owned_signing_keys=owned_signing_keys)
 
+    def _compile_tree(self, tree, resolver, branch, index):
+        if isinstance(tree, list):
+            return [self._compile_tree(side, resolver, branch, index) for side in tree]
+        return (TAPSCRIPT_LEAF_VERSION, compile_miniscript(tree, resolver, branch, index, 'tr'))
+
     def _derive_taproot(self, branch, index, chain, resolver):
         from taproot import tagged_hash, taproot_tree_helper, tweak_internal_key
         # x-only: tweak_internal_key() refuses any other size.
         internal_key = bytes(resolver(self.internal_key.index,
                                       self.internal_key.branches[branch], index))
 
-        def compile_tree(tree):
-            if isinstance(tree, list):
-                return [compile_tree(tree[0]), compile_tree(tree[1])]
-            return (TAPSCRIPT_LEAF_VERSION,
-                    compile_miniscript(tree, resolver, branch, index, 'tr'))
-
-        paths, merkle_root = taproot_tree_helper(compile_tree(self.script_tree))
+        paths, merkle_root = taproot_tree_helper(
+            self._compile_tree(self.script_tree, resolver, branch, index))
         try:
             parity, output_key = tweak_internal_key(internal_key, merkle_root)
         except ValueError:
@@ -1070,6 +1109,13 @@ class MiniscriptPolicy:
         return derived
 
 
+def _registration_id(record):
+    try:
+        return '{}:{}'.format(record['id'], record['o'][0])
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
 class WalletPolicyRegistry:
     """Validated storage facade; corrupt records are quarantined, never used."""
 
@@ -1125,18 +1171,29 @@ class WalletPolicyRegistry:
             for wallet in wallets:
                 yield StandardMultisigPolicy(wallet)
 
-    def get(self, policy_id):
+    def get(self, registration_id):
         for policy in self.iter_policies():
-            if policy.policy_id == policy_id:
+            if policy.registration_id == registration_id:
                 return policy
         return None
 
-    def find(self, policy_id):
+    def find(self, registration_id):
         # The policy and its state, also one held back or refused by its MAC.
         for policy, state in self.list_states():
-            if policy.policy_id == policy_id:
+            if policy.registration_id == registration_id:
                 return policy, state
         return None, None
+
+    def find_same(self, policy):
+        # As find(), for this wallet and signer under any policy ID. One in use comes before
+        # a copy held back or refused.
+        found, found_state = None, None
+        owned = policy.owned_key().canonical()
+        for saved, state in self.list_states():
+            if (found is None or state < found_state) and saved.owned_key().canonical() == owned and \
+                    saved.same_wallet(policy):
+                found, found_state = saved, state
+        return found, found_state
 
     def _preflight(self, records):
         current = (self.settings.temporary_settings if getattr(self.settings, 'temporary_mode', False)
@@ -1151,7 +1208,8 @@ class WalletPolicyRegistry:
     def save(self, policy):
         from registration_mac import RegistrationKey
         records = list(self._records())
-        if any(record.get('id') == policy.policy_id for record in records if isinstance(record, dict)):
+        if any(_registration_id(record) == policy.registration_id for record in records) or \
+                self.find_same(policy)[0] is not None:
             raise PolicyParseError('This wallet policy is already registered')
         with RegistrationKey(settings=self.settings) as key:
             records.append(key.sign(policy))
@@ -1163,29 +1221,28 @@ class WalletPolicyRegistry:
         from registration_mac import RegistrationKey
         with RegistrationKey(settings=self.settings) as key:
             key.sign(policy)
-        self._update(policy.policy_id, lambda _: policy)
+        self._update(policy.registration_id, lambda _: policy)
 
-    def delete(self, policy_id):
-        records = [record for record in self._records()
-                   if not isinstance(record, dict) or record.get('id') != policy_id]
+    def delete(self, registration_id):
+        records = [record for record in self._records() if _registration_id(record) != registration_id]
         self._preflight(records)
         self.settings.set(POLICY_STORAGE_KEY, records)
 
-    def _update(self, policy_id, change):
+    def _update(self, registration_id, change):
         records = list(self._records())
         for position, record in enumerate(records):
-            if isinstance(record, dict) and record.get('id') == policy_id:
+            if _registration_id(record) == registration_id:
                 records[position] = change(MiniscriptPolicy.deserialize(record)).serialize()
                 self._preflight(records)
                 self.settings.set(POLICY_STORAGE_KEY, records)
                 return
         raise PolicyParseError('Wallet policy was not found')
 
-    def rename(self, policy_id, name):
-        self._update(policy_id, lambda policy: policy.rename(name))
+    def rename(self, registration_id, name):
+        self._update(registration_id, lambda policy: policy.rename(name))
 
-    def rename_key(self, policy_id, key_index, name):
-        self._update(policy_id, lambda policy: policy.name_key(key_index, name))
+    def rename_key(self, registration_id, key_index, name):
+        self._update(registration_id, lambda policy: policy.name_key(key_index, name))
 
-    def rename_keys(self, policy_id, names):
-        self._update(policy_id, lambda policy: policy.name_keys(names))
+    def rename_keys(self, registration_id, names):
+        self._update(registration_id, lambda policy: policy.name_keys(names))
