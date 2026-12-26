@@ -104,6 +104,16 @@ def go():
         name='flash_cache')
     common.flash_cache.load()
 
+    # Make the storage of the amount history now, while the heap is still in one piece. It
+    # stays until Passport restarts, and later there may be no piece of free memory large
+    # enough for it: after a backup was restored, no transaction could be opened.
+    import history
+    try:
+        history.load()
+    except Exception as e:
+        # Never let this stop the device from booting. It is tried again before a PSBT is read.
+        print('history.load() failed: {}'.format(e))
+
     # Initialize the display and show the splash screen
     from display import Display
     common.display = Display()

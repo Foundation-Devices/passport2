@@ -280,7 +280,8 @@ async def run_tests():
         Scenario.out_of_memory = True
         events.clear()
         assert await flows.SignPsbtQRFlow().run() is False
-        assert events[2:] == [('error', ['This transaction is too large. Try spending fewer coins using coin control.',
+        assert events[2:] == [('error', ['Passport ran out of memory. Restart Passport and try again. '
+                                         "If that doesn't help, spend fewer coins using coin control.",
                                          'Technical details\n\nmemory allocation failed'])], events
         Scenario.out_of_memory = False
 
