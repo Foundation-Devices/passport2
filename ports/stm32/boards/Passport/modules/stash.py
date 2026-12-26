@@ -148,6 +148,17 @@ class SecretStash:
             return 'master', ms, hd
 
 
+def has_seed_words():
+    # Whether the seed is stored as words, the only kind that takes a passphrase. Reads
+    # the marker only, since decoding the seed takes seconds.
+    sv = SensitiveValues()
+    try:
+        return bool(sv.secret[0] & 0x80)
+    finally:
+        for item in sv.spots:
+            blank_object(item)
+
+
 def set_passphrase(passphrase=''):
     from common import settings
 
