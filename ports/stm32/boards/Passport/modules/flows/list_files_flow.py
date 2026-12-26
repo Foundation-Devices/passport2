@@ -6,7 +6,7 @@
 from flows import Flow, FilePickerFlow
 from pages import SuccessPage, ErrorPage, ProgressPage, InsertMicroSDPage
 from tasks import calculate_file_sha256_task
-from utils import start_task, get_basename
+from utils import escape_text, start_task, get_basename
 from errors import Error
 import microns
 
@@ -46,7 +46,7 @@ class ListFilesFlow(Flow):
         if self.error is None:
             if self.digest is not None:
                 basename = get_basename(self.file_path)
-                await SuccessPage(text='{}\n\nSHA256 Digest: \n{}'.format(basename, self.digest)).show()
+                await SuccessPage(text='{}\n\nSHA256 Digest: \n{}'.format(escape_text(basename), self.digest)).show()
                 self.set_result(True)
             else:
                 # User pressed a key to abort the operation
@@ -60,7 +60,7 @@ class ListFilesFlow(Flow):
                 self.back()
             elif self.error == Error.FILE_READ_ERROR:
                 basename = get_basename(self.file_path)
-                await ErrorPage(text='Unable to read from file: {}'.format(basename)).show()
+                await ErrorPage(text='Unable to read from file: {}'.format(escape_text(basename))).show()
                 self.back()
             else:
                 await ErrorPage(text='Unexpected error ').show

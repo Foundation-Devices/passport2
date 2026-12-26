@@ -110,8 +110,9 @@ class SignPsbtFlow(Flow):
         from lvgl import LARGE_ICON_SUCCESS
         from styles.colors import DEFAULT_LARGE_ICON_COLOR
         from pages import LongTextPage
+        from utils import escape_text
 
-        return await LongTextPage(text=msg,
+        return await LongTextPage(text=escape_text(msg),  # It has file names
                                   centered=True,
                                   card_header={'title': 'Signature added'},
                                   left_micron=microns.ScanQR,

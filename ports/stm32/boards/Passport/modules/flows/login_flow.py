@@ -7,7 +7,7 @@ import lvgl as lv
 from flows import Flow
 from pages import PINEntryPage, ShutdownPage, ErrorPage
 from tasks import login_task
-from utils import spinner_task
+from utils import escape_text, spinner_task
 from serializations import sha256
 import microns
 import common
@@ -57,7 +57,7 @@ class LoginFlow(Flow):
 
         device_name = common.settings.get('device_name', None)
         if device_name is not None:
-            device_name = device_name.upper()
+            device_name = escape_text(device_name.upper())
         statusbar = {'title': (device_name or 'PASSPORT')}
 
         # A disabled device can no longer check a PIN, so say so straight away.

@@ -8,7 +8,7 @@ from flows import Flow
 import microns
 from pages import ErrorPage, SuccessPage, TextInputPage, ErrorPage
 from tasks import save_new_account_task
-from utils import get_account_by_name, get_account_by_number, get_accounts_by_xfp, spinner_task
+from utils import escape_text, get_account_by_name, get_account_by_number, get_accounts_by_xfp, spinner_task
 from wallets.utils import get_next_account_num
 from common import settings
 
@@ -55,7 +55,7 @@ class NewAccountFlow(Flow):
             existing_account = get_account_by_number(self.account_num, xfp)
             if existing_account is not None:
                 await ErrorPage(text='An account named "{}" already exists with account number {}.'.format(
-                    existing_account.get('name'), self.account_num)).show()
+                    escape_text(existing_account.get('name')), self.account_num)).show()
                 return
 
             self.goto(self.enter_account_name)
@@ -81,7 +81,7 @@ class NewAccountFlow(Flow):
             existing_account = get_account_by_name(self.account_name, xfp)
             if existing_account is not None:
                 await ErrorPage(text='Account ##{} already exists with the name "{}".'.format(
-                    existing_account.get('acct_num'), self.account_name)).show()
+                    existing_account.get('acct_num'), escape_text(self.account_name))).show()
                 return
 
             self.goto(self.save_account)
