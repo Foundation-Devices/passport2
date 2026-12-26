@@ -10,8 +10,8 @@ from utils import escape_text, message_review_warning, sign_message_question, sp
 from data_codecs.qr_type import QRType
 from foundation import ur
 import microns
-from wallets.utils import get_addr_type_from_deriv
-from public_constants import AF_CLASSIC, MARGIN_FOR_ADDRESSES
+from wallets.utils import get_addr_type_from_deriv, get_message_addr_type
+from public_constants import MARGIN_FOR_ADDRESSES
 import stash
 
 
@@ -74,10 +74,7 @@ class SignElectrumMessageFlow(Flow):
         self.goto(self.show_message)
 
     async def show_message(self):
-        self.addr_format = get_addr_type_from_deriv(self.subpath)
-
-        if self.addr_format is None:
-            self.addr_format = AF_CLASSIC
+        self.addr_format = get_message_addr_type(get_addr_type_from_deriv(self.subpath))
 
         with stash.SensitiveValues() as sv:
             node = sv.derive_path(self.subpath)

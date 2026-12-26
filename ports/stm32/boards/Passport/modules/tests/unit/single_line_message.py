@@ -4,7 +4,9 @@
 # Test validation of the microSD signmessage format before review or signing,
 # and what a health check accepts.
 
+import chains
 import pages
+import trezorcrypto
 import uasyncio as asyncio
 from flows.health_check_common_flow import HealthCheckCommonFlow
 from public_constants import AF_CLASSIC, AF_P2WPKH
@@ -107,6 +109,19 @@ async def run_tests():
             assert flow.next_state == flow.show_message
             assert flow.result == 'unset'
 
+        # A multisig wallet's key signs with its own classic address, since the wallet's
+        # script address belongs to several keys.
+        node = trezorcrypto.bip32.from_seed(b'1' * 32, 'secp256k1')
+        for lines in (["signmessage m/48'/0'/0'/2'/0/0 ascii:hello"],
+                      ["signmessage m/48'/0'/0'/1'/0/0 ascii:hello"],
+                      ["signmessage m/45'/0/0/0 ascii:hello"],
+                      ['hello', path, 'p2sh'], ['hello', path, 'p2wsh'], ['hello', path, 'P2WSH P2SH']):
+            flow = await validate(lines, True)
+            assert not MockErrorPage.errors
+            assert flow.next_state == flow.show_message
+            assert flow.addr_type == AF_CLASSIC
+            assert chains.get_chain('BTC').address(node, flow.addr_type)[0] == '1'
+
         # A legacy file whose path is unusable is still refused by the shared
         # validator, not by the path check that only the Envoy format runs.
         assert_refused(await validate(['hello', 'not-a-path'], True))
@@ -119,11 +134,13 @@ async def run_tests():
             ('Casa', ['5078313b-5f7d-4e2a-a974-e658237cbd44', 'm']),
             ('Theya', ['I verify the ownership of the vault key.', "m/48'/0'/0'/2'/0/0", 'p2wpkh']),
             ('Theya', ['I verify the ownership of the vault key.', "m/48h/1h/0h/2h"]),
+            ('Theya', ['I verify the ownership of the vault key.', "m/48'/0'/0'/2'/0/0", 'p2wsh']),
         )
         for service, lines in accepted:
             flow = await validate(lines, False, service)
             assert not MockErrorPage.errors, (service, lines, MockErrorPage.errors)
             assert flow.next_state == flow.sign_health_check
+            assert flow.addr_type == (AF_P2WPKH if 'p2wpkh' in lines else AF_CLASSIC)
 
         # Any other key is refused, whichever service asks, including the
         # single-signature keys of the wallet itself.

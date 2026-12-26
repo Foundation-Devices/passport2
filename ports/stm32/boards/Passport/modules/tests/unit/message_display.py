@@ -10,6 +10,7 @@ import utils
 import uasyncio as asyncio
 import flows.sign_electrum_message_flow as electrum
 from flows.health_check_common_flow import HealthCheckCommonFlow
+from public_constants import AF_CLASSIC, AF_P2TR, AF_P2WPKH, AF_P2WPKH_P2SH, AFC_SCRIPT
 
 
 class MockReviewPage:
@@ -45,6 +46,8 @@ class MockSensitiveValues:
         return path
 
     def address(self, node, addr_type):
+        # As the chains do, for an address that several keys share.
+        assert not addr_type & AFC_SCRIPT
         return '1BoatSLRHtKNngkdXEeobR76b53LETtpyT'
 
 
@@ -113,6 +116,24 @@ async def mock_sign_spinner(label, task, args):
     return (b'signature', args[3], None)
 
 
+async def check_electrum_address_types():
+    # A message by QR is signed with the address of its path's key. A multisig wallet's
+    # key has no address of its own type, so it signs with its classic one.
+    for path, addr_type in (("m/44'/0'/0'/0/0", AF_CLASSIC),
+                            ("m/49'/0'/0'/0/0", AF_P2WPKH_P2SH),
+                            ("m/84'/0'/0'/0/0", AF_P2WPKH),
+                            ("m/86'/0'/0'/0/0", AF_P2TR),
+                            ("m/48'/0'/0'/1'/0/0", AF_CLASSIC),
+                            ("m/48'/0'/0'/2'/0/0", AF_CLASSIC),
+                            ("m/45'/0/0/0", AF_CLASSIC)):
+        flow = MockFlow()
+        flow.subpath = path
+        flow.message = 'message'
+        await electrum.SignElectrumMessageFlow.show_message(flow)
+        assert flow.next_state == flow.do_sign
+        assert flow.addr_format == addr_type, path
+
+
 async def run_tests():
     check_paths()
     original_text_page = pages.LongTextPage
@@ -141,6 +162,7 @@ async def run_tests():
             ('#ff0000 red#', '##ff0000 red##'),
             ('before #00ff00 green# after #', 'before ##00ff00 green## after ##'),
         )
+        await check_electrum_address_types()
         for message, displayed in cases:
             for is_electrum in (True, False):
                 flow = MockFlow()
