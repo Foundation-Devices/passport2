@@ -519,9 +519,11 @@ def test_signing_review_shows_the_key_path_passport_signs(monkeypatch):
     derived, tap_subpaths, leaf_scripts = psbt_fields(registered, 1, 2, given=[])
     plan = plan_for(registered, A, derived, tap_subpaths, leaf_scripts)
     assert plan.leaves == (None,)
-    pages = signing_review(monkeypatch, registered, [plan], sequence=0xfffffffd)
-    text = '\n'.join(pages)
-    assert 'Spend now' in text and 'After' not in text
+    page, = signing_review(monkeypatch, registered, [plan], sequence=0xfffffffd)
+    # The other key's leaf is named too, but only as a way to spend without Passport.
+    signed, others = page.split('This wallet can also be spent without this Passport:\n')
+    assert 'Spend now' in signed and 'After' not in signed
+    assert others == 'After about 1 year (1-of-1)'
 
 
 def test_signing_review_names_every_path_passport_signs(monkeypatch):

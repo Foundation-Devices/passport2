@@ -153,6 +153,32 @@ def test_simple_policy_signing_review_states_exact_passport_authority():
     assert 'The recovery key is not being used' in signing
 
 
+def test_signing_review_names_the_paths_without_passport():
+    note = 'This wallet can also be spent without this Passport:\n'
+    either = MiniscriptPolicy(
+        'Either', 'BTC', 'wsh(or_i(pk(@0/**),pk(@1/**)))', (key_info(0), key_info(1)), (0,))
+    for compatible in (None, (0, 1)):
+        page, = either.format_signing_pages(compatible)
+        assert 'This Passport will sign:\nSpend now (1-of-1): required' in page
+        assert page.endswith('\n\n' + note + 'Spend now (1-of-1)')
+
+    # Also when this transaction can't use them: their keys can spend its change later.
+    recovery = MiniscriptPolicy(
+        'Recovery', 'BTC', 'wsh(or_d(pk(@0/**),and_v(v:pkh(@1/**),older(52596))))',
+        (key_info(0), key_info(1)), (0,))
+    for compatible in (None, (0,), (0, 1)):
+        page, = recovery.format_signing_pages(compatible)
+        assert page.endswith('\n\n' + note + 'After about 1 year (1-of-1)')
+    # With no usable path, the page says only that.
+    page, = recovery.format_signing_pages(())
+    assert note not in page
+
+    # A path Passport is part of isn't one of them, even if others can complete it.
+    shared = MiniscriptPolicy(
+        'Shared', 'BTC', 'wsh(multi(1,@0/**,@1/**))', (key_info(0), key_info(1)), (0,))
+    assert note not in '\n'.join(shared.format_signing_pages())
+
+
 def test_canonical_full_descriptor_and_short_check_are_available_for_comparison():
     policy = MiniscriptPolicy(
         'Check', 'BTC', 'wsh(pk(@0/**))', (key_info(0),), (0,))
