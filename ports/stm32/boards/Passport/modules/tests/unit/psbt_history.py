@@ -129,6 +129,7 @@ class TestPSBT:
     def __init__(self, inputs, prevouts=None):
         self.inputs = inputs
         self.my_xfp = MY_XFP
+        self.active_multisig = None
         self.active_policy = None
         self.total_value_in = None
         self.fee_is_verified = True
