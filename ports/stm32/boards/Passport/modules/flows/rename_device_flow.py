@@ -31,7 +31,8 @@ class RenameDeviceFlow(Flow):
             self.set_result(False)
             return
 
-        if len(result) == 0:
+        result = result.strip()
+        if not result:
             settings.set('device_name', None)
             self.set_result(True)
             return
