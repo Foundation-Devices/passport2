@@ -81,6 +81,8 @@ class SignPsbtCommonFlow(Flow):
 
     async def validate_psbt(self):
         from flows import ImportMultisigWalletFlow
+        import qalog
+        qalog.log_heap('before validation')
 
         while True:
             (self.psbt, error_msg, error) = await spinner_task('Checking transaction', validate_psbt_task,
@@ -199,6 +201,7 @@ class SignPsbtCommonFlow(Flow):
             start = ticks_ms()
             page = SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'})
             qalog.log('TIME', 'overview built in {} ms'.format(ticks_diff(ticks_ms(), start)))
+            qalog.log_heap('overview built')
             qalog.start_timing()
             result = await page.show()
             qalog.end_timing('overview')

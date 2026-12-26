@@ -54,7 +54,10 @@ async def report(on_done, copy):
         result = await copy()
     except CardMissingError:
         result = (0, None, Error.MICROSD_CARD_MISSING)
-    except Exception:
+    except Exception as e:
+        import qalog
+        qalog.log_exception('copy', e)
+        qalog.log_heap('copy failed')
         result = (0, None, Error.PSBT_INVALID)
 
     await on_done(*result)
