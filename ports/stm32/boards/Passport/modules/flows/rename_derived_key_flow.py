@@ -17,7 +17,7 @@ class RenameDerivedKeyFlow(Flow):
         from constants import MAX_ACCOUNT_NAME_LEN
         from pages import TextInputPage, ErrorPage
         import microns
-        from utils import get_derived_key_by_name
+        from utils import escape_text, get_derived_key_by_name
         from derived_key import get_key_type_from_tn
 
         self.key_type = get_key_type_from_tn(self.key['tn'])
@@ -48,7 +48,7 @@ class RenameDerivedKeyFlow(Flow):
                 await ErrorPage('{} ##{} already exists with the name "{}".'
                                 .format(self.key_type['title'],
                                         existing_key['index'],
-                                        self.key_name)).show()
+                                        escape_text(self.key_name))).show()
                 return
 
             self.goto(self.rename_key)
@@ -57,7 +57,7 @@ class RenameDerivedKeyFlow(Flow):
 
     async def rename_key(self):
         from tasks import rename_derived_key_task
-        from utils import spinner_task
+        from utils import escape_text, spinner_task
         from flows import AutoBackupFlow, MenuFlow
 
         (error,) = await spinner_task('Renaming key', rename_derived_key_task,
@@ -66,7 +66,7 @@ class RenameDerivedKeyFlow(Flow):
             if MenuFlow.latest_menu is not None:
                 card_header = MenuFlow.latest_menu.get_prev_card_header()
                 if card_header is not None:
-                    card_header['title'] = "{} ({})".format(self.key_name, self.key['index'])
+                    card_header['title'] = "{} ({})".format(escape_text(self.key_name), self.key['index'])
                     MenuFlow.latest_menu.update_prev_card_header(card_header)
             await AutoBackupFlow().run()
             self.set_result(True)

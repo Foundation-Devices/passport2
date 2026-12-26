@@ -234,7 +234,7 @@ def signing(monkeypatch, tmp_path):
         'data_codecs.data_encoder': types.SimpleNamespace(DataEncoder=object),
         'data_codecs.data_decoder': types.SimpleNamespace(DataDecoder=object, DecodeError=Exception),
         'data_codecs.data_sampler': types.SimpleNamespace(DataSampler=object),
-        'utils': types.SimpleNamespace(handle_fatal_error=reraise, spinner_task=spinner_task,
+        'utils': types.SimpleNamespace(escape_text=str, handle_fatal_error=reraise, spinner_task=spinner_task,
                                        get_folder_path=lambda folder: folder, HexWriter=HexWriter,
                                        Base64Writer=Base64Writer,
                                        with_technical_details=lambda friendly, e: [friendly, str(e)]),

@@ -103,7 +103,7 @@ class FilePickerFlow(Flow):
         return True
 
     async def show_file_picker(self):
-        from utils import show_page_with_sd_card, get_backups_folder_path, get_folder_path
+        from utils import escape_text, show_page_with_sd_card, get_backups_folder_path, get_folder_path
         from public_constants import DIR_TRANSACTIONS
 
         while True:
@@ -137,7 +137,7 @@ class FilePickerFlow(Flow):
                 icon = 'ICON_MICROSD'
             else:
                 leaf_folder_name = active_path.split('/')[-1]
-                title = leaf_folder_name
+                title = escape_text(leaf_folder_name)
                 icon = 'ICON_FOLDER'
 
             if len(files) == 0:
