@@ -62,8 +62,10 @@ class MemorySettings:
 
 def mock_page(kind):
     class Page:
-        def __init__(self, text=None, card_header=None, **_kwargs):
+        def __init__(self, text=None, card_header=None, **kwargs):
             self.title = (card_header or {}).get('title')
+            # The cosigners may be below the fold, so the pages that show them can't be skipped.
+            assert kind != 'LongTextPage' or kwargs['require_scroll_to_end'], self.title
             self.text = None if kind == 'LongTextPage' else text
 
         async def show(self):

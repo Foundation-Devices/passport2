@@ -277,7 +277,9 @@ def test_keeping_a_held_wallet_adds_its_mac_in_place(env):
 
 
 class Page:
-    def __init__(self, text=None, **_kwargs):
+    def __init__(self, text=None, **kwargs):
+        # A page with the wallet's details must be read to its end.
+        assert 'card_header' not in kwargs or kwargs['require_scroll_to_end']
         Page.shown.append(text)
 
     async def show(self):

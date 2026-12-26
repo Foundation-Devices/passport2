@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # The multisig overview, shown on import and in the wallet's details, names the
-# network, so a testnet wallet doesn't pass for a mainnet one.
+# network, so a testnet wallet doesn't pass for a mainnet one, and lists each
+# cosigner's fingerprint, so a swapped cosigner is seen.
 
 import common
 
@@ -31,6 +32,8 @@ try:
     testnet = overview('TBTC')
     assert 'Network' in testnet, testnet
     assert '\nBitcoin Testnet\n' in testnet, testnet
+
+    assert ' Cosigners#\n11111111\n22222222\n' in testnet, testnet
 
     mainnet = overview('BTC')
     assert 'Network' in mainnet, mainnet

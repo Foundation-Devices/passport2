@@ -34,7 +34,8 @@ class ImportMultisigWalletFlow(Flow):
             self.set_result(False)
             return
 
-        await LongTextPage(card_header={'title': 'Confirm Import'}, text=msg, centered=True, left_micron=None).show()
+        await LongTextPage(card_header={'title': 'Confirm Import'}, text=msg, centered=True, left_micron=None,
+                           require_scroll_to_end=True).show()
 
         self.goto(self.show_details)
 
@@ -43,7 +44,8 @@ class ImportMultisigWalletFlow(Flow):
 
         msg = self.ms.format_details()
 
-        result = await LongTextPage(card_header={'title': escape_text(self.ms.name)}, text=msg, centered=True).show()
+        result = await LongTextPage(card_header={'title': escape_text(self.ms.name)}, text=msg, centered=True,
+                                    require_scroll_to_end=True).show()
 
         if not result:
             self.back()
@@ -104,7 +106,8 @@ class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
 
     async def show_overview(self):
         msg, _ = self.ms.format_overview(importing=False)
-        await LongTextPage(card_header={'title': 'Check Wallet'}, text=msg, centered=True, left_micron=None).show()
+        await LongTextPage(card_header={'title': 'Check Wallet'}, text=msg, centered=True, left_micron=None,
+                           require_scroll_to_end=True).show()
         self.goto(self.show_details)
 
     async def confirm_import(self):
