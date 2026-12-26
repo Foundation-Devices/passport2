@@ -57,8 +57,8 @@ class ImportWalletPolicyFlow(Flow):
         from registration_mac import HELD
         from wallet_policy import WalletPolicyRegistry
 
-        saved, state = WalletPolicyRegistry(settings).find(self.policy.policy_id)
-        if state == HELD and saved.mac_fields() == self.policy.mac_fields():
+        saved, state = WalletPolicyRegistry(settings).find_same(self.policy)
+        if state == HELD:
             # Importing it again approves the saved policy, so it's reviewed under its own names.
             self.policy = saved
             self.goto(self.show_overview, save_curr=False)
@@ -192,14 +192,14 @@ class ImportWalletPolicyFlow(Flow):
         from utils import spinner_task
         from wallet_policy import WalletPolicyRegistry
 
-        saved, state = WalletPolicyRegistry(settings).find(self.policy.policy_id)
+        saved, state = WalletPolicyRegistry(settings).find_same(self.policy)
         task = save_wallet_policy_task
         if state == VERIFIED:
             await ErrorPage('This wallet policy is already registered.').show()
             self.set_result(False)
             return
         if saved:
-            if state != HELD or saved.mac_fields() != self.policy.mac_fields():
+            if state != HELD:
                 self.goto(self.refuse)
                 return
             # This import is the user's check, as at start-up: approve the saved copy in place.
@@ -273,19 +273,19 @@ class ImportWalletPolicyFlow(Flow):
             self.goto(self.backup_via_microsd)
 
     async def backup_via_qr(self):
-        await ExportWalletPolicyQRFlow(context=self.policy.policy_id).run()
+        await ExportWalletPolicyQRFlow(context=self.policy.registration_id).run()
         self.goto(self.choose_next_action, save_curr=False)
 
     async def backup_via_microsd(self):
-        await ExportWalletPolicyMicroSDFlow(context=self.policy.policy_id).run()
+        await ExportWalletPolicyMicroSDFlow(context=self.policy.registration_id).run()
         self.goto(self.choose_next_action, save_curr=False)
 
     async def label_signer_keys(self):
-        result = await NameWalletPolicyKeysFlow(context=self.policy.policy_id).run()
+        result = await NameWalletPolicyKeysFlow(context=self.policy.registration_id).run()
         if result:
             from common import settings
             from wallet_policy import WalletPolicyRegistry
-            self.policy = WalletPolicyRegistry(settings).get(self.policy.policy_id)
+            self.policy = WalletPolicyRegistry(settings).get(self.policy.registration_id)
         self.goto(self.choose_next_action, save_curr=False)
 
     async def view_registered_details(self):
@@ -337,11 +337,20 @@ class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
                                 "until you approve or delete it.").show()
 
     async def save_policy(self):
+        from common import settings
         from errors import Error
         from pages import ErrorPage, InfoPage
+        from registration_mac import VERIFIED
         from tasks.wallet_policy_task import approve_wallet_policy_task
         from utils import spinner_task
+        from wallet_policy import WalletPolicyRegistry
 
+        if WalletPolicyRegistry(settings).find_same(self.policy)[1] == VERIFIED:
+            # The same wallet, registered twice from differently written templates. With both
+            # in use, nothing could be signed.
+            await ErrorPage('This wallet policy is already registered. You can delete this copy.').show()
+            self.set_result(False)
+            return
         error, = await spinner_task('Saving wallet policy', approve_wallet_policy_task, args=[self.policy])
         if error is Error.USER_SETTINGS_FULL:
             await ErrorPage('Not enough settings space to save this wallet policy.').show()
@@ -518,7 +527,7 @@ class RenameWalletPolicyFlow(Flow):
         from utils import spinner_task
         error, = await spinner_task(
             'Renaming policy', rename_wallet_policy_task,
-            args=[self.policy.policy_id, result])
+            args=[self.policy.registration_id, result])
         if error is not None:
             await ErrorPage('Unable to rename wallet policy.').show()
             self.set_result(False)
@@ -590,7 +599,7 @@ class NameWalletPolicyKeysFlow(Flow):
 
         error, = await spinner_task(
             'Saving signer names', rename_wallet_policy_keys_task,
-            args=[self.policy.policy_id, self.key_names])
+            args=[self.policy.registration_id, self.key_names])
         if error is not None:
             await ErrorPage('Unable to save signer names.').show()
             self.set_result(False)
@@ -625,7 +634,7 @@ class DeleteWalletPolicyFlow(Flow):
         from utils import spinner_task
         error, = await spinner_task(
             'Deleting policy', delete_wallet_policy_task,
-            args=[self.policy.policy_id])
+            args=[self.policy.registration_id])
         if error is not None:
             await ErrorPage('Unable to delete wallet policy.').show()
             self.set_result(False)
@@ -685,7 +694,7 @@ class ExportWalletPolicyMicroSDFlow(SaveToMicroSDFlow):
 
 class VerifyWalletPolicyAddressFlow(Flow):
     def __init__(self, context=None):
-        self.policy_id = context
+        self.registration_id = context
         super().__init__(initial_state=self.verify, name='VerifyWalletPolicyAddressFlow')
 
     async def verify(self):
@@ -694,7 +703,7 @@ class VerifyWalletPolicyAddressFlow(Flow):
         from pages import ErrorPage
         from wallet_policy import WalletPolicyRegistry
 
-        policy = WalletPolicyRegistry(settings).get(self.policy_id)
+        policy = WalletPolicyRegistry(settings).get(self.registration_id)
         if policy is None:
             await ErrorPage('Wallet policy was not found.').show()
             self.set_result(False)
@@ -706,7 +715,7 @@ class VerifyWalletPolicyRequestFlow(Flow):
     """Derive a bound Liana address request and return a confirmation QR."""
 
     def __init__(self, context=None):
-        self.expected_policy_id = context
+        self.registration_id = context
         self.request = None
         self.policy = None
         self.address = None
@@ -732,7 +741,7 @@ class VerifyWalletPolicyRequestFlow(Flow):
             data = result.unwrap_bytes() if hasattr(result, 'unwrap_bytes') else result
             self.request, self.policy, self.address = decode_address_request(
                 data, chains.current_chain(), WalletPolicyRegistry(settings),
-                self.expected_policy_id)
+                self.registration_id)
             _verify_current_seed(self.policy, chains.current_chain())
         except BaseException as exc:
             self.error = str(exc) or 'Address Verification Error'

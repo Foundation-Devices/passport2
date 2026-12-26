@@ -224,8 +224,8 @@ def test_policy_menu_verifies_selected_policy(monkeypatch, exists, result):
         def __init__(self, actual_settings):
             assert actual_settings is settings
 
-        def get(self, policy_id):
-            assert policy_id == 'selected-policy'
+        def get(self, registration_id):
+            assert registration_id == 'selected-policy'
             return policy
 
     class MockVerifyAddressFlow:
@@ -250,7 +250,7 @@ def test_policy_menu_verifies_selected_policy(monkeypatch, exists, result):
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(ErrorPage=MockErrorPage))
     monkeypatch.setattr('wallet_policy.WalletPolicyRegistry', MockRegistry)
     results = []
-    flow = SimpleNamespace(policy_id='selected-policy', set_result=results.append)
+    flow = SimpleNamespace(registration_id='selected-policy', set_result=results.append)
     asyncio.run(flow_method('wallet_policy_flow.py', 'VerifyWalletPolicyAddressFlow', 'verify')(flow))
     assert results == [result]
     assert calls == ['verify' if exists else 'missing']
@@ -269,7 +269,7 @@ def test_policy_import_starts_with_wallet_name_prompt(monkeypatch, key_count):
     monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=None))
     # A policy that isn't saved yet.
     monkeypatch.setattr('wallet_policy.WalletPolicyRegistry',
-                        lambda settings: SimpleNamespace(find=lambda policy_id: (None, None)))
+                        lambda settings: SimpleNamespace(find_same=lambda policy: (None, None)))
     module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
     policy = SimpleNamespace(keys=[SimpleNamespace(fingerprint="00000000")] * key_count, key_names=[''] * key_count,
                              owned_key_indexes=(0,), policy_id='new')

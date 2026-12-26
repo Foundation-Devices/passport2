@@ -139,7 +139,7 @@ async def run_tests():
                               (policy_key(ROOT), policy_key(COSIGNER)), (0,))
     WalletPolicyRegistry(settings).save(policy)
     settings.get('wallet_policies')[0].pop('mac')
-    assert WalletPolicyRegistry(settings).find(policy.policy_id)[1] == HELD
+    assert WalletPolicyRegistry(settings).find(policy.registration_id)[1] == HELD
 
     # Settings > Multisig lists them all, and offers to check or delete the others.
     items = menus.multisig_menu()[:3]
@@ -183,7 +183,7 @@ async def run_tests():
 
     events.clear()
     answers.extend([False, True])
-    assert await ReviewWalletPolicyFlow(policy.policy_id).run()
+    assert await ReviewWalletPolicyFlow(policy.registration_id).run()
     assert events[-2:] == [('LongQuestionPage', None, keep_policy), ('InfoPage', None, POLICY_BACKUP)]
     assert [item.name for item in WalletPolicyRegistry(settings).iter_policies()] == ['Recovery']
 

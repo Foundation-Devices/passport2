@@ -294,6 +294,21 @@ async def run_tests():
     assert not answers
 
 
+# One wallet is recognised by its scripts, however its template is written.
+def written_as(template, keys=(ROOT, COSIGNER)):
+    return MiniscriptPolicy('Recovery', 'BTC', template, tuple(policy_key(key) for key in keys), (0,))
+
+
+for template, another_way, another_wallet in (
+        (TEMPLATE, 'wsh(or_d(c:pk_k(@0/<0;1>/*),and_v(vc:pk_k(@1/<0;1>/*),older(65535))))',
+         TEMPLATE.replace('65535', '65534')),
+        ('tr(@0/**,and_v(v:pk(@1/**),older(65535)))', 'tr(@0/<0;1>/*,and_v(vc:pk_k(@1/<0;1>/*),older(65535)))',
+         'tr(@0/**,and_v(v:pk(@1/**),older(65534)))')):
+    assert written_as(template).policy_id != written_as(another_way).policy_id
+    assert written_as(template).same_wallet(written_as(another_way))
+    assert not written_as(template).same_wallet(written_as(another_wallet))
+
+
 PAGES = ('InfoPage', 'QuestionPage', 'ErrorPage', 'LongQuestionPage', 'YesNoChooserPage', 'TextInputPage',
          'SuccessPage', 'ChooserPage')
 originals = (common.settings, common.pa, common.noise, stash.SensitiveValues, stash.get_passphrase,
