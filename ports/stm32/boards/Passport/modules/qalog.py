@@ -112,6 +112,40 @@ def _log_crash():
     log('CRASH', ' '.join('{:08x}'.format(reg) for reg in regs[1:]))
 
 
+def log_heap(kind):
+    # Free memory after a collection, and the largest block that can still be allocated.
+    try:
+        import gc
+        gc.collect()
+        free = gc.mem_free()
+        low = 0
+        high = 65536
+        while high - low > 32:
+            size = (low + high) // 2
+            block = None
+            try:
+                block = bytearray(size)
+                low = size
+            except MemoryError:
+                high = size
+        block = None
+        gc.collect()
+        log('HEAP', '{} free={} largest={}'.format(kind, free, low))
+    except Exception as e:
+        log('HEAP', '{} {}'.format(kind, repr(e)))
+
+
+def log_exception(where, e):
+    try:
+        import sys
+        import uio
+        out = uio.StringIO()
+        sys.print_exception(e, out)
+        log('EXCEPTION', '{} {}'.format(where, out.getvalue().replace('\n', ' / ')[-600:]))
+    except Exception:
+        log('EXCEPTION', '{} {}'.format(where, repr(e)))
+
+
 def start_timing():
     global timing
     timing = [0, 0, 0]
