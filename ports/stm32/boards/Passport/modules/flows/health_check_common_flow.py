@@ -4,7 +4,7 @@
 # health_check_common_flow.py - Scan and process a health check QR code in `crypto-request` format
 
 from flows import Flow
-from wallets.utils import get_addr_type_from_deriv, get_addr_type_from_string
+from wallets.utils import get_addr_type_from_deriv, get_addr_type_from_string, get_message_addr_type
 from public_constants import AF_CLASSIC, AF_P2TR
 
 
@@ -89,7 +89,7 @@ class HealthCheckCommonFlow(Flow):
             self.subpath = lines[1]
 
             if len(lines) == 3:
-                self.addr_type = get_addr_type_from_string(lines[2])
+                self.addr_type = get_message_addr_type(get_addr_type_from_string(lines[2]))
 
         if not self.text:
             await ErrorPage(text='Message is empty.').show()
@@ -113,10 +113,7 @@ class HealthCheckCommonFlow(Flow):
                 self.set_result(None)
                 return
 
-            derived = get_addr_type_from_deriv(self.subpath)
-
-            if derived is not None:
-                self.addr_type = derived
+            self.addr_type = get_message_addr_type(get_addr_type_from_deriv(self.subpath))
 
         # User Interaction for non-health check signing
         if self.normal_signing:
@@ -139,7 +136,7 @@ class HealthCheckCommonFlow(Flow):
 
     async def show_message(self):
         import stash
-        from utils import escape_text, message_review_warning, stylize_address
+        from utils import escape_text, message_review_warning, sign_message_question
         from pages import LongTextPage, LongQuestionPage
         import microns
         from public_constants import MARGIN_FOR_ADDRESSES
@@ -147,8 +144,6 @@ class HealthCheckCommonFlow(Flow):
         with stash.SensitiveValues() as sv:
             node = sv.derive_path(self.subpath)
             self.address = sv.chain.address(node, self.addr_type)
-
-        display_address = stylize_address(self.address)
 
         result = await LongTextPage(centered=True,
                                     text='\n' + escape_text(self.text),
@@ -160,7 +155,7 @@ class HealthCheckCommonFlow(Flow):
             self.set_result(None)
             return
 
-        result = await LongQuestionPage(text='Sign message with this address?\n\n{}'.format(display_address),
+        result = await LongQuestionPage(text=sign_message_question(self.address, self.subpath),
                                         right_micron=microns.Sign,
                                         margins=MARGIN_FOR_ADDRESSES,
                                         top_margin=8).show()

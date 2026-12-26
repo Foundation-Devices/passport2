@@ -6,7 +6,8 @@
 
 import chains
 import common
-from public_constants import AF_CLASSIC, AF_P2SH, AF_P2WPKH_P2SH, AF_P2WSH_P2SH, AF_P2WPKH, AF_P2WSH, AF_P2TR
+from public_constants import (AF_CLASSIC, AF_P2SH, AF_P2WPKH_P2SH, AF_P2WSH_P2SH, AF_P2WPKH, AF_P2WSH, AF_P2TR,
+                              AFC_SCRIPT)
 from utils import get_accounts_by_xfp, get_derived_keys
 
 TYPE_DICT = {'AF_CLASSIC': AF_CLASSIC,
@@ -150,6 +151,13 @@ def get_addr_type_from_string(string):
         string = "AF_" + string
 
     return TYPE_DICT.get(string, AF_CLASSIC)
+
+
+def get_message_addr_type(addr_type):
+    # A message is signed for the address of one key. A multisig wallet's script address
+    # belongs to several, so its keys sign with their own classic address, as they do in
+    # health checks. So does a path without a known address type.
+    return AF_CLASSIC if addr_type is None or addr_type & AFC_SCRIPT else addr_type
 
 
 def get_deriv_fmt_from_address(address, is_multisig):

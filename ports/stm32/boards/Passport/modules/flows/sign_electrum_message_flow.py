@@ -6,12 +6,12 @@
 from flows import Flow, ScanQRFlow
 from pages import ErrorPage, LongTextPage, LongQuestionPage, ShowQRPage
 from tasks import sign_text_file_task, validate_bip322_request_task, validate_electrum_message_task
-from utils import escape_text, message_review_warning, spinner_task, stylize_address
+from utils import escape_text, message_review_warning, sign_message_question, spinner_task
 from data_codecs.qr_type import QRType
 from foundation import ur
 import microns
-from wallets.utils import get_addr_type_from_deriv
-from public_constants import AF_CLASSIC, MARGIN_FOR_ADDRESSES
+from wallets.utils import get_addr_type_from_deriv, get_message_addr_type
+from public_constants import MARGIN_FOR_ADDRESSES
 import stash
 
 
@@ -74,16 +74,11 @@ class SignElectrumMessageFlow(Flow):
         self.goto(self.show_message)
 
     async def show_message(self):
-        self.addr_format = get_addr_type_from_deriv(self.subpath)
-
-        if self.addr_format is None:
-            self.addr_format = AF_CLASSIC
+        self.addr_format = get_message_addr_type(get_addr_type_from_deriv(self.subpath))
 
         with stash.SensitiveValues() as sv:
             node = sv.derive_path(self.subpath)
             self.address = sv.chain.address(node, self.addr_format)
-
-        display_address = stylize_address(self.address)
 
         result = await LongTextPage(centered=True,
                                     text='\n' + escape_text(self.message),
@@ -95,7 +90,7 @@ class SignElectrumMessageFlow(Flow):
             self.set_result(False)
             return
 
-        result = await LongQuestionPage(text='Sign message with this address?\n\n{}'.format(display_address),
+        result = await LongQuestionPage(text=sign_message_question(self.address, self.subpath),
                                         right_micron=microns.Sign,
                                         margins=MARGIN_FOR_ADDRESSES,
                                         top_margin=8).show()
