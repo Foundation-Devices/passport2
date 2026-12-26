@@ -22,6 +22,10 @@ async def sign_psbt_task(on_done, psbt):
     import history
 
     try:
+        if getattr(psbt, 'silent_payment_shares_only', False):
+            raise FatalPSBTIssue(
+                'Silent payment shares are incomplete. Refusing to sign.')
+
         with stash.SensitiveValues() as sv:
             error_msg = None
             error_code = None

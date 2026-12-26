@@ -46,10 +46,21 @@ class SignPsbtCommonFlow(Flow):
         if error is not None:
             await self.show_psbt_error(error_msg)
             self.set_result(None)
+        elif self.psbt.silent_payment_shares_only:
+            self.goto(self.export_silent_payment_shares)
         else:
             if self.psbt.active_policy:
                 self.header = 'Policy transaction'
             self.goto(self.check_multisig_import)
+
+    async def export_silent_payment_shares(self):
+        from pages import QuestionPage
+
+        result = await QuestionPage(
+            text=('Silent payment share data was added. More signer shares '
+                  'are required before signing. Export the updated PSBT?'),
+            right_micron=microns.Checkmark).show()
+        self.set_result(self.psbt if result else None)
 
     async def show_psbt_error(self, error_msg):
         from pages import ErrorPage
@@ -137,7 +148,7 @@ class SignPsbtCommonFlow(Flow):
             output_number += 1
             title = 'Self-Send' if self.psbt.self_send else 'Output'
             title = recolor(HIGHLIGHT_TEXT_HEX, '{} {}/{}'.format(title, output_number, output_count))
-            yield '{}\n{}'.format(title, self.render_output(output))
+            yield '{}\n{}'.format(title, self.render_output(output, index))
 
         if not self.psbt.self_send:
             yield self.render_change_text()
@@ -148,7 +159,7 @@ class SignPsbtCommonFlow(Flow):
                     continue
                 change_number += 1
                 title = recolor(HIGHLIGHT_TEXT_HEX, 'Change {}/{}'.format(change_number, change_count))
-                yield '{}\n{}'.format(title, self.render_output(output))
+                yield '{}\n{}'.format(title, self.render_output(output, index))
 
         fee_labels = ('Big Fee', 'Huge Fee', 'Unverified Fee')
         fee_text = self.render_fee()
@@ -241,14 +252,23 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(self.psbt)
             # or in error self.set_result(None)
 
-    def render_output(self, o):
+    def render_output(self, o, output_index=None):
         # Pretty-print a transactions output.
         # - expects CTxOut object
         # - gives user-visible string
         #
 
         val = ' '.join(self.chain.render_value(o.nValue))
-        dest = self.chain.render_address(o.scriptPubKey)
+        dest = None
+        if output_index is not None:
+            psbt_output = self.psbt.outputs[output_index]
+            if psbt_output.sp_v0_info is not None:
+                from silent_payments import encode_address
+                info = psbt_output.get_sp_v0_info()
+                hrp = 'sp' if self.chain.ctype == 'BTC' else 'tsp'
+                dest = encode_address(info[:33], info[33:], hrp)
+        if dest is None:
+            dest = self.chain.render_address(o.scriptPubKey)
 
         if dest.startswith("OP_RETURN"):
             # user-defined message starts after "OP_RETURN:\n"

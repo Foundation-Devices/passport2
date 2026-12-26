@@ -5,8 +5,8 @@ use bitcoin_hashes::{sha256, HashEngine};
 use core::ptr;
 use once_cell::sync::Lazy;
 use secp256k1::{
-    ffi::types::AlignedType, AllPreallocated, Keypair, Message, Scalar,
-    Secp256k1, SecretKey,
+    ffi::types::AlignedType, AllPreallocated, Keypair, Message, PublicKey,
+    Scalar, Secp256k1, SecretKey,
 };
 
 /// cbindgen:ignore
@@ -109,6 +109,39 @@ pub extern "C" fn secp256k1_sign_schnorr_taproot(
         PRE_ALLOCATED_CTX.sign_schnorr_with_rng(data, &keypair, &mut rng());
     keypair.non_secure_erase();
     signature.copy_from_slice(sig.as_ref());
+}
+
+/// Multiplies a compressed secp256k1 `public_key` by a 32-byte `secret_key`
+/// scalar and writes the resulting compressed public key to `result`.
+///
+/// Returns `true` on success, or `false` when `secret_key` is not a valid
+/// non-zero scalar modulo the curve order or `public_key` is not a valid point
+/// on secp256k1.
+#[export_name = "foundation_secp256k1_multiply"]
+pub extern "C" fn secp256k1_multiply(
+    secret_key: &[u8; 32],
+    public_key: &[u8; 33],
+    result: &mut [u8; 33],
+) -> bool {
+    let mut sk = match SecretKey::from_slice(secret_key) {
+        Ok(sk) => sk,
+        Err(_) => return false,
+    };
+    let pk = match PublicKey::from_slice(public_key) {
+        Ok(pk) => pk,
+        Err(_) => {
+            sk.non_secure_erase();
+            return false;
+        }
+    };
+    let scalar = Scalar::from(sk);
+    sk.non_secure_erase();
+    let product = match pk.mul_tweak(&PRE_ALLOCATED_CTX, &scalar) {
+        Ok(product) => product,
+        Err(_) => return false,
+    };
+    result.copy_from_slice(&product.serialize());
+    true
 }
 
 /// Applies the BIP-341 `TapTweak` to `secret_key`, negating it first when its
@@ -288,5 +321,59 @@ mod tests {
                 .verify_schnorr(&signature, &data, &output_key)
                 .unwrap();
         }
+    }
+
+    fn hex33(text: &str) -> [u8; 33] {
+        let mut bytes = [0; 33];
+        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
+            let pair = core::str::from_utf8(pair).unwrap();
+            *byte = u8::from_str_radix(pair, 16).unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn multiply_matches_ecdh_and_generator() {
+        const G: &str =
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let sk_a = hex32(BIP340_SECRET_KEY);
+        let sk_b = hex32(
+            "0000000000000000000000000000000000000000000000000000000000000007",
+        );
+
+        let mut pub_a = [0; 33];
+        let mut pub_b = [0; 33];
+        assert!(secp256k1_multiply(&sk_a, &hex33(G), &mut pub_a));
+        assert!(secp256k1_multiply(&sk_b, &hex33(G), &mut pub_b));
+        assert_eq!(&pub_a[1..], &hex32(BIP340_PUBLIC_KEY));
+
+        let mut shared_ab = [0; 33];
+        let mut shared_ba = [0; 33];
+        assert!(secp256k1_multiply(&sk_a, &pub_b, &mut shared_ab));
+        assert!(secp256k1_multiply(&sk_b, &pub_a, &mut shared_ba));
+        assert_eq!(shared_ab, shared_ba);
+    }
+
+    #[test]
+    fn multiply_rejects_invalid_scalar_and_point() {
+        const G: &str =
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let mut out = [0; 33];
+
+        // Zero scalar.
+        assert!(!secp256k1_multiply(&[0; 32], &hex33(G), &mut out));
+        // Scalar equal to curve order n.
+        let order = hex32(
+            "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        );
+        assert!(!secp256k1_multiply(&order, &hex33(G), &mut out));
+        // Invalid point prefix.
+        let mut bad_pk = hex33(G);
+        bad_pk[0] = 0x05;
+        assert!(!secp256k1_multiply(
+            &hex32(BIP340_SECRET_KEY),
+            &bad_pk,
+            &mut out,
+        ));
     }
 }
