@@ -49,10 +49,9 @@ class SignPsbtQRFlow(SignPsbtFlow):
             text = "This transaction is large and will take some time to scan. \
 How would you like to proceed?"
 
-            if passport.IS_COLOR:
-                text = '\n' + text + '\n'
-
+            # As much air as leaves room for both options.
             result = await YesNoChooserPage(text=text,
+                                            text_margins=(18, 14, 16) if passport.IS_COLOR else (7, 7, 14),
                                             yes_text='Continue with QR',
                                             no_text='Sign with microSD',
                                             left_micron=microns.Back).show()
