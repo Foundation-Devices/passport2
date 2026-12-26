@@ -17,6 +17,11 @@ import common
 
 
 async def apply_passphrase_task(on_done, passphrase):
+    # Checked before the passphrase is set: with one set, a seed without words can't be opened.
+    if len(passphrase) > 0 and not stash.has_seed_words():
+        await on_done(Error.NOT_BIP39_MODE)
+        return
+
     if not is_passphrase_active():
         # This checks if the root_xfp has been generated and saved,
         # If not, it's saved to settings for future use
@@ -35,12 +40,6 @@ async def apply_passphrase_task(on_done, passphrase):
         stash.bip39_hash = ''
 
     with stash.SensitiveValues() as sv:
-        if sv.mode != 'words':
-            # can't do it without original seed words
-            assert('No BIP39 seed words')
-            await on_done(Error.NOT_BIP39_MODE)
-            return
-
         sv.capture_xpub()
 
     await on_done(None)

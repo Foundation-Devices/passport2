@@ -544,6 +544,10 @@ def test_backup_passphrase_session(test):
     assert test('backup_passphrase_session.py') == b'OK'
 
 
+def test_passphrase_without_words(test):
+    assert test('passphrase_without_words.py') == b'OK'
+
+
 def test_passphrase_units_network(test):
     assert test('passphrase_units_network.py') == b'OK'
 
