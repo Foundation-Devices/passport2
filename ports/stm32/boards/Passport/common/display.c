@@ -73,13 +73,18 @@ static void display_repeat_image_horiz(
     }
 }
 
+// A character the font doesn't have comes back as an empty glyph: no width and nothing to draw.
+static GlyphInfo get_glyph(Font* font, char ch) {
+    GlyphInfo glyph_info = {0};
+    glyph_lookup(font, ch, &glyph_info);
+    return glyph_info;
+}
+
 uint16_t display_measure_text(char* text, Font* font) {
     uint16_t width = 0;
     uint16_t slen  = strlen(text);
     for (int i = 0; i < slen; i++) {
-        GlyphInfo glyphInfo;
-        glyph_lookup(font, text[i], &glyphInfo);
-        width += glyphInfo.advance;
+        width += get_glyph(font, text[i]).advance;
     }
     return width;
 }
@@ -100,8 +105,7 @@ void display_text(char* text, int16_t x, int16_t y, Font* font, uint16_t color) 
 
     uint16_t slen = strlen(text);
     for (int i = 0; i < slen; i++) {
-        GlyphInfo glyphInfo;
-        glyph_lookup(font, text[i], &glyphInfo);
+        GlyphInfo glyphInfo = get_glyph(font, text[i]);
 
         // y + font.ascent - fn.h - fn.y
         display_glyph(x + glyphInfo.x, y + font->ascent - glyphInfo.h - glyphInfo.y, glyphInfo.w, glyphInfo.h,
@@ -111,9 +115,7 @@ void display_text(char* text, int16_t x, int16_t y, Font* font, uint16_t color) 
 }
 
 uint16_t display_get_char_width(char ch, Font* font) {
-    GlyphInfo glyphInfo;
-    glyph_lookup(font, ch, &glyphInfo);
-    return glyphInfo.advance;
+    return get_glyph(font, ch).advance;
 }
 
 void display_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {

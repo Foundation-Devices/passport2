@@ -205,3 +205,57 @@ int main(void) {
     return 0;
 }
 ''')
+
+
+def test_missing_glyphs_are_empty_c(tmp_path):
+    fonts = ((BOARD / 'include/passport_fonts.h').read_text().replace('#pragma once', '') +
+             (BOARD / 'bootloader/passport_fonts.c').read_text().replace('#include "passport_fonts.h"', ''))
+    source = (BOARD / 'common/display.c').read_text()
+    text_helpers = source[source.index("// A character the font doesn't have"):source.index('void display_rect(')]
+    build_and_run(tmp_path, 'missing_glyphs', HAL_STUB + '''
+#define SCREEN_WIDTH 240
+#define CENTER_X 32767
+''' + fonts + '''
+static int drawn, last_x;
+
+void lcd_set_pixel(int16_t x, int16_t y, uint16_t color) {}
+
+static void display_glyph(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t* glyph, uint16_t color) {
+    if (w == 0 || h == 0) return;
+    assert(glyph > FontTiny_bitmaps && glyph < FontTiny_bitmaps + sizeof(FontTiny_bitmaps));
+    drawn++;
+    last_x = x;
+}
+''' + text_helpers + '''
+// Leaves garbage where the next call keeps its locals.
+static __attribute__((noinline)) void dirty_stack(void) {
+    volatile uint8_t junk[512];
+    for (size_t i = 0; i < sizeof(junk); i++) junk[i] = 0xA5;
+}
+
+static bool has_glyph(uint8_t ch) {
+    return (ch >= 32 && ch < 127) || (ch >= 177 && ch < 182) || ch == 215;
+}
+
+int main(void) {
+    for (int ch = 1; ch < 256; ch++) {
+        char text[2] = {ch, 0};
+        dirty_stack();
+        uint16_t width = display_get_char_width(ch, &FontTiny);
+        assert(has_glyph(ch) ? (width > 0 && width < 30) : width == 0);
+        dirty_stack();
+        assert(display_measure_text(text, &FontTiny) == width);
+        drawn = 0;
+        dirty_stack();
+        display_text(text, 0, 0, &FontTiny, 0);
+        assert(drawn == has_glyph(ch));
+    }
+
+    // The characters around a missing one keep their place.
+    display_text("2.5", 0, 0, &FontTiny, 0);
+    int x = last_x;
+    display_text("2\\x01.\\xFF" "5", 0, 0, &FontTiny, 0);
+    assert(last_x == x);
+    return 0;
+}
+''')
