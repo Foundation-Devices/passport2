@@ -46,7 +46,8 @@ class MenuPage(Page):
             self.text_view.set_width(lv.pct(100))
             with Stylize(self.text_view) as default:
                 default.text_align(lv.TEXT_ALIGN.CENTER)
-                default.pad(top=12, bottom=12)
+                sides = 16 if passport.IS_COLOR else 8
+                default.pad(top=12, bottom=12, left=sides, right=sides)
 
         with Stylize(self) as default:
             default.flex_fill()

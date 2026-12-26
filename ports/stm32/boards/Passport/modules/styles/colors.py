@@ -66,6 +66,13 @@ if passport.IS_COLOR:
     BATTERY_FILL_COLOR_HEX = FD_BLUE_HEX
     BATTERY_FILL_BG_COLOR_HEX = TEXT_GREY_HEX
     SCROLLBAR_BG_COLOR_HEX = BLACK_HEX
+
+    # The Signing Overview's lines: the purple and blue of mempool.space, and a green
+    # for our own outputs.
+    FLOW_END_HEX = 0x9339F4
+    FLOW_TOTAL_HEX = 0x105FB0
+    FLOW_OWN_HEX = 0x1FA35B
+    FLOW_FEE_HEX = MICRON_GREY_HEX
 else:
     # On monochrome, white is white, and everything else is black
     # Shades of grey
@@ -127,6 +134,10 @@ else:
     BATTERY_FILL_COLOR_HEX = WHITE_HEX
     BATTERY_FILL_BG_COLOR_HEX = BLACK_HEX
     SCROLLBAR_BG_COLOR_HEX = BLACK_HEX
+    FLOW_END_HEX = BLACK_HEX
+    FLOW_TOTAL_HEX = BLACK_HEX
+    FLOW_OWN_HEX = BLACK_HEX
+    FLOW_FEE_HEX = BLACK_HEX
 
 WHITE = lv.color_hex(WHITE_HEX)
 VERY_LIGHT_GREY = lv.color_hex(VERY_LIGHT_GREY_HEX)
