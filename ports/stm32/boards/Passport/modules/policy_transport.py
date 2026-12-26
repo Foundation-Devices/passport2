@@ -15,6 +15,7 @@ try:
 except ImportError:  # pragma: no cover - CPython host tests
     from binascii import hexlify
 
+from bounded_read import read_at_most
 from policy_errors import PolicyMismatchError, PolicyParseError, PolicyResourceError
 from wallet_policy import (KeyInfo, MiniscriptPolicy,
                            descriptor_to_policy_template, format_policy_descriptor)
@@ -30,7 +31,7 @@ MAX_ADDRESS_INDEX = 0x7fffffff
 
 def bounded_transport_read(fd):
     """Bound a policy/address microSD read before allocating its contents."""
-    return fd.read(MAX_TRANSPORT_LENGTH + 1)
+    return read_at_most(fd, MAX_TRANSPORT_LENGTH + 1)
 
 
 def _fingerprint_text(master_xfp):

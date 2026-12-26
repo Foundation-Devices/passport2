@@ -10,6 +10,18 @@ from flows.health_check_common_flow import HealthCheckCommonFlow
 from public_constants import AF_CLASSIC
 
 
+class File:
+    # MicroPython takes all of a read's size in one piece, so a small file must not ask for the limit.
+    def __init__(self, data):
+        self.size = len(data)
+        self.stream = uio.BytesIO(data)
+        self.seek = self.stream.seek
+
+    def read(self, count):
+        assert count == min(self.size, 4097)
+        return self.stream.read(count)
+
+
 class MockReadFileFlow:
     data = b''
 
@@ -18,9 +30,8 @@ class MockReadFileFlow:
         self.read_fn = read_fn
 
     async def run(self):
-        stream = uio.BytesIO(self.data)
-        result = self.read_fn(stream)
-        assert stream.tell() <= 4097
+        result = self.read_fn(File(self.data))
+        assert result == self.data[:4097]
         return result
 
 

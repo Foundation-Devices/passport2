@@ -726,9 +726,19 @@ def test_address_request_derives_independently_and_response_is_bound():
         decode_address_request(json.dumps(request), DerivationChain(), registry, policy.registration_id)
 
 
-def test_policy_microsd_read_is_bounded_before_json_decode():
+@pytest.mark.parametrize('size', [0, 59, 4096, 4097, 8192])
+def test_policy_microsd_read_is_bounded_before_json_decode(size):
     import io
-    assert len(bounded_transport_read(io.BytesIO(b'x' * 8192))) == 4097
+    asked = []
+
+    class File(io.BytesIO):
+        def read(self, count=-1):
+            asked.append(count)
+            return super().read(count)
+
+    assert bounded_transport_read(File(b'x' * size)) == b'x' * min(size, 4097)
+    # MicroPython takes all it's asked for in one piece, so a small file must not ask for the limit.
+    assert asked == [min(size, 4097)]
 
 
 def test_key_origin_depth_bound():
