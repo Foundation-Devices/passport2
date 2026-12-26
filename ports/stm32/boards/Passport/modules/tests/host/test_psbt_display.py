@@ -59,6 +59,9 @@ CHECK_FAILED = ("Passport couldn't check this transaction, so it's not safe to s
     ('Cannot mix registered wallet policy and single-sig inputs',
      'This transaction spends coins from more than one wallet. '
      'Create a new transaction that spends from one wallet only, then try again.'),
+    ('Cannot mix multisig and single-sig inputs',
+     'This transaction spends coins from more than one wallet. '
+     'Create a new transaction that spends from one wallet only, then try again.'),
     ('Invalid PSBT: bad magic',
      "Passport couldn't read this transaction. Create a new one in your software wallet and try again."),
     ('Transaction is already fully signed.',
