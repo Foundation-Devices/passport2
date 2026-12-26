@@ -87,12 +87,18 @@ class OwnedNode:
         self.xpub = xpub
 
 
+class SettingsOutOfSpace(Exception):
+    pass
+
+
 class MockSettings:
     def __init__(self, maximum=8192 - 32):
         self.current = {'_revision': 1}
-        self.temporary_settings = {}
-        self.temporary_mode = False
         self.max_json_len = maximum
+
+    def check_room(self, key, value, spare):
+        if len(json.dumps(dict(self.current, **{key: value}))) > self.max_json_len - spare:
+            raise SettingsOutOfSpace
 
     def get(self, key, default=None):
         return self.current.get(key, default)
@@ -520,8 +526,27 @@ def test_registry_validates_records_and_quarantines_corruption():
 def test_registry_preserves_settings_headroom():
     settings = MockSettings(maximum=900)
     registry = WalletPolicyRegistry(settings)
-    with pytest.raises(PolicyResourceError, match='space'):
+    with pytest.raises(SettingsOutOfSpace):
         registry.save(make_policy())
+    assert settings.get('wallet_policies') is None
+
+
+@pytest.mark.usefixtures('seed')
+def test_saved_policies_can_use_the_settings_headroom():
+    settings = MockSettings()
+    registry = WalletPolicyRegistry(settings)
+    policy = make_policy()
+    registry.save(policy)
+    registry.save(MiniscriptPolicy('Other', 'BTC', 'wsh(pk(@0/**))', (KEY_INFO,), (0,)))
+    # Full, and still full with one policy less.
+    settings.max_json_len = 0
+    registry.rename(policy.policy_id, 'New Name')
+    registry.rename_keys(policy.policy_id, ('', 'Family Recovery'))
+    registry.approve(registry.get(policy.policy_id))
+    saved = registry.get(policy.policy_id)
+    assert (saved.name, saved.key_names) == ('New Name', ('', 'Family Recovery'))
+    registry.delete(policy.policy_id)
+    assert registry.get(policy.policy_id) is None
 
 
 def test_backup_restore_validates_each_policy_on_its_declared_network():

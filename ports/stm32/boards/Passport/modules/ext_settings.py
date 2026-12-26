@@ -489,6 +489,12 @@ class ExtSettings:
             return
         self.internal_save()
 
+    def check_room(self, kn, v, spare):
+        # Raises SettingsOutOfSpace unless spare bytes would be left with kn set to v.
+        values = dict(self.temporary_settings if self.temporary_mode else self.current)
+        values[kn] = v
+        _JSONWriter(mem.ext_settings_buf, self.max_json_len - spare).value(values)
+
     def save_value(self, kn, v):
         # Sets kn to v, a new object rather than the held one changed, and saves now. If the
         # settings no longer fit, kn keeps its value and USER_SETTINGS_FULL is returned.

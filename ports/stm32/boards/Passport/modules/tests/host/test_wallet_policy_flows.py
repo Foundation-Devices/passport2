@@ -156,6 +156,41 @@ def test_policy_save_errors_and_success_callback(monkeypatch, task_name, args, f
         assert results == ['full' if failure == 'capacity' else 'failed']
 
 
+@pytest.mark.parametrize('class_name,method_name,text', [
+    ('RenameWalletPolicyFlow', 'choose_name', 'Unable to rename wallet policy.'),
+    ('NameWalletPolicyKeysFlow', 'save_key_names', 'Unable to save signer names.'),
+])
+@pytest.mark.parametrize('error', ['full', 'failed'])
+def test_a_name_that_is_not_saved_says_when_settings_are_full(monkeypatch, class_name, method_name, text, error):
+    shown, results = [], []
+
+    class Page:
+        def __init__(self, *args, **kwargs):
+            shown.extend(args)
+
+        async def show(self):
+            return 'Vault'
+
+    async def spinner(label, task, args):
+        return (error,)
+
+    monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(Flow=object, SaveToMicroSDFlow=object,
+                                                              AutoBackupFlow=None))
+    monkeypatch.setitem(sys.modules, 'microns', SimpleNamespace(Cancel=None, Checkmark=None))
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(ErrorPage=Page, SuccessPage=None, TextInputPage=Page))
+    monkeypatch.setitem(sys.modules, 'tasks.wallet_policy_task', SimpleNamespace(
+        rename_wallet_policy_task=None, rename_wallet_policy_keys_task=None))
+    monkeypatch.setitem(sys.modules, 'utils', SimpleNamespace(spinner_task=spinner))
+    monkeypatch.setitem(sys.modules, 'errors', SimpleNamespace(Error=SimpleNamespace(USER_SETTINGS_FULL='full')))
+    monkeypatch.setitem(sys.modules, 'ext_settings', SimpleNamespace(SETTINGS_FULL='Settings storage is full'))
+    module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
+    flow = SimpleNamespace(policy=SimpleNamespace(name='Old', policy_id='id'), key_names=['Ann'],
+                           set_result=results.append)
+    asyncio.run(getattr(getattr(module, class_name), method_name)(flow))
+    assert shown == ['Settings storage is full' if error == 'full' else text]
+    assert results == [False]
+
+
 def test_missing_policy_deletion_reports_save_failure(monkeypatch):
     test_policy_save_errors_and_success_callback(monkeypatch, 'delete_wallet_policy_task', ('id',), 'missing')
 
