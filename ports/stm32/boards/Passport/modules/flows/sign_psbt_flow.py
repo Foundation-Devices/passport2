@@ -16,8 +16,6 @@ async def copy_psbt_to_flash(medium, copy_task, psbt_input):
     from errors import Error
     from pages import ErrorPage
 
-    import qalog
-    qalog.log_heap('before the copy')
     gc.collect()  # Try to avoid excessive fragmentation
 
     (psbt_len, output_encoder, error) = await spinner_task(

@@ -103,8 +103,6 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
             self.goto(self.show_qr)
             return
 
-        import qalog
-        qalog.log_heap('signed')
         self.set_result(self.psbt)
 
     async def show_qr(self):
