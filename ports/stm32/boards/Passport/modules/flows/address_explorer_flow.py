@@ -178,6 +178,9 @@ Right: +1'''
             self.set_result(False)
             return
 
+        import qalog
+        qalog.log_heap('address {}'.format(self.index))
+
         nice_address = stylize_address(self.address)
 
         msg = '''{} Address {}

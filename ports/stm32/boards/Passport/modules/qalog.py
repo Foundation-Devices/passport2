@@ -32,8 +32,9 @@ def _mask(text):
     def end_run():
         if len(run) >= 25:
             out.append(''.join(run[:8]) + '..' + ''.join(run[-6:]))
-        else:
-            out.extend(run)
+        elif run:
+            # One piece per run: a list entry per letter needs a large block.
+            out.append(''.join(run))
         run.clear()
 
     for ch in text:
@@ -169,7 +170,11 @@ def text_of(page):
     text = getattr(page, 'text', None)
     if isinstance(text, (list, tuple)):
         text = ' | '.join(t for t in text if isinstance(t, str))
-    return _clean(text) if isinstance(text, str) else None
+    try:
+        return _clean(text) if isinstance(text, str) else None
+    except MemoryError as e:
+        log_heap('no memory for this text: {}'.format(e))
+        return None
 
 
 def result_of(page, result):
