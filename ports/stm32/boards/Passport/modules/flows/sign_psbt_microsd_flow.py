@@ -125,9 +125,8 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
                                          statusbar={'title': 'SIGNED'},
                                          right_micron=microns.Checkmark).show()
             except MemoryError as e:
-                from psbt_display import TOO_LARGE
                 from utils import with_technical_details
-                await ErrorPage(text=with_technical_details(TOO_LARGE, e)).show()
+                await ErrorPage(text=with_technical_details(self.TOO_LARGE_FOR_QR, e)).show()
 
         if shown:
             self.set_result(self.psbt)
