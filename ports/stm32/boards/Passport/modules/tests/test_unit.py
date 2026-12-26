@@ -567,6 +567,10 @@ def test_multisig_distinct_cosigners(test):
     assert test('multisig_distinct_cosigners.py') == b'OK'
 
 
+def test_xpub_on_curve(test):
+    assert test('xpub_on_curve.py') == b'OK'
+
+
 def test_camera_capture_redraw(test):
     assert test('camera_capture_redraw.py') == b'OK'
 

@@ -593,6 +593,14 @@ STATIC mp_obj_t mod_trezorcrypto_bip32_deserialize(mp_obj_t value, mp_obj_t vers
       if (hdnode_deserialize_public(valueb.buf, _version, SECP256K1_NAME, &hdnode, &fingerprint) < 0) {
           mp_raise_ValueError(MP_ERROR_TEXT("Failed to deserialize public"));
       }
+      // hdnode_deserialize_public() takes any 33 bytes as the key. Nothing can be
+      // derived from one that isn't a compressed point on the curve.
+      curve_point point = {0};
+      uint8_t prefix = hdnode.public_key[0];
+      if ((prefix != 0x02 && prefix != 0x03) ||
+          !ecdsa_read_pubkey(hdnode.curve->params, hdnode.public_key, &point)) {
+          mp_raise_ValueError(MP_ERROR_TEXT("Invalid public key"));
+      }
     } else {
       // printf("Calling hdnode_deserialize_private()\n");
       if (hdnode_deserialize_private(valueb.buf, _version, SECP256K1_NAME, &hdnode, &fingerprint) < 0) {
