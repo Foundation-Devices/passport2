@@ -1689,6 +1689,18 @@ class psbtInputProxy(psbtProxy):
         return bool(self.part_sig) and all(
             pubkey in self.subpaths and self.subpaths[pubkey][0] in mine for pubkey in self.part_sig)
 
+    def has_our_sig(self, my_xfp):
+        # Whether any signature this input came with is by a key with our fingerprint.
+        mine = (my_xfp, swab32(my_xfp))
+        if self.is_taproot:
+            if self._tap_key_sig_raw is not None and self.signed_only_by(my_xfp):
+                return True
+            # A script path signature is under its x-only key and leaf hash.
+            keys = [key[:32] for key in self.tap_script_sigs]
+            return any(path and path[0] in mine and xonly in keys
+                       for xonly, (path, _) in self.tap_subpaths.items())
+        return any(pubkey in self.subpaths and self.subpaths[pubkey][0] in mine for pubkey in self.part_sig)
+
     def determine_my_signing_key(self, my_idx, utxo, my_xfp, psbt, already_signed=False):
         # See what it takes to sign this particular input
         # - type of script
@@ -2830,8 +2842,20 @@ class psbtObject(psbtProxy):
 
     def consider_keys(self):
         # check we possess the right keys for the inputs
-        if any(i.num_our_keys for i in self.inputs):
+        if self.signs_any:
             return
+
+        names_ours = False
+        for inp in self.inputs:
+            if inp.num_our_keys:
+                if inp.has_our_sig(self.my_xfp):
+                    # We signed all we can before. The user gets the PSBT back as it is.
+                    return
+                names_ours = True
+        if names_ours:
+            # The PSBT gives our fingerprint to a key its scripts don't have, or it spends only
+            # by paths of a policy that need other signers. We would sign nothing.
+            raise IncorrectActiveKey('None of the coins in this transaction can be signed with the active key.')
 
         # collect a list of XFP's given in file that aren't ours
         others = set()

@@ -28,6 +28,7 @@ events = []
 class MockPsbt:
     def __init__(self, complete):
         self.complete = complete
+        self.signs_any = Scenario.signs_any
 
     def is_complete(self):
         return self.complete
@@ -43,6 +44,8 @@ class Scenario:
     copy_error = None
     out_of_memory = False
     complete = False
+    # False for a PSBT that Passport had signed before.
+    signs_any = True
     # Zeros written after the signed PSBT, to make it larger.
     padding = 0
     # What the success page and the QR codes return, in turn; then the checkmark, or for
@@ -228,9 +231,18 @@ async def run_tests():
             ('blank', '/sd/transactions/tx-part.psbt'),
             ('success', 'Signature added', microns.ScanQR),
         ], events
+
+        # Signed before, it gets no new signature, and the original stays.
+        events.clear()
+        Scenario.signs_any = False
+        await flows.SignPsbtMicroSDFlow().run()
+        Scenario.signs_any = True
+        assert events[2:] == [('save', 'tx-part.psbt', '/sd/transactions'),
+                              ('success', 'Already signed', microns.ScanQR)], events
+
         saving = ('Saving transaction to microSD',
                   "Couldn't save the transaction to microSD. Check the card is inserted and has space, then try again.")
-        assert MockSaveToMicroSDFlow.texts == [saving] * 3, MockSaveToMicroSDFlow.texts
+        assert MockSaveToMicroSDFlow.texts == [saving] * 4, MockSaveToMicroSDFlow.texts
 
         # From the success page, the signed PSBT is shown as a psbt UR. Going back from
         # it returns to the success page.
