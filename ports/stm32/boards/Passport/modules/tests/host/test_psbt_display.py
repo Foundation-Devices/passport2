@@ -83,8 +83,9 @@ def test_a_held_back_or_refused_multisig_wallet_only_says_what_to_do(message):
     assert format_psbt_error(message) == (message, None)
 
 
-def test_running_out_of_memory_suggests_fewer_coins_with_the_memory_error_as_details():
-    assert TOO_LARGE == 'This transaction is too large. Try spending fewer coins using coin control.'
+def test_running_out_of_memory_suggests_a_restart_with_the_memory_error_as_details():
+    assert TOO_LARGE == ('Passport ran out of memory. Restart Passport and try again. '
+                         "If that doesn't help, spend fewer coins using coin control.")
     assert format_psbt_error('Transaction is too complex: memory allocation failed, allocating 4096 bytes') == (
         TOO_LARGE, 'memory allocation failed, allocating 4096 bytes')
     # Signing names no memory error.

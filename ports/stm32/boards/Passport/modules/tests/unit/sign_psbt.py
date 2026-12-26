@@ -156,7 +156,8 @@ assert '#' not in (friendly + details).replace('##', '')
 # Signing's own messages: an unexpected failure, and running out of memory.
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Invalid PSBT.') == [
     check_failed, 'Technical details\n\nInvalid PSBT.']
-too_large = 'This transaction is too large. Try spending fewer coins using coin control.'
+too_large = ('Passport ran out of memory. Restart Passport and try again. '
+             "If that doesn't help, spend fewer coins using coin control.")
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Transaction is too complex.') == too_large
 
 return_value.write(b'OK')

@@ -4,8 +4,10 @@
 """User-facing PSBT messages kept separate from parser diagnostics."""
 
 
-# Shown when Passport runs out of memory for a transaction.
-TOO_LARGE = 'This transaction is too large. Try spending fewer coins using coin control.'
+# Shown when Passport runs out of memory for a transaction. The free memory may also be in pieces
+# too small for even one coin, which a restart fixes.
+TOO_LARGE = ('Passport ran out of memory. Restart Passport and try again. '
+             "If that doesn't help, spend fewer coins using coin control.")
 
 
 def format_psbt_error(message):

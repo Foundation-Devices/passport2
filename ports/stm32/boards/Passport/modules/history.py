@@ -266,9 +266,9 @@ def add_segwit_utxos_finalize(txid, outputs):
 
 
 def load():
-    # Loading the history allocates its storage, so do it before a PSBT is read, while
-    # the heap is still in one piece. Left to the first input checked, it comes when
-    # the inputs' work has broken the free memory into small pieces.
+    # Loading the history allocates its storage, so main.py does it at start-up, while the
+    # heap is still in one piece. It is also called before a PSBT is read, which does
+    # nothing unless that failed.
     OutptValueCache.load_cache()
 
 
