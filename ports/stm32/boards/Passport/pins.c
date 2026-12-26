@@ -275,6 +275,11 @@ static void _hmac_attempt(const pinAttempt_t* args, uint8_t result[32]) {
     sha256_final(&ctx, result);
 }
 
+// The lengths are signed, and a negative one would be copied and hashed as a huge size.
+static bool is_valid_pin_len(int len) {
+    return len >= 0 && len <= MAX_PIN_LEN;
+}
+
 // _validate_attempt()
 //
 static int _validate_attempt(pinAttempt_t* args, bool first_time) {
@@ -302,9 +307,9 @@ static int _validate_attempt(pinAttempt_t* args, bool first_time) {
     }
 
     // check fields
-    if (args->pin_len > MAX_PIN_LEN) return EPIN_RANGE_ERR;
-    if (args->old_pin_len > MAX_PIN_LEN) return EPIN_RANGE_ERR;
-    if (args->new_pin_len > MAX_PIN_LEN) return EPIN_RANGE_ERR;
+    if (!is_valid_pin_len(args->pin_len)) return EPIN_RANGE_ERR;
+    if (!is_valid_pin_len(args->old_pin_len)) return EPIN_RANGE_ERR;
+    if (!is_valid_pin_len(args->new_pin_len)) return EPIN_RANGE_ERR;
     if ((args->change_flags & CHANGE__MASK) != args->change_flags) return EPIN_RANGE_ERR;
 
     return 0;
