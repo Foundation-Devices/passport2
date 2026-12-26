@@ -6,6 +6,7 @@
 
 from constants import BACKUP_FILE_HEADER
 from errors import Error
+from public_constants import MUSIG_ASK, MUSIG_REQUIRE, MUSIG_SKIP
 from tasks.restore_backup_task import restore_settings_from_backup
 
 # Every backup Passport has written starts with this line, and restore relies
@@ -21,24 +22,59 @@ class MockSettings:
         self.values[key] = value
 
 
-vals = {
-    'chain': 'BTC',
-    'xfp': 'top-level metadata is ignored here',
-    'setting.xfp': 0x11111111,
-    'setting.xpub': 'attacker-xpub',
-    'setting.root_xfp': 0x22222222,
-    'setting.bip39_passphrase': 'runtime-only',
-    'setting.units': 'sats',
-    'setting.backup_quiz': True,
+# The wallet's settings and the user's preferences are restored.
+restored_values = {
+    'accounts': [{'name': 'Savings', 'acct_num': 1, 'xfp': 0x11111111}],
+    'backup_privacy': True,
+    'derived_keys': [{'name': 'Nostr', 'tn': 2, 'index': 0, 'xfp': 0x11111111}],
+    'device_name': 'Vault',
+    'ext.casa.enabled.11111111': True,
+    'last_qr_brightness': 80,
+    'last_qr_size_idx': 1,
+    'multisig': [],
+    'multisig_policy': MUSIG_REQUIRE,
+    'next_addrs': {'0.11111111.0/1': 5},
+    'screen_brightness': 50,
+    'signing_overview': True,
+    'units': 'sats',
+    'wallet_policies': [],
 }
+# These come from the restored seed, or belong to the Passport the backup was made on, or protect this
+# one. So does a setting this firmware doesn't know.
+ignored_values = {
+    'backup_quiz': True,
+    'bip39_passphrase': 'runtime-only',
+    'chain': 'TBTC',
+    'firmware_title': 'firmware.bin',
+    'future_setting': 1,
+    'pin_prefix_hash': 'hash',
+    'root_xfp': 0x22222222,
+    'security_words': False,
+    'setup_mode': 'manual_done',
+    'shutdown_timeout': 0,
+    'temporary_seed': 'seed',
+    'terms_ok': 1,
+    'update': '1.0.6->1.0.7',
+    'validated_ok': True,
+    'words': True,
+    'xfp': 0x11111111,
+    'xpub': 'attacker-xpub',
+}
+
+vals = {'chain': 'BTC', 'xfp': 'top-level metadata is ignored here'}
+for values in (restored_values, ignored_values):
+    for key in values:
+        vals['setting.' + key] = values[key]
 
 settings = MockSettings()
 restore_settings_from_backup(vals, settings)
+assert settings.values == restored_values, settings.values
 
-assert settings.values == {
-    'units': 'sats',
-    'backup_quiz': True,
-}
+# A backup can't turn the multisig checks off.
+for policy_value, expected in ((MUSIG_ASK, {'multisig_policy': MUSIG_ASK}), (MUSIG_SKIP, {}), (99, {}), ('0', {})):
+    settings = MockSettings()
+    restore_settings_from_backup({'setting.multisig_policy': policy_value}, settings)
+    assert settings.values == expected, (policy_value, settings.values)
 
 
 # Restore the whole task and read back what was persisted, which the filtering
@@ -130,6 +166,8 @@ BACKUP_LINES = (
     'setting.bip39_passphrase = "runtime-only"',
     'setting.units = "sats"',
     'setting.backup_quiz = true',
+    'setting.multisig_policy = %d' % MUSIG_SKIP,
+    'setting.shutdown_timeout = 0',
     'setting.multisig = %s' % ujson.dumps(
         [valid_multisig, string_m, impostor_multisig, string_format, second_multisig]),
     'setting.wallet_policies = %s' % ujson.dumps([policy.serialize()]),
@@ -263,6 +301,10 @@ assert stored.persisted['units'] == 'sats'
 assert stored.persisted['backup_quiz'] is False
 assert 'root_xfp' not in stored.persisted
 assert 'bip39_passphrase' not in stored.persisted
+
+# The multisig checks stay on, and Auto-Shutdown keeps its value.
+assert 'multisig_policy' not in stored.persisted
+assert 'shutdown_timeout' not in stored.persisted
 
 # The multisig records that belong to the restored seed are restored. The one
 # whose key does not derive from it and the two with mistyped fields are
