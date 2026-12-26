@@ -28,9 +28,10 @@ def is_signable(filename, path=None):
 
 
 def bounded_message_read(fd):
+    from bounded_read import read_at_most
     from public_constants import MSG_SIGNING_MAX_LENGTH
 
-    return fd.read(MSG_SIGNING_MAX_LENGTH + 1)
+    return read_at_most(fd, MSG_SIGNING_MAX_LENGTH + 1)
 
 
 class HealthCheckMicrosdFlow(Flow):

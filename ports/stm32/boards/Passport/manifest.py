@@ -7,6 +7,7 @@
 freeze('$(MPY_DIR)/ports/stm32/boards/Passport/modules',
        ('backup_reader.py',
         'bip322.py',
+        'bounded_read.py',
         'callgate.py',
         'chains.py',
         'common.py',

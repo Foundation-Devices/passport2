@@ -7,6 +7,7 @@ card, never from a changed or partial file, and never sits on the card in plain 
 import errno
 import hashlib
 import hmac as std_hmac
+import io
 import os
 import re
 import sys
@@ -328,6 +329,21 @@ def test_entry_cap(env):
     for i in range(env.sp.MAX_ENTRIES):
         assert env.sp.save(i, 'x' * (MAX_PASSPHRASE_LENGTH - 1) + str(i)) is True
     assert len(loaded(env)) == env.sp.MAX_ENTRIES
+
+
+def test_reading_asks_only_for_the_files_size(env, monkeypatch):
+    # MicroPython takes all it's asked for in one piece.
+    env.sp.save(XFP, 'first')
+    asked = []
+
+    class File(io.FileIO):
+        def read(self, count=-1):
+            asked.append(count)
+            return super().read(count)
+
+    monkeypatch.setattr(env.sp, 'open', File, raising=False)
+    assert loaded(env) == [(XFP, b'first')]
+    assert asked == [env.path.stat().st_size]
 
 
 def test_unreadable_file_is_left_untouched(env):
