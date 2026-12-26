@@ -131,12 +131,13 @@ out:
     return ret;
 }
 
+// OpenSSL drops leading zero bytes, so every number is padded to its full width.
+#define KEY_NUMBER_LEN 32
+
 static uint8_t* read_private_key(char* key) {
     BIO*          in;
     EC_KEY*       eckey;
     const BIGNUM* pkey;
-    int           len;
-    int           keylen;
     uint8_t*      private_key = NULL;
 
     in = BIO_new_file(key, "r");
@@ -157,21 +158,16 @@ static uint8_t* read_private_key(char* key) {
         goto out;
     }
 
-    len = BN_num_bytes(pkey);
-    if (len <= 0) {
-        printf("ERROR: Could not get private key length: %d\n", len);
-        goto out;
-    }
-
-    private_key = (uint8_t*)calloc(1, len);
+    private_key = (uint8_t*)calloc(1, KEY_NUMBER_LEN);
     if (private_key == NULL) {
         printf("ERROR: Insufficient memory 7.\n");
         goto out;
     }
 
-    keylen = BN_bn2bin(pkey, private_key);
-    if (keylen != len) {
+    if (BN_bn2binpad(pkey, private_key, KEY_NUMBER_LEN) != KEY_NUMBER_LEN) {
         printf("ERROR: Could not convert private key '%s'.\n", key);
+        free(private_key);
+        private_key = NULL;
         goto out;
     }
 
@@ -188,12 +184,7 @@ static uint8_t* read_public_key(char* key) {
     const EC_POINT* ecpoint;
     BIGNUM*         pkeyx;
     BIGNUM*         pkeyy;
-    uint8_t*        x;
-    uint8_t*        y;
     int             rc;
-    int             lenx;
-    int             leny;
-    int             keylen;
     uint8_t*        public_key = NULL;
 
     in = BIO_new_file(key, "r");
@@ -238,44 +229,19 @@ static uint8_t* read_public_key(char* key) {
         printf("ERROR: Get affine failed.\n");
         goto out;
     }
-    lenx = BN_num_bytes(pkeyx);
-    if (lenx <= 0) {
-        printf("ERROR: Invalid public key length: %d\n", lenx);
-        goto out;
-    }
-    leny = BN_num_bytes(pkeyy);
-    if (leny <= 0) {
-        printf("ERROR: Invalid public key length: %d\n", leny);
-        goto out;
-    }
-    x = (uint8_t*)calloc(1, lenx);
-    if (x == NULL) {
+    public_key = (uint8_t*)calloc(1, FW_PUBLIC_KEY_SIZE);
+    if (public_key == NULL) {
         printf("ERROR: Insufficient memory 3.\n");
         goto out;
     }
-    y = (uint8_t*)calloc(1, leny);
-    if (y == NULL) {
-        printf("ERROR: Insufficient memory 4.\n");
-        goto out;
-    }
-    public_key = (uint8_t*)calloc(1, lenx + leny);
-    if (public_key == NULL) {
-        printf("ERROR: Insufficient memory 5.\n");
-        goto out;
-    }
-    keylen = BN_bn2bin(pkeyx, x);
-    if (keylen != lenx) {
-        printf("ERROR: Could not convert public key X: '%s'.\n", key);
-        goto out;
-    }
-    keylen = BN_bn2bin(pkeyy, y);
-    if (keylen != leny) {
-        printf("ERROR: Could not convert public key Y: '%s'.\n", key);
+    if (BN_bn2binpad(pkeyx, public_key, KEY_NUMBER_LEN) != KEY_NUMBER_LEN ||
+        BN_bn2binpad(pkeyy, public_key + KEY_NUMBER_LEN, KEY_NUMBER_LEN) != KEY_NUMBER_LEN) {
+        printf("ERROR: Could not convert public key: '%s'.\n", key);
+        free(public_key);
+        public_key = NULL;
         goto out;
     }
 
-    memcpy(public_key, x, lenx);
-    memcpy(&public_key[lenx], y, leny);
     BN_CTX_free(ctx);
     BN_free(pkeyx);
     BN_free(pkeyy);
