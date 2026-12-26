@@ -464,6 +464,16 @@ class ExtSettings:
             sf.sector_erase(addr)
             sf.wait_done()
 
+    def erase_old_copies(self):
+        # Each save leaves an older copy behind until its slot is reused. This erases every
+        # slot but the ones the last save wrote.
+        if self.temporary_mode:
+            return
+
+        for pos in self.slots:
+            if pos != self.my_pos and pos not in self.last_save_slots:
+                self.erase_cache_entry(pos)
+
     def erase_all(self):
         if self.temporary_mode:
             return
