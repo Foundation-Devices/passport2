@@ -167,6 +167,7 @@ class RestoreBackupFlow(Flow):
 
         if error is None:
             if self.temporary:
+                await self.warn_of_repeated_keys()
                 self.set_result(True)
                 return
 

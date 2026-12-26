@@ -42,6 +42,8 @@ class Settings:
 
 
 def start(monkeypatch, settings):
+    monkeypatch.syspath_prepend(MODULES)
+
     class Flow:
         def __init__(self, initial_state, name):
             pass

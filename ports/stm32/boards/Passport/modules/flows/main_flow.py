@@ -12,9 +12,9 @@ class MainFlow(Flow):
 
     async def start(self):
         import common
-        from utils import start_task, is_logged_in, has_seed, xfp2str, get_accounts
+        from utils import start_task, is_logged_in, has_seed
         from flows import SelectSetupModeFlow, LoginFlow, InitialSeedSetupFlow
-        from extensions.extensions import supported_extensions
+        from settings_migration import migrate_old_settings
 
         await SelectSetupModeFlow().run()
 
@@ -24,37 +24,9 @@ class MainFlow(Flow):
         if not has_seed():
             await InitialSeedSetupFlow(allow_backtrack=False).run()
 
-        # Migrate settings from before 2.3.0. Only a start that changes something writes
-        # them: each save rewrites both copies in flash, which wears it out.
-        changed = False
-
-        # Update old next_addrs keys to include the coin type and xfp
-        next_addrs = common.settings.get('next_addrs', {})
-        xfp = common.settings.get('xfp')
-        string_xfp = xfp2str(xfp)
-        for key in list(next_addrs):
-            if "." not in key:  # new key format uses periods to prepend coin type and xfp
-                next_addrs["0.{}.".format(string_xfp) + key] = next_addrs.pop(key)
-                changed = True
-
-        # Update account settings to include the default xfp
-        accounts = get_accounts()
-        for account in accounts:
-            if account.get('xfp', None) is None:
-                account['xfp'] = xfp
-                changed = True
-
-        # Update old extensions keys to include the xfp
-        for extension in supported_extensions:
-            old_key = 'ext.{}.{}'.format(extension['name'], 'enabled')
-            if common.settings.get(old_key):
-                common.settings.remove(old_key)
-                common.settings.set(old_key + ".{}".format(string_xfp), True)
-                changed = True
-
-        if changed:
-            common.settings.set('next_addrs', next_addrs)
-            common.settings.set('accounts', accounts)
+        # Only a start that changes something writes the settings: each save rewrites both
+        # copies in flash, which wears it out.
+        if migrate_old_settings():
             try:
                 common.settings.save()
             except Exception as e:
