@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Loading a temporary seed from a microSD backup: every way out without a seed leaves
-# temporary mode, and Retry after a wrong code goes straight back to the code entry.
+# temporary mode, Retry after a wrong code goes straight back to the code entry, and a
+# wallet policy in the backup gets the same warning as in a restore.
 
 import asyncio
 import importlib.util
@@ -23,6 +24,8 @@ BACKUP = ('backup.7z', '/sd/backups/backup.7z', False)
 DIGITS = [1] * 20
 CODE_LINE = 'Enter the backup code from the Passport that created this backup.'
 SAME_SEED = 'This is the same seed as your main wallet'
+APPLIED = ('Temporary seed applied.\n\n'
+           'Back up any changes before clearing the temporary seed or restarting.')
 shown = []
 results = {}
 
@@ -69,8 +72,8 @@ class Scripted:
 
 
 PAGE_NAMES = ('BackupCodePage', 'ChooserPage', 'ErrorPage', 'InfoPage', 'InsertMicroSDPage',
-              'PredictiveTextInputPage', 'QuestionPage', 'RecoveryModeChooserPage', 'SuccessPage',
-              'YesNoChooserPage')
+              'LongSuccessPage', 'LongTextPage', 'PredictiveTextInputPage', 'QuestionPage',
+              'RecoveryModeChooserPage', 'SuccessPage', 'YesNoChooserPage')
 pages_module = types.ModuleType('pages')
 for page_name in PAGE_NAMES:
     setattr(pages_module, page_name, type(page_name, (Scripted,), {}))
@@ -99,7 +102,7 @@ class CardMissingError(Exception):
     pass
 
 
-def load(monkeypatch, same_seed=False, card_in=True):
+def load(monkeypatch, same_seed=False, card_in=True, policies=(), color=True):
     shown.clear()
     results.clear()
     settings = Settings(same_seed)
@@ -157,8 +160,14 @@ def load(monkeypatch, same_seed=False, card_in=True):
     recovery_mode.RecoveryMode = RecoveryMode
     files = types.ModuleType('files')
     files.CardMissingError = CardMissingError
+    policy_display = types.ModuleType('policy_display')
+    policy_display.format_repeated_key_warning = lambda policy: policy
+    wallet_policy = types.ModuleType('wallet_policy')
+    wallet_policy.WalletPolicyRegistry = lambda _settings: types.SimpleNamespace(iter_policies=lambda: policies)
+    passport = types.ModuleType('passport')
+    passport.IS_COLOR = color
     microns = types.ModuleType('microns')
-    microns.Back = microns.Forward = microns.Cancel = microns.Retry = object()
+    microns.Back = microns.Forward = microns.Cancel = microns.Retry = microns.Checkmark = object()
     lvgl = types.ModuleType('lvgl')
     lvgl.LARGE_ICON_SEED = lvgl.LARGE_ICON_QUESTION = object()
 
@@ -171,7 +180,8 @@ def load(monkeypatch, same_seed=False, card_in=True):
                          ('utils', utils), ('constants', constants), ('public_constants', public_constants),
                          ('data_codecs.qr_type', qr_type), ('pages', pages_module),
                          ('pages.recovery_mode_chooser_page', recovery_mode), ('files', files),
-                         ('microns', microns), ('lvgl', lvgl), ('flows', flows)):
+                         ('policy_display', policy_display), ('wallet_policy', wallet_policy),
+                         ('passport', passport), ('microns', microns), ('lvgl', lvgl), ('flows', flows)):
         monkeypatch.setitem(sys.modules, name, module)
 
     for file_name, class_name in (('restore_backup_flow', 'RestoreBackupFlow'),
@@ -227,6 +237,19 @@ def test_invalid_file_leaves_temporary_mode(monkeypatch, error, message):
     assert shown[-1] == ('ErrorPage', message)
 
 
+# The text needs a page that scrolls on the mono screen.
+@pytest.mark.parametrize(('color', 'page'), ((True, 'SuccessPage'), (False, 'LongSuccessPage')))
+def test_a_repeated_key_in_the_backup_is_warned_of(monkeypatch, color, page):
+    # None is a policy without a repeated key.
+    flow, settings, _spinner_calls, _task = load(monkeypatch, policies=(None, 'Repeated key'), color=color)
+    results.update({'InfoPage': [True, True], 'BackupCodePage': [DIGITS], 'LongTextPage': [True], page: [True],
+                    'spinner': [None]})
+
+    assert run(flow) is True
+    assert settings.temporary_mode
+    assert shown[-2:] == [('LongTextPage', 'Repeated key'), (page, APPLIED)]
+
+
 @pytest.mark.parametrize('same_seed', (False, True))
 def test_retry_after_a_wrong_code_goes_straight_back_to_the_code(monkeypatch, same_seed):
     flow, settings, spinner_calls, task = load(monkeypatch, same_seed=same_seed)
@@ -240,7 +263,7 @@ def test_retry_after_a_wrong_code_goes_straight_back_to_the_code(monkeypatch, sa
         ('BackupCodePage', None),
         ('ErrorPage', 'Invalid backup code'),
         ('BackupCodePage', None),
-        ('SuccessPage', 'Temporary seed applied'),
+        ('SuccessPage', APPLIED),
     ] + [('InfoPage', SAME_SEED)] * same_seed
     assert spinner_calls == [('Applying seed', task, ['2' * 20, BACKUP[1]]),
                              ('Applying seed', task, ['1' * 20, BACKUP[1]])]
