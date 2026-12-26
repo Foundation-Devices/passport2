@@ -80,6 +80,7 @@ def format_psbt_error(message):
 
     if ('multiple wallet policies' in lower or
             'mix registered wallet policy' in lower or
+            'mix multisig and single-sig' in lower or
             'mix legacy multisig and registered wallet policy' in lower):
         return (
             'This transaction spends coins from more than one wallet. Create a new transaction that spends '
