@@ -207,6 +207,49 @@ async def run_test():
             MiniscriptPolicy.match_derivations = original_match
 
 
+def with_signature(raw, pubkey):
+    # The PSBT with a signature by this key at the start of its first input's map. Its
+    # bytes don't matter: Passport doesn't check the signatures it is given.
+    pos = 5
+    while raw[pos]:
+        for _ in range(2):
+            # A field's key, then its value. No length here takes over three bytes.
+            size, pos = raw[pos], pos + 1
+            if size == 0xfd:
+                size, pos = raw[pos] | raw[pos + 1] << 8, pos + 2
+            pos += size
+    pos += 1
+    signature = b'\x30\x44\x02\x20' + b'\x11' * 32 + b'\x02\x20' + b'\x22' * 32 + b'\x01'
+    return raw[:pos] + b'\x22\x02' + pubkey + bytes([len(signature)]) + signature + raw[pos:]
+
+
+async def run_already_signed_test():
+    # Passport signed the PSBT above already and it is opened again: the review is the
+    # policy's again, with its change and spending paths, and nothing is left to sign.
+    raw = a2b_base64(PSBT_BASE64)
+    first = psbtObject.read_psbt(BytesIO(raw))
+    await first.validate()
+    first.consider_inputs()
+    first.find_signed_wallet()
+    first.consider_outputs()
+    assert not first.wallet_already_signed
+    plan = first.inputs[0].policy_spend_plan
+
+    again = psbtObject.read_psbt(BytesIO(with_signature(raw, plan.expected_pubkey)))
+    await again.validate()
+    again.consider_inputs()
+    assert again.active_policy is None
+    again.find_signed_wallet()
+    again.consider_keys()
+    again.consider_outputs()
+    assert again.active_policy.policy_id == first.active_policy.policy_id
+    assert again.inputs[0].policy_spend_plan.policy_id == plan.policy_id
+    assert again.inputs[0].required_key is None
+    assert again.outputs[1].is_change
+    assert [label for label, _ in again.warnings] == \
+        ['Already Signed'] + [label for label, _ in first.warnings], again.warnings
+
+
 # The PSBT above with one more input, paying the policy's own BIP84 account key at
 # 0/9: a single-sig input Passport signs. First before the policy input, then after.
 SINGLE_SIG_FIRST_PSBT_BASE64 = (
@@ -444,6 +487,7 @@ async def run_liana_recovery_signing_test():
 
 async def run_all():
     await run_test()
+    await run_already_signed_test()
     await run_single_sig_beside_policy_test()
     await run_liana_multipath_change_test()
     await run_liana_recovery_signing_test()

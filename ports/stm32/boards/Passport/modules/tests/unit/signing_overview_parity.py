@@ -245,6 +245,7 @@ async def read(psbt_base64, multisig=None):
     psbt.active_multisig = multisig
     await psbt.validate()
     psbt.consider_inputs()
+    psbt.find_signed_wallet()
     psbt.consider_keys()
     psbt.consider_timelocks()
     psbt.consider_outputs()

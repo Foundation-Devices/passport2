@@ -46,6 +46,7 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
                 return
         progress.phase(24, 84)
         psbt.consider_inputs()
+        psbt.find_signed_wallet()
         gc.collect()
         progress.phase(84, 85)
         psbt.consider_keys()
