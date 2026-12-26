@@ -586,6 +586,18 @@ void foundation_secp256k1_sign_schnorr_taproot(const uint8_t (*data)[32],
                                                uint8_t (*signature)[64]);
 
 /**
+ * Multiplies a compressed secp256k1 `public_key` by a 32-byte `secret_key`
+ * scalar and writes the resulting compressed public key to `result`.
+ *
+ * Returns `true` on success, or `false` when `secret_key` is not a valid
+ * non-zero scalar modulo the curve order or `public_key` is not a valid point
+ * on secp256k1.
+ */
+bool foundation_secp256k1_multiply(const uint8_t (*secret_key)[32],
+                                   const uint8_t (*public_key)[33],
+                                   uint8_t (*result)[33]);
+
+/**
  * Receive a Uniform Resource part.
  *
  * # Safety
