@@ -386,16 +386,9 @@ def test_page():
                 white = lv.color_hex(WHITE_HEX).full if passport.IS_COLOR else 1
                 assert pixel(whole.x1, view.y1 + 1) == white, pixel(whole.x1, view.y1 + 1)
 
-            # The rows below the first screen are made as they come on screen, and only a
-            # few are kept, however many there are: enough not to make any twice at rest.
-            made = []
-
-            def listed(index):
-                made.append(index)
-                return charts[-1].listed(index)
-            flow.listed = listed
-
-            # The keys scroll all of it, drawing it without an error.
+            # The keys scroll all of it, drawing it without an error. The rows below the
+            # first screen are made as they come on screen, and only a few are kept, however
+            # many there are: enough for all those on screen, which are then made once.
             for key, left in ((lv.KEY.UP, root.get_scroll_top), (lv.KEY.DOWN, root.get_scroll_bottom)):
                 assert key == lv.KEY.UP or (left() > 0) == scrolls, left()
                 for _ in range(60):
@@ -405,9 +398,10 @@ def test_page():
                     group.send_data(key)
                     assert left() < before, before
                     lv.refr_now(None)
-                    made.clear()
-                    pixels()
-                    assert not made, made
+                    y = coords(flow).y1
+                    on_screen = [shapes for top, bottom, shapes in flow.bands if not isinstance(shapes, list) and
+                                 y + top <= view.y2 and y + bottom >= view.y1]
+                    assert all(index in flow.kept for index in on_screen), (on_screen, flow.kept)
                     assert len(flow.kept) <= signing_overview_page.MOST_KEPT, len(flow.kept)
                 assert left() <= 0
             below = len(charts[-1].below)

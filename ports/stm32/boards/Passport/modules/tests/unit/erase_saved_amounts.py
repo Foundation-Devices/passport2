@@ -75,6 +75,12 @@ class MockPinAttempt:
             raise PowerCut()
 
 
+class MockSystem:
+    # Custom firmware needs its Developer PubKey to start, so an erase leaves the key alone.
+    def is_user_firmware_installed(self):
+        return True
+
+
 async def on_done(error):
     assert error is None
 
@@ -82,6 +88,7 @@ async def on_done(error):
 def check_erase(full_reset, power_cut):
     common.sf = MockFlash(17 * SLOT_SIZE)
     common.pa = MockPinAttempt(power_cut)
+    common.system = MockSystem()
     restart()
 
     # Several saves, so that older copies are left in flash.
@@ -116,13 +123,14 @@ def check_erase(full_reset, power_cut):
         assert common.settings.get('units') == (None if full_reset else 2)
 
 
-saved = (common.sf, common.pa, common.settings, common.flash_cache, history.flash_cache, OutptValueCache.entries)
+saved = (common.sf, common.pa, common.system, common.settings, common.flash_cache, history.flash_cache,
+         OutptValueCache.entries)
 try:
     for full_reset in (False, True):
         for power_cut in (False, True):
             check_erase(full_reset, power_cut)
 finally:
-    (common.sf, common.pa, common.settings, common.flash_cache, history.flash_cache,
+    (common.sf, common.pa, common.system, common.settings, common.flash_cache, history.flash_cache,
      OutptValueCache.entries) = saved
 
 return_value.write(b'OK')

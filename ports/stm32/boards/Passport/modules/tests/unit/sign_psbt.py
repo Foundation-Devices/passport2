@@ -141,6 +141,18 @@ assert SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(plain)) == \
 injected = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(amount_heading))
 assert '#' not in injected.replace('##', '')
 
+
+# An output the review can't show says so, with the original message on the next page.
+class MockErrorFlow:
+    psbt_error_text = SignPsbtCommonFlow.psbt_error_text
+
+
+unknown = ValueError('Unknown payment script', "b'j#a'")
+rendered = SignPsbtCommonFlow.invalid_psbt_text(MockErrorFlow(), unknown)
+assert rendered == ["This transaction has an output that Passport can't show, so it can't be signed.",
+                    'Technical details\n\n{}'.format(escape_text(str(unknown)))], rendered
+assert '#' not in rendered[1].replace('##', '')
+
 # Validation and signing errors take show_psbt_error() instead, and are escaped
 # there too: "Input #0:" lost its index on the device. An error gets a friendly page,
 # and the original message under Technical details.
@@ -156,7 +168,8 @@ assert '#' not in (friendly + details).replace('##', '')
 # Signing's own messages: an unexpected failure, and running out of memory.
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Invalid PSBT.') == [
     check_failed, 'Technical details\n\nInvalid PSBT.']
-too_large = 'This transaction is too large. Try spending fewer coins using coin control.'
+too_large = ('Passport ran out of memory. Restart Passport and try again. '
+             "If that doesn't help, spend fewer coins using coin control.")
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Transaction is too complex.') == too_large
 
 return_value.write(b'OK')

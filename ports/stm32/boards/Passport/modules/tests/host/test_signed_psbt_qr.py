@@ -344,6 +344,37 @@ def base64_text(data):
     return binascii.b2a_base64(data).rstrip()
 
 
+# After a long session, or for a large PSBT, there's no memory for its text in one piece. The
+# UR of a PSBT in binary needs none. A reply in base64 does, so microSD is offered instead.
+@pytest.mark.parametrize('kind, encoder, payload, text', [
+    (Value.PSBT, binary, lambda data: data, hex_text),
+    (Value.BYTES, Base64Writer, base64_text, base64_text),
+], ids=['psbt', 'bytes-base64'])
+def test_qr_signing_saves_to_microsd_without_memory_for_the_whole_text(signing, monkeypatch, kind, encoder, payload,
+                                                                       text):
+    def in_pieces(convert):
+        def converted(data):
+            if len(data) > 1024:
+                raise MemoryError('no room')
+            return convert(data)
+        return converted
+
+    monkeypatch.setitem(sys.modules, 'ubinascii', types.SimpleNamespace(
+        hexlify=in_pieces(binascii.hexlify), b2a_base64=in_pieces(binascii.b2a_base64)))
+    signing.mem.psbt_output = bytearray(26 * 1024)
+    signing.encoder = encoder
+    signing.signed = bytes(i * 7 % 256 for i in range(18323))
+    signing.scanned = Value(kind, payload(psbt(300)))
+
+    if kind == Value.PSBT:
+        assert signing.run(signing.flows.SignPsbtQRFlow, qr=[False], success=[True]) is True
+    else:
+        assert signing.run(signing.flows.SignPsbtQRFlow, error=[False], success=[True]) is True
+        assert signing.events[0] == ('error', [TOO_LARGE[1], 'no room'])
+    assert signing.events[1:] == [('save', 'QR-part.psbt'), SAVED]
+    assert (signing.saved.parent / 'QR-part.psbt').read_bytes() == text(signing.signed)
+
+
 # Text fills a QR code byte by byte, and the largest Passport draws holds 425 bytes: a
 # PSBT of 212 bytes in hex, or of 318 in base64. The base64 lengths aren't multiples of 3.
 @pytest.mark.parametrize('encoder, signed, text', [

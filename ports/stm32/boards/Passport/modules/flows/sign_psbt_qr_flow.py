@@ -94,14 +94,24 @@ How would you like to proceed?"
         gc.collect()
         self.goto(self.show_signed_transaction)
 
-    def signed_text(self):
-        # The signed PSBT as text: in base64 if it was scanned in base64, else in hex.
+    def as_text(self, data):
+        # The signed PSBT is text in base64 if it was scanned in base64, else in hex.
         from ubinascii import hexlify as b2a_hex, b2a_base64
         from utils import Base64Writer
 
         if self.output_encoder is Base64Writer:
-            return b2a_base64(self.signed_bytes).rstrip()
-        return b2a_hex(self.signed_bytes)
+            return b2a_base64(data).rstrip()
+        return b2a_hex(data)
+
+    def signed_text(self):
+        return self.as_text(self.signed_bytes)
+
+    def write_signed_text(self, filename):
+        # In pieces, as the text of a large PSBT may not fit in memory. In base64 a piece
+        # whose length is a multiple of 3 has no padding, so the pieces join up.
+        with open(filename, 'wb') as fd:
+            for i in range(0, len(self.signed_bytes), 384):
+                fd.write(self.as_text(self.signed_bytes[i:i + 384]))
 
     def scanned_as_text(self):
         from utils import HexWriter, Base64Writer
@@ -199,7 +209,7 @@ How would you like to proceed?"
 
         try:
             self.filename = await SaveToMicroSDFlow(filename=signed_psbt_filename('QR', self.is_comp),
-                                                    data=self.signed_text(),
+                                                    write_fn=self.write_signed_text,
                                                     success_text="PSBT",
                                                     path=get_folder_path(DIR_TRANSACTIONS),
                                                     automatic=False,

@@ -4,7 +4,7 @@
 # Rendering of OP_RETURN scriptPubKeys across push encodings and binary payloads.
 
 from chains import BitcoinMain
-from flows.sign_psbt_common_flow import render_op_return_message
+from flows.sign_psbt_common_flow import SignPsbtCommonFlow, render_op_return_message
 
 
 def render(script):
@@ -79,5 +79,18 @@ must_fail(b'\x6a\x50')                          # OP_RESERVED
 must_fail(b'\x6a\x61')                          # OP_NOP
 must_fail(b'\x6a\xac')                          # OP_CHECKSIG
 must_fail(b'\x00\x01\x02')
+
+
+# The review explains a refusal, with the raw script under Technical details.
+class MockFlow:
+    psbt_error_text = SignPsbtCommonFlow.psbt_error_text
+
+
+try:
+    render(b'\x6a\x61')
+except ValueError as e:
+    friendly, details = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), e)
+assert friendly == "This transaction has an output that Passport can't show, so it can't be signed.", friendly
+assert details.startswith('Technical details\n\n') and "b'ja'" in details, details
 
 return_value.write(b'OK')
