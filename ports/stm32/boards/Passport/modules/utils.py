@@ -1577,7 +1577,7 @@ def stylize_address(address):
     width = address_page_width()
 
     # The first layout whose lines all fit across a page, so LVGL wraps none of them.
-    for blocks_per_line, spacer in ((4, spacer), (4, ' '), (3, spacer)):
+    for blocks_per_line, spacer in ((4, spacer), (4, ' '), (3, spacer), (3, ' '), (2, spacer)):
         lines = [spacer.join(blocks[i:i + blocks_per_line]) for i in range(0, len(blocks), blocks_per_line)]
         if all(lv.txt_get_width(line, len(line), lv.font_default(), 0, lv.TEXT_FLAG.RECOLOR) <= width
                for line in lines):

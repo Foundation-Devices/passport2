@@ -70,6 +70,7 @@ class LongTextPage(Page):
             self.container.add_child(self.icon_view)
 
         with Stylize(self.container, selector=lv.PART.SCROLLBAR) as scrollbar:
+            scrollbar.pad(right=0)
             if not passport.IS_COLOR:
                 scrollbar.scrollbar_color(SCROLLBAR_BG_COLOR)
 
