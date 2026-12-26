@@ -37,6 +37,9 @@ class RenameMultisigFlow(Flow):
                                      left_micron=microns.Cancel,
                                      right_micron=microns.Checkmark).show()
         if result is not None:
+            result = result.strip()
+            if not result:
+                return
             self.new_name = result
 
             # TODO: I think we allowed multiple with the same name in Gen 1
