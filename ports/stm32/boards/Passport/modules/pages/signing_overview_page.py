@@ -13,6 +13,8 @@ from views import View
 FONT = lv.font_montserrat_16 if passport.IS_COLOR else lv.font_montserrat_16_mono
 # Wider than any text, so that none wraps.
 WIDEST = const(999)
+# The rows below the first screen whose shapes are kept: as many as can show at once.
+MOST_KEPT = const(8)
 
 
 def text_width(text):
@@ -23,9 +25,12 @@ def text_width(text):
 
 class Drawing(View):
     # Draws a chart's shapes, on top of the view's background.
-    def __init__(self, bands, width, height):
+    def __init__(self, bands, width, height, listed=None):
+        # listed: makes the shapes of a band that has an index instead.
         super().__init__()
         self.bands = bands
+        self.listed = listed
+        self.kept = {}
         self.set_size(width, height)
         self.set_no_scroll()
         # Not in the way of the keys, which scroll the page.
@@ -64,7 +69,7 @@ class Drawing(View):
             x, y = self.coords.x1, self.coords.y1
             for top, bottom, shapes in self.bands:
                 if y + top <= clip.y2 and y + bottom >= clip.y1:
-                    for shape in shapes:
+                    for shape in self.shapes(shapes):
                         self.draw(shape, x, y, clip)
         except Exception as e:
             print('Signing Overview: {}'.format(e))
@@ -73,6 +78,22 @@ class Drawing(View):
         finally:
             if not passport.IS_COLOR:
                 driver.antialiasing = 1
+
+    def shapes(self, shapes):
+        if isinstance(shapes, list):
+            return shapes
+        index = shapes
+        if index not in self.kept:
+            if len(self.kept) == MOST_KEPT:
+                # The furthest one is off the screen.
+                self.kept.pop(max(self.kept, key=lambda kept: abs(kept - index)))
+            try:
+                shapes = self.listed(index)
+            except MemoryError:
+                self.kept.clear()
+                shapes = self.listed(index)
+            self.kept[index] = shapes
+        return self.kept[index]
 
     def color(self, hex_color):
         color = self.colors.get(hex_color)
@@ -154,7 +175,7 @@ class SigningOverviewPage(LongTextPage):
         height = constants.CARD_CONTENT_HEIGHT_WITH_HEADER - border
         chart = Chart(overview, chain.render_value, text_width, width, height)
         self.home = chart.home
-        self.container.add_child(Drawing(chart.bands, width, chart.height))
+        self.container.add_child(Drawing(chart.bands, width, chart.height, chart.listed))
         if chart.strip:
             self.add_child(Drawing(chart.strip, width, STRIP_HEIGHT))
 

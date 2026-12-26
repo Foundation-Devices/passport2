@@ -4,8 +4,9 @@
 # signing_overview_chart.py - Lays out the Signing Overview: coins flow into one line
 # with the total in it, and the outputs branch off that line.
 #
-# Everything is placed once, so scrolling only draws. With more rows than fit, the first
-# screen sums them: each source is above it and each output below it.
+# With more rows than fit, the first screen sums them: each source is above it and each
+# output below it. Everything is placed once, but the shapes of the outputs below are only
+# made when they're drawn: all of them at once take more memory than mono has to spare.
 
 import passport
 from micropython import const
@@ -26,6 +27,8 @@ OUTPUT_PITCH = const(36)
 STRAND_WIDTH = const(26)
 # The warnings, below the part that scrolls.
 STRIP_HEIGHT = const(22)
+# From the right edge to the left of the scrollbar.
+SCROLLBAR_ROOM = const(11)
 # The curve of a strand: how far down it is, in 64ths, at each x.
 STRAND = ((0, 0), (5, 4), (9, 15), (13, 32), (17, 49), (21, 60), (STRAND_WIDTH, 64))
 
@@ -78,11 +81,13 @@ class Chart:
         def render(value):
             return 'Unverified' if value is None else render_value(value)[0]
 
+        self.render = render
         self.text_width = text_width
         self.width = width
         # The colors of the turns, which share them.
         self.fades = {}
-        # (top, bottom, shapes) of parts of the page, to draw only those on screen.
+        # (top, bottom, shapes) of parts of the page, to draw only those on screen. For a
+        # row below the first screen, its index instead of its shapes: listed() makes them.
         self.bands = []
         self.strip = None
         self.view = height
@@ -90,9 +95,8 @@ class Chart:
             self.add_strip(overview.footer())
             self.view -= STRIP_HEIGHT
 
-        rows, below = overview.rows()
+        rows, self.below = overview.rows()
         self.rows = [Row(row, render) for row in rows]
-        self.below = [Row(row, render) for row in below]
         self.sources = [(name, coins, total, None if unverified else total, render(None if unverified else total))
                         for name, coins, total, unverified in overview.sources]
         self.coins = sum(source[1] for source in self.sources)
@@ -115,9 +119,10 @@ class Chart:
     # Placing the rows
 
     def place(self, overview):
-        all_rows = self.rows + self.below
-        wide = max(max(self.text_width(row.amount), self.text_width(row.label) + row.icon_width) for row in all_rows)
-        wide = max([wide] + [self.text_width(source[4]) for source in self.sources])
+        wide = max(self.text_width(source[4]) for source in self.sources)
+        for rows in (self.rows, (Row(row, self.render) for row in self.below)):
+            for row in rows:
+                wide = max(wide, self.text_width(row.amount), self.text_width(row.label) + row.icon_width)
         if self.below:
             # The row that sums them has a chevron after its name.
             wide = max(wide, self.text_width(self.rows[-1].label) + self.rows[-1].icon_width + 20)
@@ -162,7 +167,11 @@ class Chart:
             spare = min(3, max(0, self.view - 2 - end + self.home) // len(self.rows))
         self.row_y = [y + spare * i for i, y in enumerate(row_y)]
         end += spare * (len(self.rows) - 1)
-        self.text_x = min(self.trunk + 44, self.width - max(wide, one_line if self.short else 0) - 1)
+        text_x = self.width - max(wide, one_line if self.short else 0) - 1
+        if (self.below or self.home) and not passport.IS_COLOR:
+            # Mono's scrollbar never fades: clear of it, unless the amounts are too wide.
+            text_x = max(min(text_x, self.trunk + self.gap + 12), text_x - SCROLLBAR_ROOM)
+        self.text_x = min(self.trunk + 44, text_x)
         self.more_y = max(end + 8, self.home + self.view)
         if self.below:
             end = self.more_y + OUTPUT_PITCH * len(self.below) - 1
@@ -369,11 +378,31 @@ class Chart:
             else:
                 self.branch(row, y, part, last, self.short and row.fee)
         if self.below:
-            y = self.more_y
-            for i, part in enumerate(shares([row.value for row in self.below], max(2, parts[-1]))):
-                self.band()
-                self.branch(self.below[i], y, part, i == len(self.below) - 1)
-                y += OUTPUT_PITCH
+            self.parts = shares([row[1] for row in self.below], max(2, parts[-1]))
+            self.start = self.remaining, self.reached
+            for i in range(len(self.below)):
+                y, _, reached = self.before(i)
+                self.bands.append((min(reached, y - 2), y + 2 * LINE_HEIGHT + 3, i))
+
+    def before(self, i):
+        # Where a row below the first screen goes, and what the ones above it left of the line.
+        y = self.more_y + OUTPUT_PITCH * i
+        remaining, reached = self.start
+        for part in self.parts[:i]:
+            remaining -= part
+        if i:
+            # All of them are ours, or none is.
+            hollow = self.below[0][2] and not passport.IS_COLOR
+            reached = max(reached, self.turn_y(y - OUTPUT_PITCH + 17, self.line_width(self.parts[i - 1], hollow)))
+        return y, remaining, reached
+
+    def listed(self, i):
+        # The shapes of a row below the first screen.
+        self.bands = []
+        self.band()
+        y, self.remaining, self.reached = self.before(i)
+        self.branch(Row(self.below[i], self.render), y, self.parts[i], i == len(self.below) - 1)
+        return self.bands[0][2]
 
     def name(self, row, y):
         # The icon, if any, then the name. The icon says what the color also says.
@@ -389,14 +418,21 @@ class Chart:
     def amount(self, row, x, y):
         self.text(x, y, row.amount, COPPER_HEX if row.bad else CHARCOAL_HEX)
 
+    def line_width(self, part, hollow):
+        # Wide enough for a hollow line on mono.
+        return max(5 if hollow else 2, round(part))
+
+    def turn_y(self, middle, width):
+        # Where a branch leaves the line down the left side.
+        return middle - width // 2 - self.small_radius
+
     def branch(self, row, y, part, last, one_line=False):
         total = self.total_color
-        # Wide enough for a hollow line on mono.
-        width = max(5 if row.style == HOLLOW else 2, round(part))
+        width = self.line_width(part, row.style == HOLLOW)
         middle = y + (8 if one_line else 17)
         x1 = 2 if last else 2 + max(0, round(self.remaining - part))
         outer = self.small_radius + width
-        x_turn, y_turn = x1 + outer, middle - width // 2 + width - outer
+        x_turn, y_turn = x1 + outer, self.turn_y(middle, width)
         if y_turn >= self.reached:
             self.rect(2, self.reached, 1 + max(2, round(self.remaining), x1 - 2 + width), y_turn, total)
         head = max(4, width // 2 + 3)

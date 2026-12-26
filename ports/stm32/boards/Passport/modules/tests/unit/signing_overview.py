@@ -276,7 +276,7 @@ def check_texts(drawing):
 
     boxes = []
     for top, bottom, shapes in drawing.bands:
-        for shape in shapes:
+        for shape in drawing.shapes(shapes):
             if shape[0] == TEXT:
                 _, x, y, text, _ = shape
                 # From the top of its capitals to its baseline.
@@ -375,7 +375,7 @@ def test_page():
             # total is on it, in its colour, and beside it the page is white.
             assert root.get_scroll_y() == page.home, (root.get_scroll_y(), page.home)
             assert (page.home > 0) == (len(overview.sources) > 1)
-            total = [shape for _, _, shapes in flow.bands for shape in shapes
+            total = [shape for _, _, shapes in flow.bands if isinstance(shapes, list) for shape in shapes
                      if shape[0] == RECT and shape[5] == FLOW_TOTAL_HEX and shape[3] - shape[1] > 60]
             if overview.total() is not None:
                 x, y = area.x1 + total[0][1], area.y1 + total[0][2]
@@ -385,6 +385,15 @@ def test_page():
                 assert pixel(x, y) == lv.color_hex(FLOW_TOTAL_HEX).full, pixel(x, y)
                 white = lv.color_hex(WHITE_HEX).full if passport.IS_COLOR else 1
                 assert pixel(whole.x1, view.y1 + 1) == white, pixel(whole.x1, view.y1 + 1)
+
+            # The rows below the first screen are made as they come on screen, and only a
+            # few are kept, however many there are: enough not to make any twice at rest.
+            made = []
+
+            def listed(index):
+                made.append(index)
+                return charts[-1].listed(index)
+            flow.listed = listed
 
             # The keys scroll all of it, drawing it without an error.
             for key, left in ((lv.KEY.UP, root.get_scroll_top), (lv.KEY.DOWN, root.get_scroll_bottom)):
@@ -396,7 +405,26 @@ def test_page():
                     group.send_data(key)
                     assert left() < before, before
                     lv.refr_now(None)
+                    made.clear()
+                    pixels()
+                    assert not made, made
+                    assert len(flow.kept) <= signing_overview_page.MOST_KEPT, len(flow.kept)
                 assert left() <= 0
+            below = len(charts[-1].below)
+            assert below == sum(not isinstance(shapes, list) for _, _, shapes in flow.bands)
+            assert not below or below - 1 in flow.kept, flow.kept
+
+            # If there's no room for one, the kept ones make room.
+            if below:
+                failures = [MemoryError()]
+
+                def full(index):
+                    if failures:
+                        raise failures.pop()
+                    return charts[-1].listed(index)
+                flow.listed = full
+                flow.kept.pop(0, None)
+                assert flow.shapes(0) and not failures and list(flow.kept) == [0], flow.kept
             assert not errors, errors
             assert lv.disp_get_default().driver.antialiasing
         finally:
@@ -426,8 +454,13 @@ class ReviewFlow(SignPsbtCommonFlow):
 class ReviewPage:
     shown = []
     responses = []
+    # Texts whose page there's no room for, the first time.
+    no_room = []
 
     def __init__(self, text, **kwargs):
+        if text in self.no_room:
+            self.no_room.remove(text)
+            raise MemoryError('no room for the page')
         self.shown.append(text)
 
     async def show(self):
@@ -527,6 +560,14 @@ async def test_flow():
         assert built == [transaction]
         assert await run_flow(transaction, True, [True, False, False]) == (None, review[:2] + review[:1])
         assert built == [transaction]
+        OverviewPage.fail = False
+
+        # No room for a review page after the overview: it goes on from that page without
+        # the overview, instead of ending there.
+        for text in review:
+            ReviewPage.no_room = [text]
+            assert await run_flow(transaction, True, [True] * (len(review) + 1)) == ('signed', ['overview'] + review)
+            assert not ReviewPage.no_room and built == [transaction]
     finally:
         pages.LongTextPage, signing_overview.Overview, signing_overview_page.SigningOverviewPage = originals
         OverviewPage.fail = False
