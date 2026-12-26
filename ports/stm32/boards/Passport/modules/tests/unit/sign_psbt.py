@@ -141,6 +141,18 @@ assert SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(plain)) == \
 injected = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), ValueError(amount_heading))
 assert '#' not in injected.replace('##', '')
 
+
+# An output the review can't show says so, with the original message on the next page.
+class MockErrorFlow:
+    psbt_error_text = SignPsbtCommonFlow.psbt_error_text
+
+
+unknown = ValueError('Unknown payment script', "b'j#a'")
+rendered = SignPsbtCommonFlow.invalid_psbt_text(MockErrorFlow(), unknown)
+assert rendered == ["This transaction has an output that Passport can't show, so it can't be signed.",
+                    'Technical details\n\n{}'.format(escape_text(str(unknown)))], rendered
+assert '#' not in rendered[1].replace('##', '')
+
 # Validation and signing errors take show_psbt_error() instead, and are escaped
 # there too: "Input #0:" lost its index on the device. An error gets a friendly page,
 # and the original message under Technical details.

@@ -392,7 +392,11 @@ class SignPsbtCommonFlow(Flow):
         # a colour tag and the characters after it are eaten as a hex code.
         # psbt.py raises plenty of messages shaped like "... for input #3", and
         # the index is the most useful part of them, so escape before display.
-        return 'Invalid PSBT: {}'.format(escape_text('{}'.format(exc)))
+        message = '{}'.format(exc)
+        if 'Unknown payment script' in message:
+            # An output the review can't show, which is no fault in the PSBT.
+            return self.psbt_error_text(message)
+        return 'Invalid PSBT: {}'.format(escape_text(message))
 
     def render_fee(self):
         fee = self.psbt.calculate_fee()
