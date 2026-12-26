@@ -6,7 +6,7 @@
 from flows import Flow, ScanQRFlow
 from pages import ErrorPage, LongTextPage, LongQuestionPage, ShowQRPage
 from tasks import sign_text_file_task, validate_bip322_request_task, validate_electrum_message_task
-from utils import escape_text, message_review_warning, spinner_task, stylize_address
+from utils import escape_text, message_review_warning, sign_message_question, spinner_task
 from data_codecs.qr_type import QRType
 from foundation import ur
 import microns
@@ -83,8 +83,6 @@ class SignElectrumMessageFlow(Flow):
             node = sv.derive_path(self.subpath)
             self.address = sv.chain.address(node, self.addr_format)
 
-        display_address = stylize_address(self.address)
-
         result = await LongTextPage(centered=True,
                                     text='\n' + escape_text(self.message),
                                     footer=message_review_warning(self.message),
@@ -95,7 +93,7 @@ class SignElectrumMessageFlow(Flow):
             self.set_result(False)
             return
 
-        result = await LongQuestionPage(text='Sign message with this address?\n\n{}'.format(display_address),
+        result = await LongQuestionPage(text=sign_message_question(self.address, self.subpath),
                                         right_micron=microns.Sign,
                                         margins=MARGIN_FOR_ADDRESSES,
                                         top_margin=8).show()
