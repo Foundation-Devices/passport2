@@ -212,6 +212,10 @@ def test_settings_full(test):
     assert test('settings_full.py') == b'OK'
 
 
+def test_wallet_policy_settings_full(test):
+    assert test('wallet_policy_settings_full.py') == b'OK'
+
+
 def test_account_limit(test):
     assert test('account_limit.py') == b'OK'
 
