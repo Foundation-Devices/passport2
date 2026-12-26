@@ -42,7 +42,7 @@ def foreign_input(xfps, tap_xfps=()):
 
 
 def error_text(psbt_module, *inputs):
-    psbt = types.SimpleNamespace(inputs=list(inputs), my_xfp=OURS)
+    psbt = types.SimpleNamespace(inputs=list(inputs), my_xfp=OURS, signs_any=False)
     with pytest.raises(sys.modules['exceptions'].IncorrectActiveKey) as raised:
         psbt_module.psbtObject.consider_keys(psbt)
     return raised.value.args[0]
@@ -165,7 +165,7 @@ def scan(psbt_module):  # noqa: F811
     mem.psbt_outpoints = bytearray(5 * 1024)
 
     def run(raw, active_xfp):
-        values = {'xfp': active_xfp}
+        values = {'xfp': active_xfp, 'chain': 'TBTC'}
         sys.modules['common'].settings = types.SimpleNamespace(get=lambda key, default=None: values.get(key, default))
         psbt = psbt_module.psbtObject.read_psbt(io.BytesIO(raw))
         asyncio.run(psbt.validate())
@@ -186,6 +186,58 @@ def test_another_wallets_psbt_names_the_key_needed_and_found_whichever_key_is_ac
     xfp2str = sys.modules['utils'].xfp2str
     assert raised.value.args[0].endswith('(need {}, found {}).'.format(
         xfp2str(need), ', '.join(sorted(map(xfp2str, found)))))
+
+
+def with_our_fingerprint(root):
+    # Another wallet's coin, with one more derivation that gives our fingerprint to a key its script doesn't have.
+    path = "m/84h/1h/0h/0/0"
+
+    def describe(key, describe_input):
+        def both(inp):
+            describe_input(inp)
+            inp.bip32_derivations[pubkey(MAIN, path)] = origin(MAIN, path)
+        return both
+
+    if root is OTHER:
+        key = pubkey(OTHER, path)
+        return spend(script.p2wpkh(key), describe(key, lambda inp: inp.bip32_derivations.update(
+            {key: origin(OTHER, path)})))
+    key = pubkey(COSIGNER, "m/86h/1h/0h/0/0")
+    return spend(script.p2tr(key), describe(key, lambda inp: inp.taproot_bip32_derivations.update(
+        {key: ([], origin(COSIGNER, "m/86h/1h/0h/0/0"))})))
+
+
+@pytest.mark.parametrize('root', [OTHER, COSIGNER], ids=['single-sig', 'Taproot'])
+def test_a_psbt_with_our_fingerprint_but_no_coin_we_can_sign_is_refused(scan, root):
+    with pytest.raises(sys.modules['exceptions'].IncorrectActiveKey) as raised:
+        scan(with_our_fingerprint(root), xfp(MAIN))
+    assert raised.value.args[0] == 'None of the coins in this transaction can be signed with the active key.'
+
+
+def test_a_multisig_psbt_we_signed_before_is_not_refused(scan):
+    path = "m/48h/1h/0h/2h/0/0"
+    psbt = PSBT.parse(multisig(MAIN, OTHER))
+    psbt.inputs[0].partial_sigs[pubkey(MAIN, path)] = b'\x30' + bytes(70)
+    scan(psbt.serialize(), xfp(MAIN))
+
+
+@pytest.mark.parametrize('signature, ours', [
+    ({}, False),
+    ({'part_sig': {b'ours': 0}}, True),
+    ({'part_sig': {b'theirs': 0}}, False),
+    ({'part_sig': {b'unknown': 0}}, False),
+    ({'is_taproot': True, 'tap_script_sigs': {b'O' * 32 + b'leaf' * 8: 0}}, True),
+    ({'is_taproot': True, 'tap_script_sigs': {b'T' * 32 + b'leaf' * 8: 0}}, False),
+    ({'is_taproot': True, '_tap_key_sig_raw': 0, 'signed_only_by': lambda my_xfp: True}, True),
+    ({'is_taproot': True, '_tap_key_sig_raw': 0, 'signed_only_by': lambda my_xfp: False}, False),
+])
+def test_a_signature_is_ours_by_its_keys_fingerprint(psbt_module, signature, ours):  # noqa: F811
+    inp = types.SimpleNamespace(**{
+        'is_taproot': False, 'part_sig': {}, 'tap_script_sigs': {}, '_tap_key_sig_raw': None,
+        'subpaths': {b'ours': path(OURS), b'theirs': path(0x22222222)},
+        'tap_subpaths': {b'O' * 32: (path(OURS), [b'leaf' * 8]), b'T' * 32: (path(0x22222222), [b'leaf' * 8])},
+        **signature})
+    assert psbt_module.psbtInputProxy.has_our_sig(inp, OURS) is ours
 
 
 @pytest.fixture

@@ -57,6 +57,8 @@ class SignPsbtFlow(Flow):
         # What copy_task reads: the scanned data, or the file's path.
         self.psbt_input = None
         self.psbt = None
+        # Whether we signed any input. If not, the PSBT came with our signatures already.
+        self.added_signature = False
 
     async def copy_to_flash(self):
         copied = await copy_psbt_to_flash(self.medium, self.copy_task, self.psbt_input)
@@ -81,6 +83,7 @@ class SignPsbtFlow(Flow):
         if self.psbt is None:
             self.set_result(False)
         else:
+            self.added_signature = self.psbt.signs_any
             self.goto(self.return_psbt)
 
     async def serialize_for_qr(self, output_encoder):
@@ -113,7 +116,8 @@ class SignPsbtFlow(Flow):
 
         return await LongTextPage(text=msg,
                                   centered=True,
-                                  card_header={'title': 'Signature added'},
+                                  card_header={'title': 'Signature added' if self.added_signature
+                                               else 'Already signed'},
                                   left_micron=microns.ScanQR,
                                   right_micron=microns.Checkmark,
                                   icon=LARGE_ICON_SUCCESS,
