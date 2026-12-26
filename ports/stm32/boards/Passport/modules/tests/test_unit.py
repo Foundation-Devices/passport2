@@ -599,5 +599,9 @@ def test_spinner_task_errors(test):
     assert test('spinner_task_errors.py') == b'OK'
 
 
+def test_hidden_keys_per_wallet(test):
+    assert test('hidden_keys_per_wallet.py') == b'OK'
+
+
 def test_derived_key_fingerprint(test):
     assert test('derived_key_fingerprint.py') == b'OK'
