@@ -26,6 +26,8 @@ TAPROOT = 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr'
 P2WSH = 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3'
 # A valid Taproot address of wide letters, too wide for four groups to a line.
 WIDE = 'bc1pmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmwmqxh6f5e'
+# Not an address, but as wide as a legacy one can be.
+WIDE_LEGACY = '1' + 'W' * 33
 
 
 class UI:
@@ -58,7 +60,7 @@ def show(page, check):
 def test_layout():
     line_height = lv.font_default().line_height
 
-    for address in (TAPROOT, P2WSH, WIDE):
+    for address in (TAPROOT, P2WSH, WIDE, WIDE_LEGACY):
         text = stylize_address(address)
         lines = text.count('\n') + 1
 
@@ -69,7 +71,7 @@ def test_layout():
 
         show(LongTextPage(text=text, centered=True, margins=MARGIN_FOR_ADDRESSES), unwrapped)
 
-        if address != WIDE:
+        if address in (TAPROOT, P2WSH):
             assert lines == 4, (address, lines)
 
             def fits(page):
