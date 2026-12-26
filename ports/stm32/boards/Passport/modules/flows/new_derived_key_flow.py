@@ -67,7 +67,7 @@ It will only be displayed when this same passphrase is applied. Continue?'''
     async def enter_index(self):
         from pages import TextInputPage, ErrorPage, QuestionPage
         import microns
-        from utils import get_derived_key_by_index
+        from utils import escape_text, get_derived_key_by_index
         from flows import RenameDerivedKeyFlow
 
         if not self.key_type['indexed']:
@@ -88,13 +88,13 @@ It will only be displayed when this same passphrase is applied. Continue?'''
         if existing_key is not None:
             if not self.key_type['indexed']:
                 error_message = 'You already have a {} named "{}".' \
-                                .format(self.key_type['title'], existing_key['name'])
+                                .format(self.key_type['title'], escape_text(existing_key['name']))
                 await ErrorPage(error_message).show()
                 self.set_result(False)
                 return
             else:
                 error_message = 'A {} named "{}" already exists with key number {}.' \
-                                .format(self.key_type['title'], existing_key['name'], self.index)
+                                .format(self.key_type['title'], escape_text(existing_key['name']), self.index)
                 await ErrorPage(error_message).show()
                 return
         self.goto(self.enter_key_name)
@@ -103,7 +103,7 @@ It will only be displayed when this same passphrase is applied. Continue?'''
         from constants import MAX_ACCOUNT_NAME_LEN
         from pages import TextInputPage, ErrorPage
         import microns
-        from utils import get_derived_key_by_name
+        from utils import escape_text, get_derived_key_by_name
         result = await TextInputPage(card_header={'title': 'Key Name'},
                                      initial_text='' if self.key_name is None else self.key_name,
                                      max_length=MAX_ACCOUNT_NAME_LEN,
@@ -122,7 +122,7 @@ It will only be displayed when this same passphrase is applied. Continue?'''
                 await ErrorPage('{} ##{} already exists with the name "{}".'
                                 .format(self.key_type['title'],
                                         existing_key['index'],
-                                        self.key_name)).show()
+                                        escape_text(self.key_name))).show()
                 return
 
             self.goto(self.save_key)

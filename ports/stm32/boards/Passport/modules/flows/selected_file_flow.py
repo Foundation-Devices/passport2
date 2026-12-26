@@ -31,12 +31,12 @@ class SelectedFileFlow(Flow):
             self.set_result((self.file_name, self.full_path, self.is_folder))
 
     async def delete_selected_file(self):
-        from utils import delete_file
+        from utils import delete_file, escape_text
         from pages import QuestionPage
         from common import keypad
 
         keypad.clear_pending_keys()
-        confirmation_text = 'Are you sure you want to delete {}?'.format(self.file_name)
+        confirmation_text = 'Are you sure you want to delete {}?'.format(escape_text(self.file_name))
         confirmation = await QuestionPage(text=confirmation_text).show()
 
         if not confirmation:

@@ -33,7 +33,7 @@ def login_flow(monkeypatch):
         'flows': types.SimpleNamespace(Flow=Flow),
         'pages': types.SimpleNamespace(PINEntryPage=None, ShutdownPage=None, ErrorPage=None),
         'tasks': types.SimpleNamespace(login_task=None),
-        'utils': types.SimpleNamespace(spinner_task=None),
+        'utils': types.SimpleNamespace(escape_text=None, spinner_task=None),
         'serializations': types.SimpleNamespace(sha256=None),
         'microns': types.ModuleType('microns'),
         'common': common,

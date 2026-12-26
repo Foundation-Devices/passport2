@@ -8,7 +8,7 @@ from flows import Flow
 import microns
 from pages import ErrorPage, SuccessPage, TextInputPage, ErrorPage
 from tasks import rename_account_task
-from utils import get_account_by_name, spinner_task
+from utils import escape_text, get_account_by_name, spinner_task
 
 
 class RenameAccountFlow(Flow):
@@ -46,7 +46,7 @@ class RenameAccountFlow(Flow):
             existing_account = get_account_by_name(result, settings.get('xfp'), self.account.get('acct_num'))
             if existing_account is not None:
                 await ErrorPage(text='Account ##{} already exists with the name "{}".'.format(
-                    existing_account.get('acct_num'), result)).show()
+                    existing_account.get('acct_num'), escape_text(result))).show()
                 return
 
             self.goto(self.do_rename)
@@ -65,7 +65,7 @@ class RenameAccountFlow(Flow):
             from utils import start_task
             from flows import AutoBackupFlow
 
-            ui.set_card_header(title=self.new_account_name)
+            ui.set_card_header(title=escape_text(self.new_account_name))
             await SuccessPage(text='Account renamed').show()
 
             await AutoBackupFlow().run()
