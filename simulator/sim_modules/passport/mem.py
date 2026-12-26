@@ -28,7 +28,8 @@ psbt_tmp256 = _alloc(256)
 psbt_outpoints = _alloc(5 * 1024)
 fw_header = _alloc(2048)
 qrcode_buffer = _alloc(240 * 240)
-qrcode_modules_buffer = _alloc(_qr_buffer_size_for_version(MAX_QR_VERSION))
+# LV_QRCODE_MODULES_BUF_SIZE: the QR code, then as much scratch space.
+qrcode_modules_buffer = _alloc(2 * _qr_buffer_size_for_version(MAX_QR_VERSION))
 
 # On a real Passport, psbt_records() lends part of the camera's framebuffer, which the
 # camera writes over when it runs. The simulator's camera keeps these up to date.
