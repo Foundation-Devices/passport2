@@ -213,10 +213,10 @@ class RestoreSeedFlow(Flow):
         if not bip39.check(self.mnemonic):
             blank_object(self.mnemonic)
             self.mnemonic = None
-            self.goto(self.invalid_seed)
+            self.goto(self.invalid_seed, save_curr=False)
             return
 
-        if self.seed_format in SEED_LENGTHS and insufficient_randomness(self.seed_words):
+        if insufficient_randomness(self.seed_words):
             save_wording = 'Save' if not settings.temporary_mode else 'Import'
             text = "This seed contains 3 or more repeat words and may put funds at risk.\n\n{} seed and continue?" \
                 .format(save_wording)
@@ -227,8 +227,8 @@ class RestoreSeedFlow(Flow):
                 blank_object(self.mnemonic)
                 self.mnemonic = None
                 self.index = 0
-                self.goto(self.enter_seed_words)
-                return  # Restart seed input
+                self.restart_input()
+                return
 
         self.goto(self.valid_seed)
 
@@ -243,8 +243,14 @@ class RestoreSeedFlow(Flow):
                 self.set_result(False)
                 return
 
-        # Retry
-        self.goto(self.enter_seed_words)
+        self.restart_input()
+
+    def restart_input(self):
+        if self.seed_format in SEED_LENGTHS:
+            self.goto(self.enter_seed_words)
+        else:
+            # Scanned words can't be edited, so back to the scanner.
+            self.back()
 
     async def valid_seed(self):
         from flows import AutoBackupFlow, BackupFlow
