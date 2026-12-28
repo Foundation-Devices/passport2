@@ -83,6 +83,9 @@ class ImportWalletPolicyFlow(Flow):
         if result is None:
             self.set_result(False)
             return
+        result = result.strip()
+        if not result:
+            return
         try:
             self.policy = self.policy.rename(result)
         except BaseException as exc:
@@ -122,6 +125,7 @@ class ImportWalletPolicyFlow(Flow):
             else:
                 self.back()
             return
+        result = result.strip()
         if not result:
             await ErrorPage('Enter a name for this signer.').show()
             return
@@ -520,6 +524,9 @@ class RenameWalletPolicyFlow(Flow):
         if result is None:
             self.set_result(False)
             return
+        result = result.strip()
+        if not result:
+            return
         from tasks.wallet_policy_task import rename_wallet_policy_task
         from utils import spinner_task
         error, = await spinner_task(
@@ -582,6 +589,7 @@ class NameWalletPolicyKeysFlow(Flow):
             else:
                 self.set_result(False)
             return
+        result = result.strip()
         if not result:
             await ErrorPage('Enter a name for this signer.').show()
             return

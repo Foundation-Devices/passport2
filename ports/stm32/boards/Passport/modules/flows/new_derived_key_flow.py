@@ -111,7 +111,8 @@ It will only be displayed when this same passphrase is applied. Continue?'''
                                      left_micron=microns.Back,
                                      right_micron=microns.Checkmark).show()
         if result is not None:
-            if len(result) == 0:
+            result = result.strip()
+            if not result:
                 # Just show the page again
                 return
             self.key_name = result
