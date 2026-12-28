@@ -136,10 +136,13 @@ class ImportWalletPolicyFlow(Flow):
         from flows import SeriesOfPagesFlow
         from pages import LongTextPage
         gc.collect()
+        # A spending path can go on below the fold, so each page must be read to its end, as when
+        # importing a multisig wallet and when signing.
         page_args = [{
             'card_header': {'title': 'Wallet policy'},
             'text': text,
             'centered': not text.startswith('Path '),
+            'require_scroll_to_end': True,
         } for text in self.policy.format_review_pages()]
         gc.collect()
         result = await SeriesOfPagesFlow(LongTextPage, page_args).run()

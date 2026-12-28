@@ -353,6 +353,8 @@ def test_scroll_gate():
             page = LongTextPage(text=text, footer=footer, require_scroll_to_end=True)
             page.mount(parent)
             page.attach(group)
+            # As display() does, once the card has the page's header.
+            page.update_review_status()
             container = page.container.lvgl_root
             if not isinstance(text, str):
                 _, label = page.container.children[1].children
