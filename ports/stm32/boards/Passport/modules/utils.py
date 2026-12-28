@@ -1544,6 +1544,32 @@ def message_review_warning(message):
     return None
 
 
+def is_account_address_path(path):
+    # Whether a path from cleanup_deriv_path() is an address of a BIP44, 49, 84 or 86
+    # account on the network Passport is set to.
+    import chains
+
+    parts = path.split('/')
+    return (len(parts) == 6 and parts[0] == 'm' and parts[1] in ("44'", "49'", "84'", "86'") and
+            parts[2] == "%d'" % chains.current_chain().b44_cointype and parts[3].endswith("'") and
+            parts[4] in ('0', '1') and not parts[5].endswith("'"))
+
+
+def sign_message_question(address, path):
+    # The key that signs, by its address and path. The app that asks picks the path, so it
+    # could ask for a key the user doesn't expect, such as one derived for another use.
+    import chains
+    from styles.colors import COPPER_HEX, HIGHLIGHT_TEXT_HEX
+
+    # TODO: localize
+    text = 'Sign message with this address?\n\n{}\n\n{}\n{}'.format(
+        stylize_address(address), recolor(HIGHLIGHT_TEXT_HEX, 'Path'), path or 'm')
+    if is_account_address_path(path or 'm'):
+        return text
+    return "{} This path isn't in a standard {} account. Only sign if you know why it's needed.\n\n{}".format(
+        recolor(COPPER_HEX, 'WARNING:'), chains.current_chain().name, text)
+
+
 def address_page_width():
     # The text width of a page with MARGIN_FOR_ADDRESSES, inside the padding of views/card.py.
     from display import Display

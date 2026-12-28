@@ -22,6 +22,7 @@ def is_health_check_path(monkeypatch):
     wallets_utils = types.ModuleType('wallets.utils')
     wallets_utils.get_addr_type_from_deriv = None
     wallets_utils.get_addr_type_from_string = None
+    wallets_utils.get_message_addr_type = None
     public_constants = types.ModuleType('public_constants')
     public_constants.AF_CLASSIC = 1
     public_constants.AF_P2TR = 2
