@@ -11,6 +11,11 @@ try:
 except ImportError:
     const = int
 
+try:
+    from passport import IS_COLOR
+except ImportError:
+    IS_COLOR = True
+
 from constants import PSBT_MAX_SIZE
 
 # Maximum number of satoshis permitted by Bitcoin consensus.
@@ -129,7 +134,9 @@ DIR_WALLET_CONFIGS = 'wallet_configs'
 DIR_TRANSACTIONS = 'transactions'
 DIR_HEALTH_CHECKS = 'health_checks'
 
-MARGIN_FOR_ADDRESSES = 0
+# The side margins of a page that shows an address, as narrow as they can be. The scrollbar takes
+# 4 px at the right edge, and on the Founder's Edition it never fades.
+MARGIN_FOR_ADDRESSES = 0 if IS_COLOR else 5
 
 # Device Settings, not saved to backups in temporary mode
 DEVICE_SETTINGS = [
