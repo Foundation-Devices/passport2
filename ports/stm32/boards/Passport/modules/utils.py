@@ -1319,14 +1319,16 @@ def toggle_showing_hidden_keys():
     import gc
 
     gc.collect()
-    showing = common.settings.get('showing_hidden_keys', False)
-    common.settings.set_volatile('showing_hidden_keys', not showing)
+    xfp = None if are_hidden_keys_showing() else common.settings.get('xfp')
+    common.settings.set_volatile('showing_hidden_keys', xfp)
     ui.update_cards_on_top_level()
 
 
 def are_hidden_keys_showing():
-    showing = common.settings.get('showing_hidden_keys', False)
-    return showing
+    # Holds the fingerprint of the wallet it was turned on in, so another passphrase's
+    # wallet doesn't show its hidden keys.
+    xfp = common.settings.get('showing_hidden_keys')
+    return xfp is not None and xfp == common.settings.get('xfp')
 
 
 def is_passphrase_active():
