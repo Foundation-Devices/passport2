@@ -9,6 +9,7 @@
 # another card, or the file read with another seed, doesn't open.
 
 import os
+from bounded_read import read_at_most
 from constants import MAX_PASSPHRASE_LENGTH
 from stash import blank_object
 from trezorcrypto import aes, hmac
@@ -118,7 +119,7 @@ def _read(keys):
     for path in (_path(), _path('.tmp')):
         try:
             with open(path, 'rb') as fd:
-                data = fd.read(_MAX_SIZE + 1)
+                data = read_at_most(fd, _MAX_SIZE + 1)
         except OSError as e:
             if e.args[0] != ENOENT:
                 raise
