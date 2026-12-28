@@ -18,7 +18,7 @@ class ImportMultisigWalletFromQRFlow(Flow):
         from flows import ScanQRFlow
         from multisig_wallet import MultisigWallet
 
-        result = await ScanQRFlow(qr_types=[QRType.UR2],
+        result = await ScanQRFlow(qr_types=[QRType.QR, QRType.UR2],
                                   ur_types=[ur.Value.BYTES],
                                   data_description='a multisig wallet configuration file').run()
         if result is None:
@@ -26,7 +26,8 @@ class ImportMultisigWalletFromQRFlow(Flow):
             return
 
         try:
-            file = result.unwrap_bytes().decode('utf-8')
+            # A plain QR code holds the file as text: a BSMS file of a few keys fits one.
+            file = result if isinstance(result, str) else result.unwrap_bytes().decode('utf-8')
             self.ms = await MultisigWallet.from_file(file)
         except BaseException as e:
             if e.args is None or len(e.args) == 0:
