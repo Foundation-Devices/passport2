@@ -272,4 +272,38 @@ else:
     raise RuntimeError('find_spot() should raise when no slot can be read')
 assert common.sf.data[SECTOR:] == b'\0' * (2 * SECTOR)
 
+# Saves leave older copies behind. erase_old_copies() erases them all, and keeps both
+# copies of the last save.
+OLD_COPY_SLOTS = range(SECTOR, 9 * SECTOR, SECTOR)
+
+
+def used_slots():
+    return {pos for pos in OLD_COPY_SLOTS if common.sf.data[pos:pos + SECTOR] != b'\xff' * SECTOR}
+
+
+common.sf = MockFlash(9 * SECTOR)
+settings = ExtSettings(slots=OLD_COPY_SLOTS, slot_size=SECTOR)
+for i in range(3):
+    settings.set('value', i)
+    settings.save()
+assert len(used_slots()) > 2
+
+# With a temporary seed the main settings aren't touched.
+used = used_slots()
+settings.enter_temporary_mode()
+settings.erase_old_copies()
+settings.exit_temporary_mode()
+assert used_slots() == used
+
+settings.erase_old_copies()
+assert used_slots() == set(settings.last_save_slots)
+
+loaded = ExtSettings(slots=OLD_COPY_SLOTS, slot_size=SECTOR)
+loaded.load()
+assert loaded.get('value') == 2
+
+# Before any save, only the copy that was loaded stays.
+loaded.erase_old_copies()
+assert used_slots() == {loaded.my_pos}
+
 return_value.write(b'OK')
