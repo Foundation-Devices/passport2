@@ -4,7 +4,8 @@
 # Importing a seed by its words warns about repeat words only once the words make a
 # valid seed. A seed with a wrong word goes straight to the invalid seed page, since
 # accepting a risk for a seed that can't be saved means nothing. Cancel on the warning
-# restarts word entry from the first word, and saves nothing.
+# restarts word entry from the first word, and saves nothing. A scanned SeedQR gets the
+# same warning, and goes back to the scanner instead.
 
 import uasyncio as asyncio
 from trezorcrypto import bip39
@@ -99,8 +100,13 @@ async def run(seed_format, words=None, **scripted):
         flow.validate_text = 'Seed phrase'
         flow.state = flow.enter_seed_words
     else:
+        async def scan_qr():
+            shown.append(('ScanQR', None))
+            flow.set_result(None)
+
         flow.validate_text = 'SeedQR'
         flow.seed_words = list(words)
+        flow.prev_states = [scan_qr]
         flow.state = flow.validate_seed_words
     for _ in range(20):
         if flow.done:
@@ -155,9 +161,24 @@ async def check_valid_seed_without_repeats():
 
 
 async def check_seed_qr():
-    # A scanned SeedQR has no word entry to go back to, and never warned.
-    assert await run(QRType.SEED_QR, REPEATS, SuccessPage=[True]) is True
-    assert [entry[0] for entry in shown] == ['SuccessPage'] and saved == [bytes(16)]
+    for seed_format in (QRType.SEED_QR, QRType.COMPACT_SEED_QR):
+        # Continue saves the scanned seed.
+        assert await run(seed_format, REPEATS, ErrorPage=[True], SuccessPage=[True]) is True
+        assert [entry[0] for entry in shown] == ['ErrorPage', 'SuccessPage']
+        assert is_warning(shown[0]) and saved == [bytes(16)]
+
+        # Cancel goes back to the scanner, not to word entry.
+        assert await run(seed_format, REPEATS, ErrorPage=[False]) is None
+        assert [entry[0] for entry in shown] == ['ErrorPage', 'ScanQR']
+        assert is_warning(shown[0]) and saved == []
+
+        # So does Retry after an invalid seed.
+        assert await run(seed_format, INVALID_REPEATS, ErrorPage=[True]) is None
+        assert [entry[0] for entry in shown] == ['ErrorPage', 'ScanQR']
+        assert is_invalid(shown[0]) and saved == []
+
+        assert await run(seed_format, NO_REPEATS, SuccessPage=[True]) is True
+        assert [entry[0] for entry in shown] == ['SuccessPage']
 
 
 NAMES = ('ErrorPage', 'PredictiveTextInputPage', 'QuestionPage', 'SuccessPage',
