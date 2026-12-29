@@ -81,6 +81,7 @@ def mock_page(kind):
 class MockSeriesOfPagesFlow:
     def __init__(self, _page_class, page_args):
         self.title = page_args[0]['card_header']['title']
+        assert all(args['require_scroll_to_end'] for args in page_args), self.title
 
     async def run(self):
         events.append(('SeriesOfPagesFlow', self.title, None))

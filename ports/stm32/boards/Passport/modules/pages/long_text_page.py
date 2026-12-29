@@ -128,6 +128,12 @@ class LongTextPage(Page):
 
         if self.require_scroll_to_end:
             self.container.lvgl_root.add_event_cb(self.update_review_status, lv.EVENT.SCROLL, None)
+
+    async def display(self, auto_close_timeout=None):
+        await super().display(auto_close_timeout)
+
+        if self.require_scroll_to_end:
+            # display() sets the card header after attach(), and the header leaves the text less room.
             self.update_review_status()
 
     def update_review_status(self, event=None):

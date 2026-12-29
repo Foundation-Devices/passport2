@@ -67,6 +67,26 @@ def authorization_pages(monkeypatch, policy, plans, sequences):
     return pages
 
 
+def test_an_import_shows_every_review_page_to_its_end(monkeypatch):
+    shown, states = [], []
+
+    class Series:
+        def __init__(self, page_type, args):
+            shown.extend(args)
+
+        async def run(self):
+            return True
+
+    monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(SeriesOfPagesFlow=Series))
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=object))
+    texts = ('Policy Name', 'Path 1', 'Back up this policy')
+    flow = SimpleNamespace(policy=SimpleNamespace(format_review_pages=lambda: texts), goto=states.append,
+                           choose_technical_details='details')
+    asyncio.run(flow_method('wallet_policy_flow.py', 'ImportWalletPolicyFlow', 'show_overview')(flow))
+    assert [(page['text'], page['require_scroll_to_end']) for page in shown] == [(text, True) for text in texts]
+    assert states == ['details']
+
+
 @pytest.mark.parametrize('compatible_sets,expected', [
     ([], 'could not be checked'),
     ([()], 'The network will reject it'),
