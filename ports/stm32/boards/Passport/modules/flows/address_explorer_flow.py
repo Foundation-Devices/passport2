@@ -99,7 +99,7 @@ class AddressExplorerFlow(Flow):
         from pages import YesNoChooserPage
         import microns
 
-        result = await YesNoChooserPage(text="\nExplore receive or change addresses?",
+        result = await YesNoChooserPage(text="Explore receive or change addresses?",
                                         yes_text="Receive",
                                         no_text="Change",
                                         left_micron=microns.Back).show()
