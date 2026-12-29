@@ -184,7 +184,7 @@ def test_a_name_that_is_not_saved_says_when_settings_are_full(monkeypatch, class
     monkeypatch.setitem(sys.modules, 'errors', SimpleNamespace(Error=SimpleNamespace(USER_SETTINGS_FULL='full')))
     monkeypatch.setitem(sys.modules, 'ext_settings', SimpleNamespace(SETTINGS_FULL='Settings storage is full'))
     module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
-    flow = SimpleNamespace(policy=SimpleNamespace(name='Old', policy_id='id'), key_names=['Ann'],
+    flow = SimpleNamespace(policy=SimpleNamespace(name='Old', registration_id='id'), key_names=['Ann'],
                            set_result=results.append)
     asyncio.run(getattr(getattr(module, class_name), method_name)(flow))
     assert shown == ['Settings storage is full' if error == 'full' else text]
@@ -259,8 +259,8 @@ def test_policy_menu_verifies_selected_policy(monkeypatch, exists, result):
         def __init__(self, actual_settings):
             assert actual_settings is settings
 
-        def get(self, policy_id):
-            assert policy_id == 'selected-policy'
+        def get(self, registration_id):
+            assert registration_id == 'selected-policy'
             return policy
 
     class MockVerifyAddressFlow:
@@ -285,7 +285,7 @@ def test_policy_menu_verifies_selected_policy(monkeypatch, exists, result):
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(ErrorPage=MockErrorPage))
     monkeypatch.setattr('wallet_policy.WalletPolicyRegistry', MockRegistry)
     results = []
-    flow = SimpleNamespace(policy_id='selected-policy', set_result=results.append)
+    flow = SimpleNamespace(registration_id='selected-policy', set_result=results.append)
     asyncio.run(flow_method('wallet_policy_flow.py', 'VerifyWalletPolicyAddressFlow', 'verify')(flow))
     assert results == [result]
     assert calls == ['verify' if exists else 'missing']
@@ -304,7 +304,7 @@ def test_policy_import_starts_with_wallet_name_prompt(monkeypatch, key_count):
     monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(settings=None))
     # A policy that isn't saved yet.
     monkeypatch.setattr('wallet_policy.WalletPolicyRegistry',
-                        lambda settings: SimpleNamespace(find=lambda policy_id: (None, None)))
+                        lambda settings: SimpleNamespace(find_same=lambda policy: (None, None)))
     module = load_module(MODULES / 'flows' / 'wallet_policy_flow.py')
     policy = SimpleNamespace(keys=[SimpleNamespace(fingerprint="00000000")] * key_count, key_names=[''] * key_count,
                              owned_key_indexes=(0,), policy_id='new')

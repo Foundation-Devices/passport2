@@ -105,7 +105,7 @@ async def test_exact_room():
     before = room()
     assert await run(save_wallet_policy_task, only) == [None]
     size = before - room()
-    assert await run(delete_wallet_policy_task, only.policy_id) == [None]
+    assert await run(delete_wallet_policy_task, only.registration_id) == [None]
 
     for revision, spare, result in ((8, 0, Error.USER_SETTINGS_FULL), (98, 1, None)):
         common.settings.current['_revision'] = revision - 2
@@ -115,7 +115,7 @@ async def test_exact_room():
     assert room() == SETTINGS_HEADROOM
     assert policies() == [('Only', '')]
 
-    assert await run(delete_wallet_policy_task, only.policy_id) == [None]
+    assert await run(delete_wallet_policy_task, only.registration_id) == [None]
     common.settings.remove('filler')
 
 
@@ -135,18 +135,19 @@ async def run_tests():
 
     # The saved ones can use that room.
     leave_room(100)
-    assert await run(rename_wallet_policy_task, first.policy_id, 'Family vault') == [None]
-    assert await run(rename_wallet_policy_keys_task, first.policy_id, ['', 'Ann']) == [None]
+    assert await run(rename_wallet_policy_task, first.registration_id, 'Family vault') == [None]
+    assert await run(rename_wallet_policy_keys_task, first.registration_id, ['', 'Ann']) == [None]
     assert policies() == [('Family vault', 'Ann'), ('Second', '')]
 
     # With no room at all, the old names stay.
     leave_room(5)
-    assert await run(rename_wallet_policy_task, second.policy_id, 'Second family vault') == [Error.USER_SETTINGS_FULL]
-    assert await run(rename_wallet_policy_keys_task, second.policy_id, ['', 'Bob']) == [Error.USER_SETTINGS_FULL]
+    second_id = second.registration_id
+    assert await run(rename_wallet_policy_task, second_id, 'Second family vault') == [Error.USER_SETTINGS_FULL]
+    assert await run(rename_wallet_policy_keys_task, second_id, ['', 'Bob']) == [Error.USER_SETTINGS_FULL]
     assert policies() == [('Family vault', 'Ann'), ('Second', '')]
 
     # Deleting one makes room, also when that's still less than a new policy leaves.
-    assert await run(delete_wallet_policy_task, first.policy_id) == [None]
+    assert await run(delete_wallet_policy_task, first.registration_id) == [None]
     assert room() < SETTINGS_HEADROOM
     assert policies() == [('Second', '')]
 
