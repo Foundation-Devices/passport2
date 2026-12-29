@@ -342,9 +342,6 @@ void update_firmware(void) {
     bool      is_spi_fw_user_signed = firmware_is_user_signed(&spihdr);
     secresult current_firmware_result;
 
-    // Handle the firmware hash update
-    get_current_board_hash(current_board_hash);
-
     /*
      * If the current firmware verification passes then compare timestamps and don't allow an earlier
      * version. However, if the internal firmware header verification fails then proceed with the
@@ -358,6 +355,9 @@ void update_firmware(void) {
     printf("Verifying current firmware before update\r\n");
 #endif
     current_firmware_result = verify_current_firmware(true);
+
+    // Only for firmware that verified: an interrupted update can leave the header blank, and its length unusable.
+    if (current_firmware_result == SEC_TRUE) get_current_board_hash(current_board_hash);
 
     /*
      * Hash the staged image once. Recovery checks this digest with the SE below, and
