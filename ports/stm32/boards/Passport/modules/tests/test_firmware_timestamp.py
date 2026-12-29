@@ -254,6 +254,55 @@ def test_header_state_failure_is_recoverable(tmp_path, monkeypatch):
     assert not hasattr(flow, 'update_header')
 
 
+def test_board_hash_never_reads_past_the_firmware_area(tmp_path):
+    native = (BOARD / 'common/utils.c').read_text()
+    source = r"""
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include "fwheader.h"
+
+static uint8_t flash[FW_HEADER_SIZE];
+#undef FW_HDR
+#define FW_HDR ((passport_firmware_header_t*)flash)
+static int hashed;
+
+void hash_fw(fw_info_t* hdr, uint8_t* fw, size_t fwlen, uint8_t* hash, uint8_t hashlen) {
+    assert(hdr == &FW_HDR->info && fw == flash + FW_HEADER_SIZE && hashlen == HASH_LEN);
+    assert(fwlen <= FW_MAX_FWLENGTH);
+    memset(hash, 0x22, hashlen);
+    hashed++;
+}
+void hash_board(uint8_t* fw_hash, uint8_t fw_hash_len, uint8_t* board, uint8_t board_len) {
+    assert(fw_hash[0] == 0x22 && fw_hash_len == HASH_LEN && board_len == HASH_LEN);
+    memset(board, 0x11, board_len);
+}
+
+""" + function(native, 'void get_current_board_hash(uint8_t* hash_buf) {') + r"""
+static void check(uint32_t fwlength, int expected_hashed, uint8_t expected_byte) {
+    uint8_t board[HASH_LEN];
+    memset(board, 0x99, sizeof(board));
+    hashed = 0;
+    FW_HDR->info.fwlength = fwlength;
+    get_current_board_hash(board);
+    assert(hashed == expected_hashed);
+    for (int i = 0; i < HASH_LEN; i++) assert(board[i] == expected_byte);
+}
+
+int main(void) {
+    /* Erased flash, as left when power is lost right after the header's sector is erased. */
+    memset(flash, 0xff, sizeof(flash));
+    check(FW_HDR->info.fwlength, 0, 0);
+    check(FW_MAX_FWLENGTH + 1, 0, 0);
+    check(FW_MAX_FWLENGTH, 1, 0x11);
+    check(FW_HEADER_SIZE, 1, 0x11);
+    return 0;
+}
+"""
+    compile_and_run(tmp_path, source, True)
+
+
 @pytest.mark.parametrize('production', [True, False])
 def test_recovery_keeps_staged_update_until_installed(tmp_path, production):
     native = (BOARD / 'bootloader/update.c').read_text()
@@ -285,7 +334,7 @@ uint8_t spi[256 + FW_HEADER_SIZE + BODY_LEN];
 uint8_t expected_digest[HASH_LEN];
 int failed_body_reads, body_reads, se_failures, se_reads, signatures_checked, updates, cleared, errors;
 int installed_firmware_valid, board_hash_writes, board_hash_failures, timestamp_writes, timestamp_failures, messages;
-int board_hash_unconfirmed, board_hash_committed;
+int board_hash_unconfirmed, board_hash_committed, installed_firmware_verified;
 uint32_t stored_timestamp_value;
 KEY_ID answer;
 const icon_t* last_left;
@@ -318,12 +367,17 @@ secresult verify_header(passport_firmware_header_t* hdr) {
     (void)hdr;
     return SEC_TRUE;
 }
-void get_current_board_hash(uint8_t* hash) { memset(hash, 0x11, HASH_LEN); }
+/* Hashes as much as the installed header says, so only safe once that header has verified. */
+void get_current_board_hash(uint8_t* hash) {
+    assert(installed_firmware_verified);
+    memset(hash, 0x11, HASH_LEN);
+}
 /* Incomplete installed firmware means only the update in progress may be installed.
    As in production, it verifies only while the SE holds its board hash. */
 secresult verify_current_firmware(bool process_led) {
     assert(process_led);
-    return installed_firmware_valid && !board_hash_committed ? SEC_TRUE : SEC_FALSE;
+    installed_firmware_verified = installed_firmware_valid && !board_hash_committed;
+    return installed_firmware_verified ? SEC_TRUE : SEC_FALSE;
 }
 void hash_board(uint8_t* digest, uint8_t len, uint8_t* board, uint8_t board_len) {
     assert(len == HASH_LEN && board_len == HASH_LEN);
@@ -422,6 +476,7 @@ static void stage(void) {
     signatures_checked = updates = cleared = errors = 0;
     installed_firmware_valid = board_hash_writes = board_hash_failures = timestamp_writes = 0;
     timestamp_failures = messages = board_hash_unconfirmed = board_hash_committed = 0;
+    installed_firmware_verified = 0;
     stored_timestamp_value = 1700000000;
     answer = KEY_RIGHT_SELECT;
     last_left = NULL;

@@ -11,6 +11,7 @@
 
 #include "utils.h"
 #include <stdio.h>
+#include <string.h>
 #include "hash.h"
 
 #ifdef PASSPORT_BOOTLOADER
@@ -121,6 +122,13 @@ void get_current_board_hash(uint8_t* hash_buf) {
     passport_firmware_header_t* internalhdr                = FW_HDR;
     uint8_t*                    fwptr                      = (uint8_t*)internalhdr + FW_HEADER_SIZE;
     uint8_t                     internal_fw_hash[HASH_LEN] = {0};
+
+    // A blank or damaged header can declare more than the flash holds, and reading past its end faults.
+    // The SE never holds an all-zero board hash in production, so callers fail their SE check instead.
+    if (internalhdr->info.fwlength > FW_MAX_FWLENGTH) {
+        memset(hash_buf, 0, HASH_LEN);
+        return;
+    }
 
     hash_fw(&internalhdr->info, fwptr, internalhdr->info.fwlength, internal_fw_hash, sizeof(internal_fw_hash));
     hash_board(internal_fw_hash, sizeof(internal_fw_hash), hash_buf, HASH_LEN);
