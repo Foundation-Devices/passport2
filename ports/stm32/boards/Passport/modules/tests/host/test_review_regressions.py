@@ -951,7 +951,7 @@ def _p2wpkh_input(psbt_module, suffix, extra_suffix=None, extra_first=False):
     return inp
 
 
-def _change_psbt(psbt_module, inp, *change_paths):
+def _change_psbt(psbt_module, inputs, *change_paths):
     # A payment to another wallet, then change at each path, classified by the
     # production output check and then the change check.
     ser = sys.modules['serializations']
@@ -969,14 +969,15 @@ def _change_psbt(psbt_module, inp, *change_paths):
         assert change.is_change
         outputs.append(change)
     psbt = types.SimpleNamespace(
-        inputs=[inp], outputs=outputs, warnings=[], active_policy=None, self_send=False,
+        inputs=inputs if isinstance(inputs, list) else [inputs], outputs=outputs,
+        warnings=[], active_policy=None, self_send=False,
         fee_is_verified=True, calculate_fee=lambda: 300, output_iter=lambda: enumerate(txos))
     psbt_module.psbtObject.consider_dangerous_change(psbt, _XFP)
     return psbt
 
 
-def _change_warnings(psbt_module, inp, change_suffix):
-    return _change_psbt(psbt_module, inp, _BIP84 + change_suffix).warnings
+def _change_warnings(psbt_module, inputs, change_suffix):
+    return _change_psbt(psbt_module, inputs, _BIP84 + change_suffix).warnings
 
 
 def test_single_sig_change_is_held_to_the_gap_after_its_input(psbt_module):
@@ -1000,6 +1001,41 @@ def test_an_extra_input_entry_does_not_admit_deeper_change(psbt_module, extra_fi
     assert [title for title, _ in _change_warnings(psbt_module, inp, [1, 0, 999999])] == ['Suspicious Change Outputs']
 
 
+# Anyone with the account's xpub can fund an address of ours at any unhardened path below
+# it. The input is real, but it must not make change at a path like its own look normal.
+_DEEP = [1234567, 7654321, 1111111, 2222222]
+
+
+@pytest.mark.parametrize('extra_first', [False, True])
+@pytest.mark.parametrize('extra,change', [
+    ([0, 1700000000], [1, 1700000123]),
+    (_DEEP + [0, 9], _DEEP + [1, 5])])
+def test_an_input_at_an_unusual_path_does_not_admit_change_like_it(psbt_module, extra, change, extra_first):
+    usual = _p2wpkh_input(psbt_module, [0, 11])
+    inputs = [usual, _p2wpkh_input(psbt_module, extra)]
+    if extra_first:
+        inputs.reverse()
+    for spent in ([usual], inputs):
+        assert _change_warnings(psbt_module, spent, [1, 12]) == []
+        assert [title for title, _ in _change_warnings(psbt_module, spent, change)] == ['Suspicious Change Outputs']
+
+
+@pytest.mark.usefixtures('path_text')
+def test_single_sig_change_is_never_deeper_than_an_account_address(psbt_module):
+    # Even when every input is.
+    (title, (_, reason, _)), = _change_warnings(
+        psbt_module, _p2wpkh_input(psbt_module, _DEEP + [0, 9]), _DEEP + [1, 5])
+    assert (title, reason) == ('Suspicious Change Outputs', "The path has 9 levels; this wallet's change has 5.")
+
+
+@pytest.mark.parametrize('indexes,limit', [([3, 900], 1100), ([900, 3, 40], 1100), ([3, 5000], 1203)])
+def test_change_is_held_to_the_gap_after_inputs_at_several_indexes(psbt_module, indexes, limit):
+    inputs = [_p2wpkh_input(psbt_module, [0, index]) for index in indexes]
+    assert _change_warnings(psbt_module, inputs, [1, limit]) == []
+    assert [title for title, _ in _change_warnings(psbt_module, inputs, [1, limit + 1])] == \
+        ['Suspicious Change Outputs']
+
+
 def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
         monkeypatch, psbt_module, multi_policy_input):
     # Every derivation entry of a multisig input is a cosigner's key in its script,
@@ -1016,7 +1052,7 @@ def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
     def warnings(index):
         # Change on every cosigner's change branch; the input is at index 7.
         change = types.SimpleNamespace(
-            is_change=True, tap_subpaths=None,
+            is_change=True, change_key=None, tap_subpaths=None,
             subpaths={key: path[:-2] + [1, index] for key, path in inp.subpaths.items()})
         psbt.outputs, psbt.warnings = [change], []
         psbt_module.psbtObject.consider_dangerous_change(psbt, psbt.my_xfp)
