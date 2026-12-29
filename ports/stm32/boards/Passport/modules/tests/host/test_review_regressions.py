@@ -78,6 +78,7 @@ def psbt_module(monkeypatch):
            OutptValueCache=types.SimpleNamespace(record_amounts=lambda entries: list(entries)))
     module('sffile', SizerFile=object)
     module('passport', mem=types.SimpleNamespace(psbt_records=lambda: bytearray(24 * 1024),
+                                                 psbt_outpoints=bytearray(5 * 1024),
                                                  camera_uses=lambda: 0))
     module('constants', PSBT_MAX_SIZE=1024 * 1024, PSBT_MAX_INPUTS=1500, PSBT_MAX_SCRIPT_INPUTS=1000)
     module('multisig_wallet', MultisigWallet=object,
@@ -1023,6 +1024,57 @@ def test_multisig_change_is_held_to_the_gap_after_our_cosigner_path(
 
     assert warnings(207) == []
     assert warnings(208) == ['Suspicious Change Outputs']
+
+
+# The review shows an output to the multisig wallet as change, so Passport mustn't sign
+# single-sig coins of its own beside an input of that wallet.
+@pytest.mark.parametrize('multisig_first', [False, True])
+@pytest.mark.parametrize('kind', ['p2pkh', 'p2wpkh'])
+@pytest.mark.parametrize('others', ['ours', 'another wallet', 'ours, signed'])
+def test_a_single_sig_input_of_ours_is_refused_beside_a_multisig_one(
+        monkeypatch, psbt_module, multi_policy_input, multisig_first, kind, others):
+    _, make_input = multi_policy_input
+    psbt, multisig_input, multisig_txo = make_input(registered=False, include_global_xpubs=False)
+    monkeypatch.setattr(sys.modules['common'], 'settings', {'wallet_policies': []})
+    legacy = types.SimpleNamespace(assert_matching=lambda *args: None, validate_script=lambda *args, **kwargs: None)
+    namespace = psbt_module.psbtObject.consider_inputs.__globals__
+    monkeypatch.setitem(namespace, 'disassemble_multisig_mn', lambda _: (2, 2))
+    monkeypatch.setitem(namespace, 'MultisigWallet', types.SimpleNamespace(
+        find_match=lambda *args, chain_type=None: legacy))
+
+    pubkey, path = _our_key([84 | 0x80000000, 0x80000000, 0x80000000, 0, 3])
+    single = psbt_module.psbtInputProxy(io.BytesIO(b'\x00'), 0)
+    single.subpaths = {pubkey.sec(): [psbt.my_xfp ^ (others == 'another wallet')] + path[1:]}
+    single.num_our_keys = int(others != 'another wallet')
+    single.fully_signed = others == 'ours, signed'
+    single_txo = sys.modules['serializations'].CTxOut(10000, getattr(script, kind)(pubkey).data)
+    entries = [(single, single_txo), (multisig_input, multisig_txo)]
+    if multisig_first:
+        entries.reverse()
+    psbt.inputs = [inp for inp, _ in entries]
+    psbt.num_inputs = 2
+    psbt.warnings = []
+    psbt.presigned_inputs = set()
+    psbt.presigned_final = set()
+    psbt.fee_is_verified = True
+    txos = dict((id(inp), txo) for inp, txo in entries)
+    prevouts = [types.SimpleNamespace(hash=index + 1, n=0, serialize=lambda index=index: bytes([index]) * 36)
+                for index in range(2)]
+    monkeypatch.setattr(psbt_module.psbtObject, 'input_iter', lambda self: iter(
+        [(index, types.SimpleNamespace(prevout=prevout)) for index, prevout in enumerate(prevouts)]))
+    monkeypatch.setattr(psbt_module.psbtInputProxy, 'has_utxo', lambda self: True)
+    monkeypatch.setattr(psbt_module.psbtInputProxy, 'get_utxo', lambda self, n: txos[id(self)])
+    monkeypatch.setattr(psbt_module.psbtInputProxy, 'utxo', (0, 1), raising=False)
+
+    if others == 'ours':
+        fatal = sys.modules['exceptions'].FatalPSBTIssue
+        with pytest.raises(fatal, match='Cannot mix multisig and single-sig inputs'):
+            psbt.consider_inputs()
+    else:
+        psbt.consider_inputs()
+        assert single.required_key is None
+        assert multisig_input.required_key
+    assert psbt.active_multisig is legacy
 
 
 def test_policy_change_is_held_to_the_gap_after_its_input(psbt_module, multi_policy_input):
