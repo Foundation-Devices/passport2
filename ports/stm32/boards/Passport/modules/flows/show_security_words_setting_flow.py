@@ -5,11 +5,9 @@
 
 import lvgl as lv
 from flows import Flow
-from pages import PINEntryPage, ChooserPage, ErrorPage, InfoPage
-import microns
+from pages import ChooserPage, InfoPage
 from common import settings
-from utils import check_pin_prefix_hash, spinner_task, recolor
-from public_constants import NUM_DIGITS_FOR_SECURITY_WORDS
+from utils import spinner_task, recolor
 from tasks import get_security_words_task
 from styles.colors import HIGHLIGHT_TEXT_HEX
 
@@ -38,29 +36,17 @@ class ShowSecurityWordsSettingFlow(Flow):
             self.set_result(False)
 
     async def enter_pin(self):
-        (pin, is_done) = await PINEntryPage(
-            card_header={'title': 'Enter PIN'},
-            left_micron=microns.Back,
-            right_micron=microns.Checkmark).show()
+        from flows import VerifyPINFlow
 
-        if not is_done:
+        # The secure element checks the whole PIN and counts a wrong one.
+        verify_pin = VerifyPINFlow()
+        if not await verify_pin.run():
             self.back()
             return
 
-        if not check_pin_prefix_hash(pin):
-            await ErrorPage('Wrong PIN!').show()
-            self.back()
-            return
-
-        if len(pin) < NUM_DIGITS_FOR_SECURITY_WORDS:
-            await ErrorPage('Your PIN Is Too Short!').show()
-            self.back()
-            return
-
-        prefix = pin[:NUM_DIGITS_FOR_SECURITY_WORDS]
         security_words, error = await spinner_task('Getting Security Words',
                                                    get_security_words_task,
-                                                   args=[prefix])
+                                                   args=[verify_pin.pin_prefix])
 
         message = 'Remember these security words:\n\n'
         message += recolor(HIGHLIGHT_TEXT_HEX, ' '.join(security_words))

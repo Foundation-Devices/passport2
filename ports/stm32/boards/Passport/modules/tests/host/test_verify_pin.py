@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Host tests: Passport asks for the PIN again before it shows or exports a seed, or shows the backup code.
-Change PIN asks for the current PIN the same way."""
+Change PIN and Security Words ask for the current PIN the same way."""
 
 import asyncio
 import binascii
@@ -78,7 +78,7 @@ def env(monkeypatch):
                 env.texts.setdefault(name, []).append(self.text)
                 scripted = env.answers.get(name)
                 answer = scripted.pop(0) if scripted else True
-                if self.options is not None:
+                if self.options is not None and answer is not None:
                     return next(o['value'] for o in self.options if o['label'] == answer)
                 return answer
         return Page
@@ -132,7 +132,8 @@ def env(monkeypatch):
         'data_codecs': stub_module('data_codecs'),
         'data_codecs.qr_type': stub_module('data_codecs.qr_type',
                                            QRType=types.SimpleNamespace(SEED_QR=1, COMPACT_SEED_QR=2)),
-        'public_constants': stub_module('public_constants', MARGIN_FOR_ADDRESSES=0),
+        'public_constants': stub_module('public_constants', MARGIN_FOR_ADDRESSES=0,
+                                        NUM_DIGITS_FOR_SECURITY_WORDS=4),
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)
@@ -265,6 +266,45 @@ def test_last_attempt_takes_the_login_disabled_path(env):
     assert not flow.done
     assert env.texts['ErrorPage'][0].startswith('This Passport is now permanently disabled.')
     assert env.resets == [True]
+
+
+@pytest.fixture
+def words_flow(env, monkeypatch):
+    env.saved = {}
+    env.common.settings.set = env.saved.__setitem__
+    sys.modules['tasks'].get_security_words_task = 'get_security_words_task'
+    sys.modules['utils'].recolor = lambda color, text: text
+    monkeypatch.setitem(sys.modules, 'styles', stub_module('styles'))
+    monkeypatch.setitem(sys.modules, 'styles.colors', stub_module('styles.colors', HIGHLIGHT_TEXT_HEX=''))
+    env.flows.VerifyPINFlow = env.load('flows/verify_pin_flow.py', 'VerifyPINFlow')
+    # Backing out of the PIN, or finishing, returns to the choice, and leaving that ends the flow.
+    env.answers['ChooserPage'] = ['Show at Login', None]
+    return env.load('flows/show_security_words_setting_flow.py', 'ShowSecurityWordsSettingFlow')()
+
+
+def test_security_words_need_the_whole_pin(env, words_flow):
+    # The first four digits are right, but the PIN isn't.
+    env.answers['PINEntryPage'] = [('123499', True), ('123456', True)]
+    env.spinner_results = [(False, 20, RuntimeError()), (True, SESSION_ATTEMPTS, None), (['one', 'two'], None)]
+
+    assert asyncio.run(words_flow.run()) is True
+    assert env.log == ['ChooserPage', 'PINEntryPage', 'ErrorPage', 'PINEntryPage', 'InfoPage', 'ChooserPage']
+    assert env.texts['ErrorPage'] == ['Wrong PIN!\n\nYou have 20 attempts left.']
+    assert env.spinner_calls == [('Validating PIN', 'verify_pin_task', ['123499']),
+                                 ('Validating PIN', 'verify_pin_task', ['123456']),
+                                 ('Getting Security Words', 'get_security_words_task', ['1234'])]
+    assert env.texts['InfoPage'] == ['Remember these security words:\n\none two']
+    assert env.saved == {'security_words': True}
+
+
+def test_security_words_stay_off_without_the_pin(env, words_flow):
+    env.answers['PINEntryPage'] = [('123499', True)]
+    env.answers['ErrorPage'] = [False]
+    env.spinner_results = [(False, 20, RuntimeError())]
+
+    assert asyncio.run(words_flow.run()) is True
+    assert env.log == ['ChooserPage', 'PINEntryPage', 'ErrorPage', 'ChooserPage']
+    assert env.saved == {}
 
 
 PIN = b'123456'
