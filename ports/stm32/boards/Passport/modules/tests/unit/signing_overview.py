@@ -233,6 +233,11 @@ class Chain:
         return hexlify(script).decode()
 
 
+class SatsChain(Chain):
+    def render_value(self, value):
+        return str(value), self.ctype_sats
+
+
 class UI:
     def set_left_micron(self, micron):
         pass
@@ -293,7 +298,7 @@ def test_page():
     from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT
     from display import Display
     from pages import signing_overview_page
-    from signing_overview_chart import RECT, STRIP_HEIGHT, Chart
+    from signing_overview_chart import ARROW, ICON, RECT, STRIP_HEIGHT, Chart
     from styles.colors import FLOW_TOTAL_HEX, WHITE_HEX
     from views import Card
 
@@ -313,24 +318,30 @@ def test_page():
     policy = recovery_policy()
     unverified = Transaction([Input(5, keys=0, proven=False)], sends(1), [('Unverified Fee', 'message')])
     unverified.fee_is_verified = False
+    in_sats = Transaction([Input(5 * 10 ** 6)], [(32 * 10 ** 5, P2WPKH, False), (1798240, P2WPKH, True)], fee=1760)
     # (transaction, all of its texts, in order, or some; its warnings; whether it scrolls)
     for transaction, shown, footer, scrolls in (
             (Transaction([Input(5 * 10 ** 6)], [(32 * 10 ** 5, P2WPKH, False), (1798240, P2WPKH, True)], fee=1760),
-             ['Primary', '1 coin', '0.05000000 BTC', 'Output 1', '0.03200000', 'Change', '0.01798240', 'Fee',
-              '0.00001760'], None, False),
-            # Every amount in full, even the largest.
+             ['Primary', '1 coin', '0.05000000 BTC', 'Output 1', '0.03200000 BTC', 'Change', '0.01798240 BTC', 'Fee',
+              '0.00001760 BTC'], None, False),
+            (in_sats, ['5000000', '3200000', '1798240', '1760'], None, False),
+            # Every amount in full, even the largest, which leave no room for the unit.
             (Transaction([Input(big + 1), Input(big, account=1)], sends(5, (big,)), warnings, fee=big + 1),
              ['Primary', '1 coin', '20999999.97690001', 'Savings', '1 coin', '20999999.97690000', '2 sources',
               '2 coins', '41999999.95380001', 'Change', '20999999.97690000', 'Fee', '20999999.97690001', '5 outputs',
-              '0.00000015', 'Output 1', '0.00000001', 'Output 2', '0.00000002', 'Output 3', '0.00000003', 'Output 4',
-              '0.00000004', 'Output 5', '0.00000005'], '2 warnings follow', True),
+              '0.00000015', 'Outputs', 'Output 1', '0.00000001', 'Output 2', '0.00000002', 'Output 3', '0.00000003',
+              'Output 4', '0.00000004', 'Output 5', '0.00000005'], '2 warnings follow', True),
             # The footer that isn't a warning, where there's room for it.
             (Transaction([Input(3 * 10 ** 6, keys=0)], sends(1)),
              ['Other wallets', '0.03000000 BTC'] + (['No change output'] if passport.IS_COLOR else []), None, False),
             (Transaction([Input(10 ** 6) for _ in range(212)], sends(0, (5, 6)), self_send=True),
              ['212 coins', 'Self-Send 1', 'Self-Send 2'], None, False),
-            (unverified, ['Unverified', 'Output 1', '0.00000001', 'Fee', 'Unverified'], '1 warning follows', False),
-            (Transaction([Input(10 ** 9)], sends(150)), ['150 outputs', 'Output 29', '+121 more', '0.00010890'], None,
+            (unverified, ['Unverified', 'Output 1', '0.00000001 BTC', 'Fee', 'Unverified'], '1 warning follows',
+             False),
+            (Transaction([Input(10 ** 9)], sends(150)), ['150 outputs', '0.00011325 BTC', 'Outputs', 'Output 29',
+                                                         '+121 more', '0.00010890 BTC'], None, True),
+            # Much change: that's what is listed.
+            (Transaction([Input(10 ** 6)], sends(1, (5, 6))), ['2 x Change', 'Change', 'Change 1', 'Change 2'], None,
              True),
             # The heading says whether one path or several are possible.
             (policy_transaction(policy, (0xfffffffd,)), ['Recovery', 'Signing path', 'Spend now (1-of-1)'], None,
@@ -343,7 +354,8 @@ def test_page():
         card.set_size(Display.WIDTH - (CARD_PAD_LEFT + CARD_PAD_RIGHT),
                       Display.HEIGHT - (CARD_PAD_BOTTOM + STATUSBAR_HEIGHT))
         card.mount(lv.scr_act())
-        page = signing_overview_page.SigningOverviewPage(overview, Chain())
+        chain = SatsChain() if transaction is in_sats else Chain()
+        page = signing_overview_page.SigningOverviewPage(overview, chain)
         group = lv.group_create()
         try:
             card.set_page(page)
@@ -356,6 +368,12 @@ def test_page():
             found = check_texts(flow)
             assert [text for text in found if text in shown] == shown, (shown, found)
             assert ('Signing path' in shown) == ('Signing path' in found), found
+            first = [shape for _, _, shapes in flow.bands if isinstance(shapes, list) for shape in shapes]
+            # Every row of the first screen has an arrow, also the one that sums the rows below.
+            assert sum(shape[0] == ARROW for shape in first) == len(overview.rows()[0])
+            # In sats, each amount has the icon, as on the review pages.
+            icons = [shape for shape in first if shape[0] == ICON and shape[3] == 'ICON_SATS']
+            assert len(icons) == (len(shown) if transaction is in_sats else 0), icons
 
             # It fills the page, down to the warnings, which stay on screen.
             root = page.container.lvgl_root

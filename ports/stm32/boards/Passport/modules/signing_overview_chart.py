@@ -4,9 +4,10 @@
 # signing_overview_chart.py - Lays out the Signing Overview: coins flow into one line
 # with the total in it, and the outputs branch off that line.
 #
-# With more rows than fit, the first screen sums them: each source is above it and each
-# output below it. Everything is placed once, but the shapes of the outputs below are only
-# made when they're drawn: all of them at once take more memory than mono has to spare.
+# With more rows than fit, the first screen sums them: each source is above it, and below
+# it is a line of its own that each output branches off. Everything is placed once, but the
+# shapes of the outputs below are only made when they're drawn: all of them at once take
+# more memory than mono has to spare.
 
 import passport
 from micropython import const
@@ -29,6 +30,10 @@ STRAND_WIDTH = const(26)
 STRIP_HEIGHT = const(22)
 # From the right edge to the left of the scrollbar.
 SCROLLBAR_ROOM = const(11)
+# The heading of the outputs below the first screen.
+HEADING_HEIGHT = const(28)
+# The sats icon and the space after it.
+SATS_WIDTH = const(11)
 # The curve of a strand: how far down it is, in 64ths, at each x.
 STRAND = ((0, 0), (5, 4), (9, 15), (13, 32), (17, 49), (21, 60), (STRAND_WIDTH, 64))
 
@@ -38,6 +43,8 @@ LAYOUTS = ((11, 37, False), (9, 35, False), (9, 35, True), (8, 34, False), (8, 3
 SOLID = const(0)
 HOLLOW = const(1)
 DOTS = const(2)
+
+UNVERIFIED = 'Unverified'
 
 
 def mix(a, b, t):
@@ -76,12 +83,15 @@ class Row:
 
 
 class Chart:
-    def __init__(self, overview, render_value, text_width, width, height):
-        # render_value: an amount and its unit. height: what shows at once.
+    def __init__(self, overview, chain, text_width, width, height):
+        # height: what shows at once.
         def render(value):
-            return 'Unverified' if value is None else render_value(value)[0]
+            return UNVERIFIED if value is None else chain.render_value(value)[0]
 
         self.render = render
+        # As on the review pages: an icon before sats, any other unit after the amount.
+        unit = chain.render_value(0)[1]
+        self.unit = '' if unit == chain.ctype_sats else ' ' + unit
         self.text_width = text_width
         self.width = width
         # The colors of the turns, which share them.
@@ -105,9 +115,10 @@ class Chart:
         total = overview.total()
         self.total_color = COPPER_HEX if total is None else FLOW_TOTAL_HEX
         self.add_sources()
-        texts = ('Unverified',) if total is None else (' '.join(render_value(total)), render(total))
-        self.add_total(texts)
+        self.add_total(render(total))
         self.add_outputs()
+        if self.below:
+            self.add_list('Outputs' if not self.below[0][2] else 'Self-Sends' if overview.self_send else 'Change')
         if overview.paths is not None:
             self.add_paths(overview.paths)
         elif not overview.warnings and overview.footer() and self.view - self.height >= 26:
@@ -119,15 +130,24 @@ class Chart:
     # Placing the rows
 
     def place(self, overview):
-        wide = max(self.text_width(source[4]) for source in self.sources)
+        # Every amount has its unit if there's room, or none has: only the total then.
+        if not self.place_rows(overview, True):
+            self.place_rows(overview, False)
+
+    def place_rows(self, overview, units):
+        # Whether they fit.
+        self.units = units
+        wide = max(self.amount_width(source[4], units) for source in self.sources)
         for rows in (self.rows, (Row(row, self.render) for row in self.below)):
             for row in rows:
-                wide = max(wide, self.text_width(row.amount), self.text_width(row.label) + row.icon_width)
+                wide = max(wide, self.amount_width(row.amount, units), self.text_width(row.label) + row.icon_width)
         if self.below:
             # The row that sums them has a chevron after its name.
             wide = max(wide, self.text_width(self.rows[-1].label) + self.rows[-1].icon_width + 20)
+        if units and self.width - wide < 40:
+            return False
         fee = [row for row in self.rows if row.fee][0]
-        one_line = self.text_width('Fee') + 6 + self.text_width(fee.amount) + fee.icon_width
+        one_line = self.text_width('Fee') + 6 + self.amount_width(fee.amount, units) + fee.icon_width
         # The trunk gives way to a wide amount.
         self.trunk, self.gap = (20, 6) if self.width - wide >= 52 else (16, 4)
         # Leaving room for a small turn and an arrow.
@@ -157,8 +177,11 @@ class Chart:
                 row_y.append(y)
                 y += pitch - (LINE_HEIGHT if short and row.fee else 0)
             end = y - pitch + 31
-            if end - self.home <= self.view:
+            if end - self.home <= self.view and (short or not units or overview.paths is None):
                 break
+        else:
+            if units:
+                return False
         self.flat = flat
 
         # What's left over goes between the rows.
@@ -172,10 +195,16 @@ class Chart:
             # Mono's scrollbar never fades: clear of it, unless the amounts are too wide.
             text_x = max(min(text_x, self.trunk + self.gap + 12), text_x - SCROLLBAR_ROOM)
         self.text_x = min(self.trunk + 44, text_x)
-        self.more_y = max(end + 8, self.home + self.view)
+        self.more_y = max(end + 8, self.home + self.view) + HEADING_HEIGHT
         if self.below:
             end = self.more_y + OUTPUT_PITCH * len(self.below) - 1
         self.height = end
+        return True
+
+    def amount_width(self, amount, units):
+        if units and amount != UNVERIFIED:
+            return self.text_width(amount + self.unit) + (0 if self.unit else SATS_WIDTH)
+        return self.text_width(amount)
 
     def coins_text(self, coins):
         return '{} coin{}'.format(coins, '' if coins == 1 else 's')
@@ -208,6 +237,15 @@ class Chart:
 
     def centered(self, x, y, text, color):
         self.text(x - self.text_width(text) // 2, y, text, color)
+
+    def amount(self, x, y, amount, color, units):
+        if units and amount != UNVERIFIED:
+            amount += self.unit
+            if not self.unit:
+                # The icon has 2 empty columns on its left.
+                self.add(y, y + LINE_HEIGHT, ICON, x - 2, y, 'ICON_SATS', color)
+                x += SATS_WIDTH
+        self.text(x, y, amount, color)
 
     def rect(self, x1, y1, x2, y2, color, to=None, down=False):
         if x2 >= x1 and y2 >= y1:
@@ -320,13 +358,13 @@ class Chart:
                 self.text(2, y + 34, coins_text, TEXT_GREY_HEX)
             else:
                 self.text(right - 1 - trunk - 5 - self.text_width(coins_text), y, coins_text, TEXT_GREY_HEX)
-            self.text(2, y + LINE_HEIGHT, amount, COPPER_HEX if unverified else CHARCOAL_HEX)
+            self.amount(2, y + LINE_HEIGHT, amount, COPPER_HEX if unverified else CHARCOAL_HEX, self.units)
 
             middle = y + 27
             outer_i = self.radius + width
             x_turn, y_turn = x2 - outer_i, middle - width // 2 + outer_i
             style = DOTS if unverified and not passport.IS_COLOR else SOLID
-            x = 2 + self.text_width(amount) + self.gap
+            x = 2 + self.amount_width(amount, self.units) + self.gap
             # Clear of the text above.
             x = self.strands(coins, x, middle, width, x_turn - x, 20)
             start = COPPER_HEX if unverified else FLOW_END_HEX
@@ -347,15 +385,16 @@ class Chart:
             self.text(2, self.home + 18, self.summary[1], TEXT_GREY_HEX)
         self.turn(right - outer, stop, outer, trunk, 0, 90, hue(stop), total)
 
-    def add_total(self, texts):
+    def add_total(self, amount):
         # The line across, with the whole transaction in it.
         color, trunk = self.total_color, self.trunk
         outer = self.radius + trunk
         x1, x2, top = 2 + outer, self.width - 2 - outer, self.bend - trunk // 2
         self.rect(x1, top, x2, top + trunk - 1, color)
         self.turn(x1, top + outer, outer, trunk, 180, 90, color, color)
-        text = texts[0] if self.text_width(texts[0]) <= x2 - x1 + 16 else texts[-1]
-        self.centered((x1 + x2) // 2, self.bend - 9, text, WHITE_HEX)
+        # It may run a little into the turns, less so in the narrower line.
+        units = self.amount_width(amount, True) <= x2 - x1 + (24 if trunk == 20 else 16)
+        self.amount((x1 + x2) // 2 - self.amount_width(amount, units) // 2, self.bend - 9, amount, WHITE_HEX, units)
 
     def add_outputs(self):
         # Down the left side. The first one leaves from the line's right edge.
@@ -366,28 +405,31 @@ class Chart:
             self.small_radius, self.tip = 3, self.text_x - 2
         self.remaining = self.trunk
         self.reached = self.bend - self.trunk // 2 + self.radius + self.trunk
+        self.line_color = self.total_color
 
         parts = shares([row.value for row in self.rows], self.trunk)
         for i, (row, part, y) in enumerate(zip(self.rows, parts, self.row_y)):
-            last = i == len(parts) - 1
             self.band()
-            if self.below and last:
-                # What's left of the line is these outputs. It runs on down to them.
-                self.chevron(self.name(row, y) + 7, y + 9)
-                self.amount(row, self.text_x, y + LINE_HEIGHT)
-            else:
-                self.branch(row, y, part, last, self.short and row.fee)
+            after = self.branch(row, y, part, i == len(parts) - 1, self.short and row.fee)
         if self.below:
-            self.parts = shares([row[1] for row in self.below], max(2, parts[-1]))
-            self.start = self.remaining, self.reached
-            for i in range(len(self.below)):
-                y, _, reached = self.before(i)
-                self.bands.append((min(reached, y - 2), y + 2 * LINE_HEIGHT + 3, i))
+            self.chevron(after + 7, y + 9)
+
+    def add_list(self, heading):
+        # The rows that the last one on the first screen sums, off a line of their own.
+        y = self.more_y - HEADING_HEIGHT
+        self.band()
+        self.rect(4, y + 2, self.width - 5, y + 2, LIGHT_GREY_HEX)
+        self.centered(self.width // 2, y + 6, heading, HIGHLIGHT_TEXT_HEX)
+        self.line_color = FLOW_OWN_HEX if self.below[0][2] else FLOW_END_HEX
+        self.parts = shares([row[1] for row in self.below], self.trunk)
+        for i in range(len(self.below)):
+            y, _, reached = self.before(i)
+            self.bands.append((min(reached, y - 2), y + 2 * LINE_HEIGHT + 3, i))
 
     def before(self, i):
         # Where a row below the first screen goes, and what the ones above it left of the line.
         y = self.more_y + OUTPUT_PITCH * i
-        remaining, reached = self.start
+        remaining, reached = self.trunk, self.more_y - 4
         for part in self.parts[:i]:
             remaining -= part
         if i:
@@ -415,9 +457,6 @@ class Chart:
         self.text(x, y, row.label, COPPER_HEX if row.bad else TEXT_GREY_HEX)
         return x + self.text_width(row.label)
 
-    def amount(self, row, x, y):
-        self.text(x, y, row.amount, COPPER_HEX if row.bad else CHARCOAL_HEX)
-
     def line_width(self, part, hollow):
         # Wide enough for a hollow line on mono.
         return max(5 if hollow else 2, round(part))
@@ -427,28 +466,31 @@ class Chart:
         return middle - width // 2 - self.small_radius
 
     def branch(self, row, y, part, last, one_line=False):
-        total = self.total_color
+        # Returns where its name ends.
+        line = self.line_color
         width = self.line_width(part, row.style == HOLLOW)
         middle = y + (8 if one_line else 17)
         x1 = 2 if last else 2 + max(0, round(self.remaining - part))
         outer = self.small_radius + width
         x_turn, y_turn = x1 + outer, self.turn_y(middle, width)
         if y_turn >= self.reached:
-            self.rect(2, self.reached, 1 + max(2, round(self.remaining), x1 - 2 + width), y_turn, total)
+            self.rect(2, self.reached, 1 + max(2, round(self.remaining), x1 - 2 + width), y_turn, line)
         head = max(4, width // 2 + 3)
-        half = mix(total, row.end, 0.5)
+        half = mix(line, row.end, 0.5)
         # From below its end, up to the line down the left side.
-        self.turn(x_turn, y_turn, outer, width, 180, -90, total, half, row.style)
+        self.turn(x_turn, y_turn, outer, width, 180, -90, line, half, row.style)
         self.level(x_turn, self.tip - head, middle, width, half, row.end, row.style)
         self.add(middle - head, middle + head, ARROW, self.tip, middle, head, row.end)
         self.height = max(self.height, middle + head + 1)
         after = self.name(row, y)
+        color = COPPER_HEX if row.bad else CHARCOAL_HEX
         if one_line:
-            self.amount(row, after + 6, y)
+            self.amount(after + 6, y, row.amount, color, self.units)
         else:
-            self.amount(row, self.text_x, y + LINE_HEIGHT)
+            self.amount(self.text_x, y + LINE_HEIGHT, row.amount, color, self.units)
         self.reached = max(self.reached, y_turn)
         self.remaining -= part
+        return after
 
     def add_paths(self, paths):
         y = self.height + 11

@@ -173,7 +173,7 @@ class SigningOverviewPage(LongTextPage):
         width = Display.WIDTH - constants.CARD_PAD_LEFT - constants.CARD_PAD_RIGHT - \
             2 * (constants.CARD_BORDER_WIDTH + border)
         height = constants.CARD_CONTENT_HEIGHT_WITH_HEADER - border
-        chart = Chart(overview, chain.render_value, text_width, width, height)
+        chart = Chart(overview, chain, text_width, width, height)
         self.home = chart.home
         self.container.add_child(Drawing(chart.bands, width, chart.height, chart.listed))
         if chart.strip:
