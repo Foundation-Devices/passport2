@@ -52,6 +52,7 @@ def run(monkeypatch, start, timeout, interactions=(), max_seconds=3600):
     stubs = {
         'common': common,
         'passport': types.SimpleNamespace(IS_SIMULATOR=False),
+        'qalog': types.SimpleNamespace(log=lambda *args: None, flush=lambda: None),
         'uasyncio': types.SimpleNamespace(sleep_ms=sleep_ms),
         'utime': types.SimpleNamespace(ticks_ms=ticks_ms, ticks_diff=ticks_diff),
         'utils': types.SimpleNamespace(get_screen_brightness=None, has_seed=lambda: True),
