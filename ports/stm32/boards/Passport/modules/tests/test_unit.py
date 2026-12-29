@@ -399,6 +399,11 @@ def test_review_page_card_header(test):
     assert test('review_page_card_header.py') == b'OK'
 
 
+@pytest.mark.both_screens
+def test_review_page_too_long(test):
+    assert test('review_page_too_long.py') == b'OK'
+
+
 def test_scroll_arrow(test):
     assert test('scroll_arrow.py') == b'OK'
 
