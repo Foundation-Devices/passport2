@@ -11,6 +11,9 @@ from styles.colors import TEXT_GREY, SCROLLBAR_BG_COLOR, HIGHLIGHT_TEXT
 import microns
 import passport
 
+# Replaces a text that must be read to its end but can't be shown in full.
+TOO_LONG = "This is too long to show in full, so it can't be approved."
+
 
 class LongTextPage(Page):
     def __init__(self,
@@ -40,6 +43,7 @@ class LongTextPage(Page):
         self.top_margin = (top_margin if top_margin is not None else 16)
         self.require_scroll_to_end = require_scroll_to_end
         self.reviewed = not require_scroll_to_end
+        self.refused = False
         self.forward_micron = right_micron
         if require_scroll_to_end:
             self.right_micron = None
@@ -133,13 +137,33 @@ class LongTextPage(Page):
         await super().display(auto_close_timeout)
 
         if self.require_scroll_to_end:
+            self.refuse_cut_off_text()
             # display() sets the card header after attach(), and the header leaves the text less room.
             self.update_review_status()
+
+    def refuse_cut_off_text(self):
+        # LVGL makes a label at most LV_COORD_MAX (8191 px) tall and draws nothing below
+        # that, so the end of a longer text can never be read. Near 32767 px the height
+        # it measures wraps around, and the label can get no height at all.
+        import common
+
+        self.container.lvgl_root.update_layout()
+        labels = [child for child in self.container.children or () if isinstance(child, Label)]
+        if all(0 < label.lvgl_root.get_self_height() <= label.lvgl_root.get_content_height() for label in labels):
+            return
+        self.refused = True
+        self.reviewed = False
+        self.right_micron = None
+        common.ui.set_right_micron(None)
+        for child in self.container.children:
+            child.add_flag(lv.obj.FLAG.HIDDEN)
+        labels[0].set_text(TOO_LONG)
+        labels[0].clear_flag(lv.obj.FLAG.HIDDEN)
 
     def update_review_status(self, event=None):
         import common
 
-        if self.reviewed:
+        if self.reviewed or self.refused:
             return
         self.container.lvgl_root.update_layout()
         if self.container.lvgl_root.get_scroll_bottom() <= 0:
