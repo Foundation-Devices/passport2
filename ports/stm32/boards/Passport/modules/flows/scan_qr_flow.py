@@ -134,11 +134,12 @@ Check for updates to Passport and your software wallet.""").show()
             self.set_result(None)
             return
 
-        if self.data is None:
+        if not self.data:
             await ErrorPage(text=self.empty_message or
                             'Scan failed.\n'
                             'No data found in this QR code. Expected '
                             '{}.'.format(self.data_description)).show()
             self.set_result(None)
+            return
 
         self.set_result(self.data)
