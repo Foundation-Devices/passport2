@@ -11,6 +11,9 @@ from styles.colors import TEXT_GREY, SCROLLBAR_BG_COLOR, HIGHLIGHT_TEXT
 import microns
 import passport
 
+# The error shown instead of a text that must be read to its end but can't be shown in full.
+TOO_LONG = "This is too long to show in full, so it can't be approved."
+
 
 class LongTextPage(Page):
     def __init__(self,
@@ -133,8 +136,23 @@ class LongTextPage(Page):
         await super().display(auto_close_timeout)
 
         if self.require_scroll_to_end:
+            if self.is_cut_off():
+                from pages import ErrorPage
+
+                # Takes this page's place, with no way but back, which is this page's result too.
+                await ErrorPage(TOO_LONG, left_micron=microns.Back, right_micron=None).show()
+                self.set_result(False)
+                return
             # display() sets the card header after attach(), and the header leaves the text less room.
             self.update_review_status()
+
+    def is_cut_off(self):
+        # LVGL makes a label at most LV_COORD_MAX (8191 px) tall and draws nothing below
+        # that, so the end of a longer text can never be read. Near 32767 px the height
+        # it measures wraps around, and the label can get no height at all.
+        self.container.lvgl_root.update_layout()
+        return not all(0 < child.lvgl_root.get_self_height() <= child.lvgl_root.get_content_height()
+                       for child in self.container.children or () if isinstance(child, Label))
 
     def update_review_status(self, event=None):
         import common
