@@ -234,7 +234,14 @@ class SignPsbtCommonFlow(Flow):
         for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
-            yield self.render_output(title, output)
+            long_text = len(output.scriptPubKey) > 1000
+            if long_text:
+                import qalog
+                qalog.log_heap('before the text of {} bytes'.format(len(output.scriptPubKey)))
+            page = self.render_output(title, output)
+            if long_text:
+                qalog.log_heap('after the text')
+            yield page
 
         if not self.psbt.self_send:
             if not any(output.is_change for output in self.psbt.outputs):
