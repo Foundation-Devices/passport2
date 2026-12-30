@@ -84,6 +84,8 @@ class SaveToMicroSDFlow(Flow):
                                                show_progress=self.show_progress)
                     if error is Error.MICROSD_CARD_MISSING:
                         raise CardMissingError()
+                    elif error is Error.OUT_OF_MEMORY_ERROR:
+                        raise MemoryError('out of memory')
                     elif error is Error.FILE_WRITE_ERROR:
                         raise Exception("write task failed")
                     written = True
@@ -96,10 +98,14 @@ class SaveToMicroSDFlow(Flow):
             except Exception as e:
                 if self.failure_text:
                     import microns
+                    from psbt_display import TOO_LARGE
                     from utils import with_technical_details
 
+                    # Only transactions have a failure_text, and it asks to check the card,
+                    # but the card is fine when memory ran out.
+                    failure_text = TOO_LARGE if isinstance(e, MemoryError) else self.failure_text
                     # It has a details page, so it waits for the user.
-                    text = with_technical_details(self.failure_text, '{}\n{}'.format(e, self.filename))
+                    text = with_technical_details(failure_text, '{}\n{}'.format(e, self.filename))
                     await ErrorPage(text=text, right_micron=microns.Checkmark).show()
                 else:
                     await ErrorPage(text='Failed to write file: {}'.format(e),

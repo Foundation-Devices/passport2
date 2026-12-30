@@ -27,6 +27,8 @@ class SpendPlan(_Plan):
                  'owned_key_paths', 'expected_pubkeys',
                  'sighash_type', 'script_pubkey', 'witness_script',
                  'timelocks', '_locked')
+    # As TaprootSpendPlan's: a P2WSH signature isn't for any leaf.
+    leaves = ()
 
     def __init__(self, policy_id, input_index, branch, address_index,
                  script_context, owned_key_path, expected_pubkey,

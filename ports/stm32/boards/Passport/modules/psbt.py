@@ -298,6 +298,9 @@ class _Sequences:
     def __init__(self, psbt):
         self.psbt = psbt
 
+    def __len__(self):
+        return self.psbt.num_inputs
+
     def __iter__(self):
         for _, txi in self.psbt.input_iter():
             progress.step()
@@ -1123,7 +1126,12 @@ class _InputTable:
         for off in range(0, count * _REC_SIZE, _REC_SIZE):
             self.records[off:off + _REC_SIZE] = _EMPTY_REC
         self.other_keys = {}
-        self.plans = {}
+        # Two bytes per input: 0, or for an input of the active wallet policy, 1 + the
+        # position in policy_leaves of where Passport signs. The spend plans themselves
+        # aren't kept: their small objects, left between the garbage of each input's
+        # check, break up the heap until the screen can't be drawn.
+        self.policy_refs = bytearray(count * 2)
+        self.policy_leaves = []
         self.sigs = _SigStore()
         # Set once psbtObject.validate() has seen every input.
         self.validated = False
@@ -1227,6 +1235,16 @@ class _InputTable:
         buf[off + _REC_FLAGS] = flags
         pack_into('<H', buf, off + _REC_KEYS, bits)
 
+    def get_policy_leaves(self, idx):
+        ref = _get_uint(self.policy_refs, idx * 2, 2)
+        return self.policy_leaves[ref - 1] if ref else None
+
+    def set_policy_leaves(self, idx, leaves):
+        # Most inputs of a transaction sign in the same leaves, kept once.
+        if leaves not in self.policy_leaves:
+            self.policy_leaves.append(leaves)
+        _set_uint(self.policy_refs, idx * 2, 2, 1 + self.policy_leaves.index(leaves))
+
     def get_sig(self, idx):
         buf, off = self._rec(idx)
         ref = _get_uint(buf, off + _REC_SIG, 3)
@@ -1317,12 +1335,14 @@ class psbtInputProxy(psbtProxy):
         self._tbl.set_key(self._idx, value, self)
 
     @property
-    def policy_spend_plan(self):
-        return self._tbl.plans.get(self._idx)
+    def policy_leaves(self):
+        # Where Passport signs in an input of the active wallet policy, as its spend
+        # plan's leaves, or None if the input isn't one or needs only other signers.
+        return self._tbl.get_policy_leaves(self._idx)
 
-    @policy_spend_plan.setter
-    def policy_spend_plan(self, plan):
-        self._tbl.plans[self._idx] = plan
+    @policy_leaves.setter
+    def policy_leaves(self, leaves):
+        self._tbl.set_policy_leaves(self._idx, leaves)
 
     @property
     def added_sig(self):
@@ -1598,10 +1618,34 @@ class psbtInputProxy(psbtProxy):
 
         return addr_type, addr, addr_is_segwit, redeem_script, script_sig, script_code, flags
 
-    def _match_policy(self, my_idx, my_xfp, psbt, context, make_plan):
+    def _make_plan(self, policy, my_idx, my_xfp, script_pubkey):
+        # What Passport signs for this input as one of the policy's, or None if only
+        # other signers are needed. Raises unless the input is exactly the policy's.
+        import chains
+        if policy.context == 'wsh':
+            return policy.make_spend_plan(
+                my_idx, self.subpaths, script_pubkey, self.get(self.witness_script),
+                chains.current_chain(), my_xfp, self.sighash)
+        leaf_scripts = {bytes(block): self.get(ref) for block, ref in self.tap_leaf_scripts.items()}
+        internal_key = self.get(self.tap_internal_key) if self.tap_internal_key else None
+        merkle_root = self.get(self.tap_merkle_root) if self.tap_merkle_root else None
+        # The plan leaves out the script path signatures given already. With a key path
+        # one, the input is fully signed and never gets here.
+        return policy.make_taproot_spend_plan(
+            my_idx, self.tap_subpaths, leaf_scripts, internal_key, merkle_root, script_pubkey,
+            chains.current_chain(), my_xfp, self.sighash, self.tap_script_sigs)
+
+    def checked_plan(self, psbt, my_idx, script_pubkey):
+        # The spend plan of a policy input for the signer, made again from the bytes that
+        # were validated, as signing_scripts() does. It must sign where the review showed.
+        plan = self._make_plan(psbt.active_policy, my_idx, psbt.my_xfp, script_pubkey)
+        if plan is None or plan.leaves != self.policy_leaves:
+            raise AssertionError('Input #%d changed after it was checked' % my_idx)
+        return plan
+
+    def _match_policy(self, my_idx, my_xfp, psbt, context, script_pubkey):
         # Whether this input belongs to exactly one registered policy of this script
-        # type, which becomes the active one, and the plan make_plan() returns for
-        # it. A policy matches only if make_plan() doesn't raise.
+        # type, which becomes the active one, and its spend plan.
         from common import settings
         if not settings.get('wallet_policies', []):
             return False, None
@@ -1614,7 +1658,7 @@ class psbtInputProxy(psbtProxy):
             if policy.context != context:
                 continue
             try:
-                matches.append((policy, make_plan(policy)))
+                matches.append((policy, self._make_plan(policy, my_idx, my_xfp, script_pubkey)))
             except MemoryError:
                 raise
             except Exception:
@@ -1780,19 +1824,9 @@ class psbtInputProxy(psbtProxy):
                 # Only an exact match of its BIP371 fields belongs to a policy. A
                 # policy's input that needs only other signers has no plan, and is
                 # left to them.
-                import chains
-                leaf_scripts = {bytes(block): self.get(ref) for block, ref in self.tap_leaf_scripts.items()}
-                internal_key = self.get(self.tap_internal_key) if self.tap_internal_key else None
-                merkle_root = self.get(self.tap_merkle_root) if self.tap_merkle_root else None
-                # The plan leaves out the script path signatures given already. With
-                # a key path one, the input is fully signed and never gets here.
-                matched_policy, plan = self._match_policy(
-                    my_idx, my_xfp, psbt, 'tr', lambda policy: policy.make_taproot_spend_plan(
-                        my_idx, self.tap_subpaths, leaf_scripts, internal_key, merkle_root,
-                        utxo.scriptPubKey, chains.current_chain(), my_xfp, self.sighash,
-                        self.tap_script_sigs))
+                matched_policy, plan = self._match_policy(my_idx, my_xfp, psbt, 'tr', utxo.scriptPubKey)
                 if plan is not None:
-                    self.policy_spend_plan = plan
+                    self.policy_leaves = plan.leaves
                     which_key = set(xonly for _, xonly, _ in plan.targets)
                 elif script_path and not matched_policy and self.num_our_keys:
                     raise FatalPSBTIssue(
@@ -1800,15 +1834,10 @@ class psbtInputProxy(psbtProxy):
 
         if addr_is_segwit and self.witness_script and self.is_multisig and which_key:
             # Native P2WSH registered policies are matched before the legacy
-            # CHECKMULTISIG disassembler.  Only an immutable SpendPlan crosses
-            # from policy parsing into the signing task.
-            import chains
-            matched_policy, plan = self._match_policy(
-                my_idx, my_xfp, psbt, 'wsh', lambda policy: policy.make_spend_plan(
-                    my_idx, self.subpaths, utxo.scriptPubKey, redeem_script,
-                    chains.current_chain(), my_xfp, self.sighash))
+            # CHECKMULTISIG disassembler.
+            matched_policy, plan = self._match_policy(my_idx, my_xfp, psbt, 'wsh', utxo.scriptPubKey)
             if matched_policy:
-                self.policy_spend_plan = plan
+                self.policy_leaves = plan.leaves
                 unsigned_keys = set(plan.expected_pubkeys) - set(self.part_sig)
                 which_key = unsigned_keys or None
             else:
@@ -1873,8 +1902,7 @@ class psbtInputProxy(psbtProxy):
 
         node = None
         try:
-            plan = self.policy_spend_plan
-            taproot_policy = plan is not None and plan.script_context == 'p2tr'
+            taproot_policy = self.policy_leaves is not None and self.is_taproot
             if self.is_multisig or taproot_policy:
                 # The fingerprint is only a hint. Derive each candidate to prove
                 # that Passport owns one of the public keys required by the script.
@@ -2245,11 +2273,12 @@ class psbtObject(psbtProxy):
         from sffile import SFFile
         if isinstance(self.inputs, _InputTable) and isinstance(self.fd, SFFile):
             # A Taproot policy input can need a signature for its key path and for
-            # each leaf: count what its plan needs beyond the usual entry.
+            # each leaf: count what it needs beyond the usual entry.
             extra = 0
-            for plan in self.inputs.plans.values():
-                if getattr(plan, 'script_context', None) == 'p2tr':
-                    extra += 2 + sum(68 + (64 if leaf else 0) for _, _, leaf in plan.targets)
+            for idx in range(self.num_inputs):
+                leaves = self.inputs.get_policy_leaves(idx)
+                if leaves:
+                    extra += 2 + sum(68 if leaf is None else 132 for leaf in leaves)
             sigs = _FlashSigStore(self.num_inputs, extra)
             await sigs.erase()
             self.inputs.sigs = sigs
@@ -2700,7 +2729,7 @@ class psbtObject(psbtProxy):
                 self.signs_any = True
             if inp.required_key and not inp.tap_subpaths:
                 signs_one_amount = True
-            if inp.required_key and inp.policy_spend_plan is None and not inp.is_multisig:
+            if inp.required_key and inp.policy_leaves is None and not inp.is_multisig:
                 signs_single_key = True
 
             if inp.witness_utxo and not inp.utxo:
