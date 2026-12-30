@@ -129,6 +129,7 @@ STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_passport_qrcode_buffer_obj,
                                sizeof(mod_passport_mem_qrcode_buffer));
 
 /// qrcode_modules_buffer: bytearray
+///     The QR code on screen, then the scratch space it was made in.
 STATIC MP_SRAM4 uint8_t mod_passport_mem_qrcode_modules_buffer[LV_QRCODE_MODULES_BUF_SIZE(PASSPORT_MAX_QR_VERSION)];
 STATIC MP_OBJ_BYTEARRAY_BY_REF(mod_passport_mem_qrcode_modules_buffer_obj,
                                mod_passport_mem_qrcode_modules_buffer,
