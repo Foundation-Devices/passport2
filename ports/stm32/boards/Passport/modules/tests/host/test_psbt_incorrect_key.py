@@ -298,4 +298,4 @@ def show_error(monkeypatch):
 def test_incorrect_active_key_advice_fits_the_active_seed(show_error, temporary, main, passphrase, advice):
     shown = show_error(temporary=temporary, main=main, passphrase=passphrase)
     # The advice first, so that it shows without scrolling.
-    assert shown == [(advice + '\n\n' + SENTENCE, {'title': 'Incorrect Active Key'})]
+    assert shown == [(advice + '\n\n' + SENTENCE, {'title': 'Wrong Active Key'})]
