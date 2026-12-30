@@ -4,8 +4,10 @@
 # signing_overview.py - A transaction on one page: where its coins come from and go
 
 OTHER_WALLETS = 'Other wallets'
-# Rows shown one by one. Past this, the first ones, then the rest summed in one row.
-MAX_ROWS = 3
+# Rows listed one by one. Past this, the first ones, then the rest summed in one row.
+MAX_ROWS = 30
+# With more rows than this, the first screen sums them instead.
+FIRST_SCREEN_ROWS = 3
 
 
 class Rows:
@@ -14,11 +16,15 @@ class Rows:
         self.own = own
         self.rows = []
         self.count = 0
+        self.total = 0
+        self.warn = False
         self.rest = 0
         self.rest_warn = False
 
     def add(self, label, value, warn):
         self.count += 1
+        self.total += value
+        self.warn = self.warn or warn
         if self.count >= MAX_ROWS:
             self.rest += value
             self.rest_warn = self.rest_warn or warn
@@ -30,6 +36,11 @@ class Rows:
             return self.rows
         return self.rows[:MAX_ROWS - 1] + [
             ('+{} more'.format(self.count - MAX_ROWS + 1), self.rest, self.own, self.rest_warn)]
+
+    def summed(self, name):
+        if self.count == 1:
+            return self.rows[0]
+        return name.format(self.count), self.total, self.own, self.warn
 
 
 def source_name(psbt, inp):
@@ -115,18 +126,31 @@ class Overview:
         self.warnings = len(psbt.warnings)
         self.self_send = psbt.self_send
 
+    def total(self):
+        # What the transaction spends, None if unverified.
+        if any(unverified for _, _, _, unverified in self.sources):
+            return None
+        return sum(total for _, _, total, _ in self.sources)
+
     def rows(self):
-        # (label, value or None if unverified, whether it's ours, whether it has a warning)
-        return self.sends.shown() + self.own.shown() + [('Fee', self.fee, False, self.fee_warn)]
+        # The rows of the first screen, and the ones its last row sums, if any. Each is
+        # (label, value or None if unverified, whether it's ours, whether it has a warning).
+        fee = ('Fee', self.fee, False, self.fee_warn)
+        rows = self.sends.shown() + self.own.shown() + [fee]
+        if len(rows) <= FIRST_SCREEN_ROWS:
+            return rows, []
+        sends = self.sends.summed('{} outputs') if self.sends.count else None
+        own = self.own.summed('{} Self-Sends' if self.self_send else '{} x Change') if self.own.count else None
+        # The outputs last, unless only the change is several.
+        if sends and (self.sends.count > 1 or self.own.count < 2):
+            return ([own] if own else []) + [fee, sends], self.sends.shown()
+        return ([sends] if sends else []) + [fee, own], self.own.shown()
 
     def footer(self):
+        # Warnings always show. The others only if the page has room for them.
         if self.warnings:
             return '{} warning{} follow{}'.format(
                 self.warnings, 's' if self.warnings > 1 else '', '' if self.warnings > 1 else 's')
         if self.self_send:
             return 'Sending to yourself'
-        if not self.own.count:
-            return 'No change output'
-        if self.sends.count > MAX_ROWS:
-            return 'All {} outputs follow'.format(self.sends.count)
-        return 'Full details follow'
+        return None if self.own.count else 'No change output'
