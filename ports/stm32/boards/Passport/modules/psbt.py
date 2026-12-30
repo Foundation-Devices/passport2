@@ -64,6 +64,13 @@ def purpose_mismatch_allowed(purpose):
 # network. BIP45 and custom paths have no coin type, so nothing in them names a network.
 _COIN_TYPE_PURPOSES = (44, 48, 49, 84, 86, 87)
 
+# A single key's change address: purpose'/coin type'/account'/branch/index.
+_SINGLE_SIG_LEVELS = const(5)
+
+# How far apart the inputs' address indexes can be and still all count as this wallet's
+# usual ones, for the limit on its change.
+_MAX_INDEX_SPREAD = const(1000)
+
 
 def on_other_chain(path):
     # Whether a derivation [xfp, purpose, coin type, ...] is for another network than
@@ -2513,7 +2520,7 @@ class psbtObject(psbtProxy):
         # - MAX_PATH_DEPTH already enforced before this point
         #
         # Change is compared with our input paths of its own length, so keep the first
-        # path and the largest last index of each length instead of every input's path.
+        # path and the range of last indexes of each length instead of every input's path.
         inputs_by_len = {}
         # Change at a length no input has is compared with the first path that has a prefix.
         first_len = None
@@ -2539,9 +2546,10 @@ class psbtObject(psbtProxy):
                     last = path[-1] & 0x7fffffff if path else 0
                     known = inputs_by_len.get(len(path))
                     if known is None:
-                        inputs_by_len[len(path)] = [path, last]
+                        inputs_by_len[len(path)] = [path, last, last]
                     else:
-                        known[1] = max(known[1], last)
+                        known[1] = min(known[1], last)
+                        known[2] = max(known[2], last)
                     if first_len is None and len(path) > 2:
                         first_len = len(path)
 
@@ -2575,7 +2583,7 @@ class psbtObject(psbtProxy):
                     continue          # possible in p2sh case
 
                 path = path[1:]
-                first_path, last_max = inputs_by_len.get(len(path), inputs_by_len[first_len])
+                first_path, last_min, last_max = inputs_by_len.get(len(path), inputs_by_len[first_len])
                 if len(first_path) <= 2:
                     continue          # too short to have a prefix
 
@@ -2586,9 +2594,15 @@ class psbtObject(psbtProxy):
                 # accounts of the same account index, the purpose (index 0)
                 # can mismatch and still be part of the same super-account.
                 path_len = len(first_path)
+                if out.change_key is not None and len(path) != _SINGLE_SIG_LEVELS:
+                    # Anyone with the account's xpub can fund an address of ours at any
+                    # depth, so an input at this depth doesn't make change there normal.
+                    path_len = _SINGLE_SIG_LEVELS
                 full_path_prefix = first_path[0:-2]
                 partial_path_prefix = first_path[1:-2]
-                idx_max = last_max + 200
+                # They can fund any index too, so one input far past the others doesn't
+                # raise the limit to its own.
+                idx_max = min(last_max, last_min + _MAX_INDEX_SPREAD) + 200
                 hard_pattern = hard_bits(first_path)
 
                 partial_path_mismatch = partial_path_prefix != path[1:-2]
