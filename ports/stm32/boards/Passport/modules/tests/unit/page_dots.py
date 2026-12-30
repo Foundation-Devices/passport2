@@ -51,6 +51,17 @@ class MonoIcon(Icon):
         super().__init__(lv.ICON_PAGE_DOT if icon == 'ICON_PAGE_INDICATOR' else icon, **kwargs)
 
 
+def check_fits(bar):
+    # The row stays between the microns, and inside its container.
+    bar.lvgl_root.update_layout()
+    left, right, area, first, last = [lv.area_t() for _ in range(5)]
+    for view, coords in ((bar.left_micron, left), (bar.right_micron, right), (bar.page_dots_container, area),
+                         (bar.page_dots_container.children[0], first), (bar.page_dots_container.children[-1], last)):
+        view.lvgl_root.get_coords(coords)
+    assert left.x2 < first.x1 and last.x2 < right.x1, (left.x2, first.x1, last.x2, right.x1)
+    assert area.x1 <= first.x1 and last.x2 <= area.x2, (area.x1, first.x1, last.x2, area.x2)
+
+
 def check_windows(bar):
     # Settings, 20 accounts, 4 extensions and More.
     bar.set_cards(cards(26), active_idx=0, force_show=True)
@@ -66,19 +77,18 @@ def check_windows(bar):
     check(bar, 21, '< o* o o o +')
     check(bar, 20, '< o o o o o o o o o o* >')
 
-    # The widest row still fits between the microns.
+    # The widest row still fits.
     check(bar, 11, '< o* o o o o o o o o o >')
-    bar.lvgl_root.update_layout()
-    area, first, last = lv.area_t(), lv.area_t(), lv.area_t()
-    bar.page_dots_container.lvgl_root.get_coords(area)
-    bar.page_dots_container.children[0].lvgl_root.get_coords(first)
-    bar.page_dots_container.children[-1].lvgl_root.get_coords(last)
-    assert area.x1 <= first.x1 and last.x2 <= area.x2, (area.x1, first.x1, last.x2, area.x2)
+    check_fits(bar)
 
     # Up to 12 cards, every card shows.
     bar.set_cards(cards(12), active_idx=5, force_show=True)
     assert row(bar) == '= o o o o o* o o o o o +'
     check(bar, 11, '= o o o o o o o o o o +*')
+    check_fits(bar)
+    for count in (10, 11):
+        bar.set_cards(cards(count), active_idx=1, force_show=True)
+        check_fits(bar)
 
     # One past that, the 12th and 13th cards make a window of their own.
     bar.set_cards(cards(13), active_idx=11, force_show=True)
@@ -92,8 +102,10 @@ def check_windows(bar):
 def test_page_dots():
     Display()
     bar = MicronBar(card_descs=[])
-    bar.set_size(240, 36)
+    bar.set_size(lv.scr_act().get_width(), 36)
     bar.mount(lv.scr_act())
+    bar.set_left_micron(microns.Shutdown)
+    bar.set_right_micron(microns.Checkmark)
     original_color, original_icon = passport.IS_COLOR, micron_bar_module.Icon
     try:
         check_windows(bar)
