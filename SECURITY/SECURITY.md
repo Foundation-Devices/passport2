@@ -325,7 +325,7 @@ Passport allows a user to install a custom public key, against which firmware si
 This works as described below:
 
 * The user must be logged in, proving knowledge of the PIN, before this option is available
-* The public key can be loaded from a file on the microSD card and then saved into the Secure Element (see Settings > Advanced > Developer Pubkey)
+* The public key can be loaded from a file on the microSD card and then saved into the Secure Element (see Settings > Advanced > Developer PubKey)
 * When logged in with the PIN, a user may start a firmware update
 * As with a normal firmware update, the signed firmware file will be copied into external SPI flash and then Passport will reboot
 * The bootloader will validate the signature(s) on the firmware

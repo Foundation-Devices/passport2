@@ -30,7 +30,7 @@ class NewDerivedKeyFlow(Flow):
 
         if len(xfp_keys) == 0:
             text = 'There is space for {} keys per wallet, \
-and keys can not be deleted. Create keys wisely.'.format(MAX_DERIVED_KEYS)
+and keys cannot be deleted. Create keys wisely.'.format(MAX_DERIVED_KEYS)
             result = await InfoPage(text, left_micron=microns.Back).show()
 
             if not result:

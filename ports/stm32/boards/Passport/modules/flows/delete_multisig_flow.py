@@ -27,7 +27,7 @@ class DeleteMultisigFlow(Flow):
     async def confirm_delete(self):
         from pages import QuestionPage
         from utils import escape_text
-        result = await QuestionPage(text='Are you sure you to delete want this multisig config?\n\n{}'.format(
+        result = await QuestionPage(text='Are you sure you want to delete this multisig config?\n\n{}'.format(
             escape_text(self.ms.name))).show()
         if result:
             self.goto(self.do_delete)

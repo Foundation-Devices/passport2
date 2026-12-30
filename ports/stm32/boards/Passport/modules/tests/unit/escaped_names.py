@@ -66,7 +66,7 @@ async def run_tests():
     assert drawn(texts.pop(), 'Delete wallet policy?\n\nVault #2\n\nPassport will not sign it until reimported.')
 
     await DeleteMultisigFlow.confirm_delete(Flow())
-    assert drawn(texts.pop(), 'Are you sure you to delete want this multisig config?\n\nVault #2')
+    assert drawn(texts.pop(), 'Are you sure you want to delete this multisig config?\n\nVault #2')
 
     await delete_account_module.DeleteAccountFlow.confirm_delete(Flow())
     assert drawn(texts.pop(), 'Delete this account?\n\nSavings #2\n(#3)')

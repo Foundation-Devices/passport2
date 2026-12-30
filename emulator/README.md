@@ -53,7 +53,7 @@ Passport its seed, for the same Passport each time; else the seed comes from the
 A different firmware file given later is installed in place of the one in the flash.
 
 `--user-pubkey FILE` gives a new Passport a developer's public key (the 88-byte `-pub.bin`
-file that Settings > Advanced > Developer Pubkey > Install PubKey takes, `beta-pub.bin` of a
+file that Settings > Advanced > Developer PubKey > Install PubKey takes, `beta-pub.bin` of a
 beta release): its first boot runs firmware signed with that key. A real Passport cannot: at
 its first boot the bootloader checks the firmware with the key before it provisions the secure
 element, which reads no slot before its data is locked, and the provisioning writes zeros over
