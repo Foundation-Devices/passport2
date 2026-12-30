@@ -224,11 +224,7 @@ class SignPsbtCommonFlow(Flow):
             qalog.end_timing('overview')
             page = None
             if result:
-                import common
-                from pages import Page
                 qalog.log_heap('after the overview')
-                common.ui.set_page(Page())
-                qalog.log_heap('after the empty page')
             return result
         except Exception as e:
             qalog.log('OVERVIEW ERROR', repr(e))
