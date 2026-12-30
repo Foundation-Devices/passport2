@@ -4,13 +4,16 @@
 # get_seed_words_task.py - Task to get the seed words of the current wallet.
 
 import stash
+from errors import Error
 from utils import get_words_from_seed
 
 
 async def get_seed_words_task(on_done):
     try:
         with stash.SensitiveValues() as sv:
-            assert sv.mode == 'words'
+            if sv.mode != 'words':
+                await on_done(None, Error.NOT_BIP39_MODE)
+                return
 
             (words, error) = get_words_from_seed(sv.raw)
 
