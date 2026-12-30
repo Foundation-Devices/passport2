@@ -133,7 +133,7 @@ class MockSaveToMicroSDFlow:
     async def run(self):
         saved.append(self.filename)
         self.write_fn(self.filename)
-        return True
+        return self.filename
 
 
 async def run_test():
@@ -172,7 +172,7 @@ async def run_test():
     flow.file_path = '/sd/collab.psbt'
     flow.psbt = parsed
     written = {}
-    flow.write_psbt_fn = lambda filename: written.update(psbt=filename) or setattr(flow, 'out_fn', filename)
+    flow.write_psbt_fn = lambda filename: written.update(psbt=filename)
     flow.write_final_fn = lambda filename: written.update(final=filename)
     messages = []
 
@@ -199,7 +199,7 @@ async def run_all():
     history.OutptValueCache = NoValueCache
     history.verify_amount = lambda *args: None
     flows.SaveToMicroSDFlow = MockSaveToMicroSDFlow
-    files.securely_blank_file = lambda path: None
+    files.securely_blank_file = lambda path, card_id: None
     try:
         await run_test()
     finally:

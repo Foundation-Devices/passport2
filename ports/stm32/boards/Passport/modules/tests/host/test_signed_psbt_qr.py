@@ -22,6 +22,9 @@ TOO_LARGE = ('error', 'This transaction is too large to show as a QR code.')
 # Signed from microSD, the signed file is on the card already.
 TOO_LARGE_ON_MICROSD = ('error', 'This transaction is too large to show as a QR code. '
                                  'Use the file saved on your microSD card.')
+# Not on the card either: its right micron saves again.
+TOO_LARGE_NOT_SAVED = ('error', 'This transaction is too large to show as a QR code. '
+                                'Check the microSD card is inserted and has space, then try again.', 'Retry')
 # The page after signing, by its first line: once the PSBT is saved to microSD, and before
 # QR signing ends without saving it.
 SAVED = ('success', 'Signature added', 'ScanQR', 'Checkmark', 'Updated PSBT')
@@ -131,7 +134,7 @@ def signing(monkeypatch, tmp_path):
     """Runs the signing flows with the pages, the copy to flash, the review and the card
     replaced. The pages return their scripted results in turn."""
     events = []
-    results = {'success': [], 'qr': [], 'error': []}
+    results = {'success': [], 'qr': [], 'error': [], 'save': []}
     mem = types.SimpleNamespace(psbt_output=bytearray(1024), MAX_QR_VERSION=13)
     # The flow splits the path at '/'.
     picked = (tmp_path / 'tx.psbt').as_posix()
@@ -163,9 +166,10 @@ def signing(monkeypatch, tmp_path):
             return result
 
     class ErrorPage(Page):
-        # Its right micron unless scripted.
-        def __init__(self, text, **kwargs):
-            super().__init__(('error', text), results['error'] or [True])
+        # Its right micron unless scripted. The event names it when it isn't the checkmark.
+        def __init__(self, text, left_micron=None, right_micron='Checkmark'):
+            micron = () if right_micron in ('Checkmark', 'Cancel') else (right_micron,)
+            super().__init__(('error', text) + micron, results['error'] or [True])
 
     async def spinner_task(text, task, args=()):
         return (len(signing.signed), signing.encoder, None)
@@ -192,6 +196,7 @@ def signing(monkeypatch, tmp_path):
             return signing.scanned
 
     class SaveToMicroSDFlow:
+        # Saves unless scripted. When it can't, the user takes its left micron.
         def __init__(self, filename, write_fn=None, data=None, **kwargs):
             self.path = tmp_path / filename
             self.write_fn = write_fn
@@ -199,6 +204,8 @@ def signing(monkeypatch, tmp_path):
 
         async def run(self):
             events.append(('save', self.path.name))
+            if results['save'] and not results['save'].pop(0):
+                return None
             if self.data is None:
                 self.write_fn(str(self.path))
             else:
@@ -221,11 +228,14 @@ def signing(monkeypatch, tmp_path):
         'pages': types.SimpleNamespace(LongTextPage=LongTextPage, ShowQRPage=ShowQRPage, ErrorPage=ErrorPage,
                                        YesNoChooserPage=None),
         'microns': types.SimpleNamespace(ScanQR='ScanQR', Checkmark='Checkmark', MicroSD='MicroSD',
-                                         Cancel='Cancel'),
+                                         Cancel='Cancel', Back='Back', Retry='Retry'),
         'lvgl': types.SimpleNamespace(LARGE_ICON_SUCCESS=None),
         'styles': types.ModuleType('styles'),
         'styles.colors': types.SimpleNamespace(DEFAULT_LARGE_ICON_COLOR=None, WHITE=None, BLACK=None),
-        'files': types.SimpleNamespace(securely_blank_file=lambda path: events.append(('blank', path)),
+        'files': types.SimpleNamespace(securely_blank_file=lambda path, card_id: events.append(('blank', path)),
+                                       CardSlot=lambda: contextlib.nullcontext(types.SimpleNamespace(
+                                           card_id=lambda: 'card')),
+                                       CardMissingError=RuntimeError,
                                        SameTimeAs=lambda path: contextlib.nullcontext()),
         'psbt_display': types.SimpleNamespace(format_signed_psbt_message=lambda *paths: 'Updated PSBT'),
         'foundation': types.SimpleNamespace(FixedBytesIO=FixedBytesIO, ur=types.SimpleNamespace(
@@ -240,7 +250,8 @@ def signing(monkeypatch, tmp_path):
         'utils': types.SimpleNamespace(escape_text=str, handle_fatal_error=reraise, spinner_task=spinner_task,
                                        get_folder_path=lambda folder: folder, HexWriter=HexWriter,
                                        Base64Writer=Base64Writer,
-                                       with_technical_details=lambda friendly, e: [friendly, str(e)]),
+                                       with_technical_details=lambda friendly, e: (
+                                           [friendly, str(e)] if e else friendly)),
         'views': types.ModuleType('views'),
         'views.view': types.SimpleNamespace(View=object),
         'ubinascii': binascii,
@@ -263,13 +274,14 @@ def signing(monkeypatch, tmp_path):
         monkeypatch, 'flows.sign_psbt_microsd_flow', 'flows/sign_psbt_microsd_flow.py').SignPsbtMicroSDFlow
     flows.SignPsbtQRFlow = load(monkeypatch, 'flows.sign_psbt_qr_flow', 'flows/sign_psbt_qr_flow.py').SignPsbtQRFlow
 
-    def run(flow_class, success=(), qr=(), error=()):
+    def run(flow_class, success=(), qr=(), error=(), save=()):
         events.clear()
         results['success'] = list(success)
         results['qr'] = list(qr)
         results['error'] = list(error)
+        results['save'] = list(save)
         result = asyncio.run(flow_class().run())
-        assert results == {'success': [], 'qr': [], 'error': []}, 'pages left unshown'
+        assert results == {'success': [], 'qr': [], 'error': [], 'save': []}, 'pages left unshown'
         return result
 
     signing.run = run
@@ -306,6 +318,32 @@ def test_a_psbt_too_large_for_qr_codes_stays_on_microsd(signing):
     assert isinstance(result, SignedPsbt)
     assert signing.saved.read_bytes() == SIGNED
     assert signing.events[-3:] == [SAVED, TOO_LARGE_ON_MICROSD, SAVED]
+
+
+def test_microsd_signing_shows_a_psbt_it_cannot_save_as_qr_codes(signing):
+    # Their left micron saves it again, and the original is only erased once that works.
+    result = signing.run(signing.flows.SignPsbtMicroSDFlow, save=[False, True], qr=[False], success=[True])
+
+    assert isinstance(result, SignedPsbt)
+    assert signing.saved.read_bytes() == SIGNED
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'MicroSD', 'Checkmark', 'SIGNED')
+    assert signing.events == [('save', 'tx-part.psbt'), qr, ('save', 'tx-part.psbt'), ('blank', signing.picked), SAVED]
+
+
+def test_microsd_signing_asks_before_it_ends_without_a_saved_file(signing):
+    qr = ('qr', 'UR2', ('psbt', SIGNED), 'MicroSD', 'Checkmark', 'SIGNED')
+
+    assert signing.run(signing.flows.SignPsbtMicroSDFlow, save=[False], qr=[True, True], success=[False, True]) is True
+    assert signing.events == [('save', 'tx-part.psbt'), qr, FINISH, qr, FINISH]
+
+
+def test_a_psbt_neither_saved_nor_small_enough_for_qr_codes_is_saved_again(signing):
+    signing.mem.psbt_output = bytearray(len(SIGNED) - 1)
+    result = signing.run(signing.flows.SignPsbtMicroSDFlow, save=[False, True], success=[True])
+
+    assert isinstance(result, SignedPsbt)
+    assert signing.events == [('save', 'tx-part.psbt'), TOO_LARGE_NOT_SAVED, ('save', 'tx-part.psbt'),
+                              ('blank', signing.picked), SAVED]
 
 
 def test_qr_signing_reports_a_psbt_too_large_for_qr_codes(signing):
