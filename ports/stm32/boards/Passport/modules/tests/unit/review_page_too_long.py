@@ -81,7 +81,7 @@ class Transaction:
         self.outputs = [psbtOutputProxy(BytesIO(b'\x00'), 0)]
         self.output = CTxOut(0, b'\x6a\x4d' + size + message)
 
-    def output_iter(self):
+    def output_iter(self, scripts=None):
         yield 0, self.output
 
     def calculate_fee(self):

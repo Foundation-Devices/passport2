@@ -22,6 +22,9 @@ from uasyncio import sleep_ms
 
 blksize = const(65536)
 
+# Longer reads are put together from pieces.
+LONG_READ = const(1024)
+
 
 def PADOUT(n):
     # rounds up
@@ -154,6 +157,18 @@ class SFFile:
         if ll <= 0:
             # at EOF
             return b''
+
+        if ll > LONG_READ:
+            # Joined from small pieces, so that it takes one free block of its size, not two:
+            # memory may not have two for a long OP_RETURN output.
+            pieces = []
+            for offset in range(0, ll, 256):
+                piece = bytearray(min(256, ll - offset))
+                self.sf.read(self.start + self.pos + offset, piece)
+                pieces.append(bytes(piece))
+            progress.refresh()
+            self.pos += ll
+            return b''.join(pieces)
 
         rv = bytearray(ll)
         self.sf.read(self.start + self.pos, rv)

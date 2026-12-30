@@ -36,7 +36,7 @@ class MockPSBT:
         self.warnings = []
         self.self_send = False
 
-    def output_iter(self):
+    def output_iter(self, scripts=None):
         for index, txout in enumerate(self.txouts):
             yield index, txout
 
@@ -53,8 +53,11 @@ class MockChain:
     def render_value(self, value):
         return str(value), 'sats'
 
+    def op_return_message(self, script):
+        return 'memo'
+
     def render_address(self, script):
-        return 'OP_RETURN:\nmemo' if script[:1] == b'\x6a' else 'bc1qtest'
+        return 'bc1qtest'
 
 
 class MockFlow(SignPsbtCommonFlow):
