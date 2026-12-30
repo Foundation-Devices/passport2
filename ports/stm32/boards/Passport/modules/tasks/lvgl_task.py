@@ -69,11 +69,17 @@ def draw():
         except BaseException:
             pass
         try:
+            # The log needs memory too, and it may have run out.
+            import gc
+            free = gc.mem_free()
+            gc.collect()
+            qalog.log('DRAW FATAL', '{} free={} after a collection={}'.format(repr(e), free, gc.mem_free()))
+            qalog.card_depth = 0
+            qalog.flush()
             import uio
             trace = uio.StringIO()
             sys.print_exception(e, trace)
             qalog.log('DRAW FATAL', trace.getvalue().replace('\n', ' / '))
-            qalog.card_depth = 0
             qalog.flush()
         except BaseException:
             pass
