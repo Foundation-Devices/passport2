@@ -98,6 +98,8 @@ class SaveToMicroSDFlow(Flow):
         except Exception:
             pass  # The card was taken out
 
+        import qalog
+        qalog.log('SAVE', 'failed: {} {}'.format(repr(error), self.filename))
         text = self.failure_text
         if isinstance(error, MemoryError):
             text = "Passport ran out of memory and couldn't save the file. Restart Passport and try again."
