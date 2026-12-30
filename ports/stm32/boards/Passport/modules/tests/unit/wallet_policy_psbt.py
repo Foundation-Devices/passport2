@@ -113,6 +113,13 @@ PSBT_BASE64 = (
 )
 
 
+def spend_plan(psbt):
+    # The plan the signer makes for the first input.
+    _, txin = next(psbt.input_iter())
+    inp = psbt.inputs[0]
+    return inp.checked_plan(psbt, 0, inp.get_utxo(txin.prevout.n).scriptPubKey)
+
+
 async def run_test():
     policy = MiniscriptPolicy(
         'Recovery', 'BTC',
@@ -130,7 +137,7 @@ async def run_test():
     parsed.consider_outputs()
 
     assert parsed.active_policy.policy_id == policy.policy_id
-    plan = parsed.inputs[0].policy_spend_plan
+    plan = spend_plan(parsed)
     assert plan.policy_id == policy.policy_id
     assert plan.branch == 0 and plan.address_index == 5
     assert parsed.inputs[0].required_key == {plan.expected_pubkey}
@@ -233,7 +240,7 @@ async def run_already_signed_test():
     first.find_signed_wallet()
     first.consider_outputs()
     assert not first.wallet_already_signed
-    plan = first.inputs[0].policy_spend_plan
+    plan = spend_plan(first)
 
     again = psbtObject.read_psbt(BytesIO(with_signature(raw, plan.expected_pubkey)))
     await again.validate()
@@ -243,7 +250,7 @@ async def run_already_signed_test():
     again.consider_keys()
     again.consider_outputs()
     assert again.active_policy.policy_id == first.active_policy.policy_id
-    assert again.inputs[0].policy_spend_plan.policy_id == plan.policy_id
+    assert again.inputs[0].policy_leaves == ()
     assert again.inputs[0].required_key is None
     assert again.outputs[1].is_change
     assert [label for label, _ in again.warnings] == \
@@ -301,7 +308,7 @@ async def run_single_sig_beside_policy_test():
         assert message == 'Cannot mix registered wallet policy and single-sig inputs', message
         assert mixed.active_policy.policy_id == policy.policy_id
         assert mixed.inputs[single_sig].required_key
-        assert mixed.inputs[single_sig].policy_spend_plan is None
+        assert mixed.inputs[single_sig].policy_leaves is None
 
 
 LIANA_DESCRIPTOR = (

@@ -130,7 +130,7 @@ async def run_test():
     key_path.consider_keys()
     key_input = key_path.inputs[0]
     assert key_path.active_policy is None
-    assert key_input.policy_spend_plan is None
+    assert key_input.policy_leaves is None
     assert key_input.required_key == KEY_PATH_PUBKEY
     assert not key_input.is_multisig
     assert key_path.make_txn_taproot_sighash(0, 0) == KEY_PATH_DIGEST

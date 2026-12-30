@@ -475,7 +475,7 @@ def test_unspendable_key_leaves_no_key_path():
 def signing_review(monkeypatch, registered, plans, sequence=52596):
     # By default each input's sequence meets the recovery leaves' older(52596), so the
     # transaction allows every leaf.
-    return authorization_pages(monkeypatch, registered, plans, [sequence] * len(plans))
+    return authorization_pages(monkeypatch, registered, [plan.leaves for plan in plans], [sequence] * len(plans))
 
 
 def test_signing_review_shows_only_the_leaves_passport_signs(monkeypatch):
