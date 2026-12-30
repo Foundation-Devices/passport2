@@ -51,7 +51,7 @@ class Settings:
 
 
 class Input:
-    def __init__(self, amount, account=0, keys=1, proven=True, plan=None):
+    def __init__(self, amount, account=0, keys=1, proven=True, policy_sequence=None):
         self.amount = amount
         self.num_our_keys = keys
         self.subpaths = {bytes([n]): [XFP, 0x80000054, 0x80000001, 0x80000000 | account, 0, n]
@@ -60,7 +60,9 @@ class Input:
         self.is_multisig = keys > 1
         self.is_segwit = True
         self.amount_proven = proven
-        self.policy_spend_plan = plan
+        # An input of a P2WSH policy signs in no leaf.
+        self.policy_leaves = None if policy_sequence is None else ()
+        self.sequence = 0xfffffffd if policy_sequence is None else policy_sequence
 
 
 class TxIn:
@@ -71,12 +73,6 @@ class TxIn:
 class Output:
     def __init__(self, is_change):
         self.is_change = is_change
-
-
-class Plan:
-    def __init__(self, policy, sequence):
-        self.policy_id = policy.policy_id
-        self.sequence = sequence
 
 
 class Transaction:
@@ -98,7 +94,7 @@ class Transaction:
 
     def input_iter(self):
         for index, inp in enumerate(self.inputs):
-            yield index, TxIn(inp.policy_spend_plan.sequence if inp.policy_spend_plan else 0xfffffffd)
+            yield index, TxIn(inp.sequence)
 
     def output_iter(self):
         for index, txout in enumerate(self.txouts):
@@ -119,7 +115,7 @@ def recovery_policy():
 
 
 def policy_transaction(policy, sequences):
-    transaction = Transaction([Input(5, keys=2, plan=Plan(policy, sequence)) for sequence in sequences], sends(1))
+    transaction = Transaction([Input(5, keys=2, policy_sequence=sequence) for sequence in sequences], sends(1))
     transaction.active_policy = policy
     return transaction
 
@@ -218,7 +214,7 @@ def test_model():
         assert overview.sources == [['Recovery', len(sequences), 5 * len(sequences), False]]
     # A path every input can't use: the transaction can't be valid.
     delayed = MiniscriptPolicy('Delayed', 'BTC', 'wsh(and_v(v:pk(@0/**),older(10)))', (OWNED_KEY,), (0,))
-    transaction = Transaction([Input(5, plan=Plan(delayed, 10)), Input(5, plan=Plan(delayed, 0xfffffffd))], sends(1))
+    transaction = Transaction([Input(5, policy_sequence=10), Input(5, policy_sequence=0xfffffffd)], sends(1))
     transaction.active_policy = delayed
     assert Overview(transaction).paths == []
 

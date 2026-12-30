@@ -275,36 +275,46 @@ class SignPsbtCommonFlow(Flow):
             return
 
         from policy_display import compatible_path_indexes, signed_path_indexes
-        from psbt import seq_to_str
-        # Inputs by the spending paths Passport's signatures allow in them: those whose
-        # timelocks the transaction meets. A Taproot signature is for one leaf or the
-        # key path, so there only those the input's plan signs, and the paths it signs
-        # but this transaction can't use.
+        from psbt_display import input_numbers
+        # Inputs, one bit each, by the spending paths Passport's signatures allow in
+        # them: those whose timelocks the transaction meets. A Taproot signature is for
+        # one leaf or the key path, so there only those the input's plan signs, and the
+        # paths it signs but this transaction can't use.
         groups = {}
-        for input_index, txin in self.psbt.input_iter():
-            plan = self.psbt.inputs[input_index].policy_spend_plan
-            if plan and plan.policy_id == policy.policy_id:
-                leaves = plan.leaves if policy.context == 'tr' else None
-                compatible = compatible_path_indexes(
-                    policy, self.psbt.txn_version, self.psbt.lock_time, txin.nSequence, leaves)
-                unusable = () if leaves is None else tuple(
-                    index for index in signed_path_indexes(policy, leaves) if index not in compatible)
-                groups.setdefault((compatible, unusable), []).append(input_index + 1)
+        count = len(self.psbt.inputs)
+        try:
+            for input_index, txin in self.psbt.input_iter():
+                leaves = self.psbt.inputs[input_index].policy_leaves
+                if leaves is not None:
+                    compatible = compatible_path_indexes(
+                        policy, self.psbt.txn_version, self.psbt.lock_time, txin.nSequence, leaves or None)
+                    unusable = tuple(
+                        index for index in signed_path_indexes(policy, leaves) if index not in compatible)
+                    paths = (compatible, unusable)
+                    if paths not in groups:
+                        groups[paths] = bytearray((count + 7) // 8)
+                    groups[paths][input_index >> 3] |= 1 << (input_index & 7)
+
+            if not groups:
+                texts = ('Spending paths could not be checked for this transaction. '
+                         'The following pages describe the full wallet policy.',) + policy.format_review_pages()
+            else:
+                texts = []
+                for paths in sorted(groups):
+                    numbers = None
+                    if len(groups) > 1:
+                        numbers = recolor(HIGHLIGHT_TEXT_HEX, input_numbers(groups[paths], count))
+                    for text in policy.format_signing_pages(*paths):
+                        texts.append('{}\n\n{}'.format(numbers, text) if numbers else text)
+        except MemoryError:
+            from pages import ErrorPage
+            from psbt_display import TOO_LARGE
+            await ErrorPage(text=TOO_LARGE).show()
+            self.set_result(None)
+            return
 
         from flows import SeriesOfPagesFlow
         from pages import LongTextPage
-        if not groups:
-            texts = ('Spending paths could not be checked for this transaction. '
-                     'The following pages describe the full wallet policy.',) + policy.format_review_pages()
-        else:
-            texts = []
-            for paths in sorted(groups):
-                numbers = groups[paths]
-                for text in policy.format_signing_pages(*paths):
-                    if len(groups) > 1:
-                        text = '{}\n\n{}'.format(recolor(HIGHLIGHT_TEXT_HEX, '{} {}'.format(
-                            'Inputs' if len(numbers) > 1 else 'Input', seq_to_str(numbers))), text)
-                    texts.append(text)
         page_args = [{
             'card_header': {'title': 'Policy transaction'},
             'text': text,

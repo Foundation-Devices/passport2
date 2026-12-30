@@ -124,7 +124,7 @@ class MockSensitiveValues:
 
 
 class MockSigningInput:
-    policy_spend_plan = None
+    policy_leaves = None
 
 
 class MockInputPSBT:

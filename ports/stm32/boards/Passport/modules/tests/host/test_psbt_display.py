@@ -12,7 +12,8 @@ if MODULES not in sys.path:
     sys.path.insert(0, MODULES)
 
 from psbt_display import (  # noqa: E402
-    TOO_LARGE, format_psbt_error, format_signed_psbt_message, format_utc_time, timelock_warnings)
+    TOO_LARGE, format_psbt_error, format_signed_psbt_message, format_utc_time, input_numbers,
+    timelock_warnings)
 
 CHECK_FAILED = ("Passport couldn't check this transaction, so it's not safe to sign. "
                 'Create a new one in your software wallet and try again.')
@@ -148,6 +149,26 @@ def test_lock_to_a_date_is_ignored_when_every_input_is_final():
     assert timelock_warnings(2, 1798761600, [FINAL, FINAL]) == []
 
 
+@pytest.mark.parametrize('numbers,expected', [
+    ([2], 'Input 2'),
+    ([1, 2], 'Inputs 1, 2'),
+    ([1, 3], 'Inputs 1, 3'),
+    ([1, 2, 3], 'Inputs 1-3'),
+    ([1, 4, 5, 6, 8, 9, 20], 'Inputs 1, 4-6, 8, 9, 20'),
+    ([number for number in range(1, 1001) if number != 351], 'Inputs 1-350, 352-1000'),
+    # Ten runs are still listed, as in any transaction of up to 20 inputs.
+    (range(1, 20, 2), 'Inputs 1, 3, 5, 7, 9, 11, 13, 15, 17, 19'),
+    (range(1, 22, 2), '11 of 21 inputs'),
+    (range(1, 700, 2), '350 of 699 inputs'),
+])
+def test_input_numbers(numbers, expected):
+    count = max(20, numbers[-1])
+    marked = bytearray((count + 7) // 8)
+    for number in numbers:
+        marked[(number - 1) >> 3] |= 1 << ((number - 1) & 7)
+    assert input_numbers(marked, count) == expected
+
+
 def test_relative_locks_are_listed_per_input():
     warnings = timelock_warnings(2, 0, [RBF, BLOCKS_144, ABOUT_A_DAY, 1])
     assert len(warnings) == 1
@@ -155,6 +176,17 @@ def test_relative_locks_are_listed_per_input():
     assert title == 'Relative Timelock'
     assert text.endswith('\n\nInput 2: 144 blocks\nInput 3: about 1 day\nInput 4: 1 block')
     assert 'Input 1' not in text
+
+
+def test_inputs_that_wait_as_long_share_a_line():
+    # A line for each of 700 inputs left no free block in the heap to go on.
+    sequences = [BLOCKS_144] * 700
+    sequences[1] = RBF
+    sequences[9] = ABOUT_A_DAY
+    _, text = timelock_warnings(2, 0, sequences)[0]
+    assert text.endswith('confirmed:\n\nInputs 1, 3-9, 11-700: 144 blocks\nInput 10: about 1 day')
+    _, text = timelock_warnings(2, 0, [BLOCKS_144, RBF] * 350)[0]
+    assert text.endswith('confirmed:\n\n350 of 700 inputs: 144 blocks')
 
 
 def test_relative_locks_need_version_2_and_a_non_zero_value():

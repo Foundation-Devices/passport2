@@ -86,12 +86,11 @@ class Overview:
             # The amounts the fee can't vouch for.
             if not psbt.fee_is_verified and inp.is_segwit and not inp.amount_proven:
                 source[3] = True
-            plan = inp.policy_spend_plan
-            if plan and policy and plan.policy_id == policy.policy_id:
+            leaves = inp.policy_leaves
+            if leaves is not None:
                 bits = 0
                 for path_index in compatible_path_indexes(
-                        policy, psbt.txn_version, psbt.lock_time, txin.nSequence,
-                        plan.leaves if policy.context == 'tr' else None):
+                        policy, psbt.txn_version, psbt.lock_time, txin.nSequence, leaves or None):
                     bits |= 1 << path_index
                 # The transaction is only valid if each input can use a path.
                 usable = bits if usable is None else (usable | bits if usable and bits else 0)

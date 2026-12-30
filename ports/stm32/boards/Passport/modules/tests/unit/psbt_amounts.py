@@ -32,7 +32,7 @@ class MockInput:
         self.is_multisig = False
         self.tap_subpaths = {}
         self.witness_utxo = False
-        self.policy_spend_plan = None
+        self.policy_leaves = None
 
     def has_utxo(self):
         return True
