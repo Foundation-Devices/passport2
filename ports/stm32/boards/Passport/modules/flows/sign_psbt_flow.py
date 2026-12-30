@@ -49,6 +49,8 @@ class SignPsbtFlow(Flow):
     SAVING = 'Saving transaction to microSD'
     SAVE_FAILED = ("Couldn't save the transaction to microSD. "
                    'Check the card is inserted and has space, then try again.')
+    # No restart: the signed PSBT is only in memory.
+    SAVE_OUT_OF_MEMORY = "Passport ran out of memory and couldn't save the transaction. Try again."
 
     def __init__(self, initial_state, name, medium, copy_task):
         super().__init__(initial_state=initial_state, name=name)
@@ -70,6 +72,8 @@ class SignPsbtFlow(Flow):
 
         (self.psbt_len, self.output_encoder) = copied
         gc.collect()  # Try to avoid excessive fragmentation
+        import qalog
+        qalog.log_heap('before the review')
         self.goto(self.sign)
 
     async def sign(self):
@@ -79,6 +83,8 @@ class SignPsbtFlow(Flow):
         self.psbt = await SignPsbtCommonFlow(self.psbt_len).run()
 
         gc.collect()
+        import qalog
+        qalog.log_heap('after the review')
 
         if self.psbt is None:
             self.set_result(False)
@@ -90,7 +96,6 @@ class SignPsbtFlow(Flow):
         # Serializes the signed PSBT into the buffer QR codes are shown from. Returns it,
         # or None once the user has seen why it couldn't be.
         from foundation import FixedBytesIO
-        from pages import ErrorPage
         from passport import mem
 
         try:
@@ -100,12 +105,27 @@ class SignPsbtFlow(Flow):
                     bfd.seek(0)
                     return bfd.getvalue()
         except MemoryError as e:
-            from utils import with_technical_details
-            await ErrorPage(text=with_technical_details(self.TOO_LARGE_FOR_QR, e)).show()
+            await self.show_too_large_for_qr(e)
         except OSError:
             # FixedBytesIO is full.
-            await ErrorPage(text=self.TOO_LARGE_FOR_QR).show()
+            await self.show_too_large_for_qr()
         return None
+
+    async def show_too_large_for_qr(self, error=None):
+        from pages import ErrorPage
+        from utils import with_technical_details
+
+        await ErrorPage(text=with_technical_details(self.TOO_LARGE_FOR_QR, error)).show()
+
+    async def confirm_finished(self):
+        # Unless it was saved to microSD, the signed PSBT is only in memory, and ending the
+        # flow loses it: a checkmark pressed by mistake would mean signing all over again.
+        # Short enough to show under the icon without scrolling.
+        if not await self.show_signed("Did your wallet scan the signed transaction?\n\nPassport won't save it."):
+            self.back()
+            return
+
+        self.set_result(True)
 
     async def show_signed(self, msg):
         import microns

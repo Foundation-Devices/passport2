@@ -18,7 +18,9 @@ class SaveToMicroSDFlow(Flow):
                  auto_prompt=None,
                  show_progress=False,  # write_fn reports progress (see progress.py)
                  progress_text=None,  # Shown while writing, instead of "Writing <success_text>"
-                 failure_text=None):  # Shown when the card can't be written, instead of the one with success_text
+                 failure_text=None,  # Shown when the card can't be written, instead of the one with success_text
+                 out_of_memory_text=None,  # Shown when memory runs out, instead of asking to restart
+                 left_micron=None):  # What the caller does instead when saving fails. The right one is then Retry.
         import microns
         from files import safe_filename
         from utils import bind, show_card_missing
@@ -33,7 +35,11 @@ class SaveToMicroSDFlow(Flow):
         self.progress_text = progress_text or 'Writing {}'.format(success_text)
         self.failure_text = failure_text or ("Couldn't save the {} to microSD. Check the card is inserted and has "
                                              'space, then try again.').format(success_text)
+        self.out_of_memory_text = out_of_memory_text or ("Passport ran out of memory and couldn't save the file. "
+                                                         'Restart Passport and try again.')
+        self.left_micron = left_micron  # Also used in show_card_missing
         self.out_full = None
+        self.card_id = None
         # If auto_prompt isn't specified, use automatic value
         auto_prompt = auto_prompt or automatic
         self.auto_timeout = 1000 if auto_prompt else None
@@ -73,6 +79,7 @@ class SaveToMicroSDFlow(Flow):
         self.out_full = None
         try:
             with CardSlot() as card:
+                self.card_id = card.card_id()
                 ensure_folder_exists(self.path)
                 self.out_full, _ = card.pick_filename(self.filename, self.path)
                 await spinner_task(self.progress_text,
@@ -82,31 +89,40 @@ class SaveToMicroSDFlow(Flow):
         except CardMissingError:
             self.goto(self.show_card_missing)
         except Exception as e:
-            await self.show_failure(e)
-            self.set_result(None)
+            if not await self.show_failure(e):
+                self.set_result(None)
+            # Otherwise this state saves the file again.
         else:
             self.goto(self.success)
 
-    async def show_failure(self, error):
-        import microns
-        from pages import ErrorPage
-        from utils import delete_file, with_technical_details
+    def delete_cut_off_file(self):
+        # It would pass for a saved one.
+        from files import CardSlot
+        from uos import remove
 
         try:
-            # A file that was cut off would pass for a saved one.
-            delete_file(self.out_full)
+            with CardSlot() as card:
+                if card.card_id() == self.card_id:
+                    remove(self.out_full)
         except Exception:
-            pass  # The card was taken out
+            pass  # The card was taken out, or the file was never created
+
+    async def show_failure(self, error):
+        # True to try again.
+        import microns
+        from pages import ErrorPage
+        from utils import with_technical_details
+
+        self.delete_cut_off_file()
 
         import qalog
         qalog.log('SAVE', 'failed: {} {}'.format(repr(error), self.filename))
-        text = self.failure_text
-        if isinstance(error, MemoryError):
-            text = "Passport ran out of memory and couldn't save the file. Restart Passport and try again."
-
+        text = self.out_of_memory_text if isinstance(error, MemoryError) else self.failure_text
         # Nothing was saved, so this waits for the user even in an automatic backup.
-        await ErrorPage(text=with_technical_details(text, '{}\n{}'.format(error, self.filename)),
-                        right_micron=microns.Checkmark).show()
+        result = await ErrorPage(text=with_technical_details(text, '{}\n{}'.format(error, self.filename)),
+                                 left_micron=self.left_micron,
+                                 right_micron=microns.Retry if self.left_micron else microns.Checkmark).show()
+        return result and self.left_micron is not None
 
     async def success(self):
         from pages import SuccessPage

@@ -151,6 +151,12 @@ class CardSlot:
         sd = pyb.SDCard()
         sd.power(0)
 
+    @staticmethod
+    def card_id():
+        # The serial number and maker of the inserted card. After a swap, a path may name
+        # another file, so this is checked before anything on the card is deleted.
+        return pyb.SDCard().cid()
+
     def get_paths(self):
         # (full) paths to check on the card
         root = self.get_sd_root()
@@ -229,12 +235,13 @@ class SameTimeAs:
         return False
 
 
-def securely_blank_file(full_path):
+def securely_blank_file(full_path, card_id):
     # input PSBT file no longer required; so delete it
     # - blank with zeros
     # - rename to garbage (to hide filename after undelete)
     # - delete
-    # - ok if file missing already (card maybe have been swapped)
+    # - ok if file missing already
+    # - a file with that name on another card than card_id stays
     #
     # NOTE: we know the FAT filesystem code is simple, see
     #       ../external/micropython/extmod/vfs_fat.[ch]
@@ -242,6 +249,9 @@ def securely_blank_file(full_path):
     path, basename = full_path.rsplit('/', 1)
 
     with CardSlot() as card:
+        if card.card_id() != card_id:
+            return
+
         try:
             blk = bytes(64)
 
