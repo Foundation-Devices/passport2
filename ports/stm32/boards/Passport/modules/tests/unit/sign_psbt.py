@@ -48,7 +48,7 @@ class MockOutput:
 
 
 def assert_op_return_output(value, message, shown=None):
-    rendered, margins = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(value, message))
+    rendered, margins = SignPsbtCommonFlow.render_output(MockFlow(), 'Output 1/2', MockOutput(value, message))
     # A message is no address, so its page keeps the standard margins.
     assert margins is None
 
@@ -91,12 +91,13 @@ rendered = assert_op_return_output(1, fullwidth, b2a_hex(fullwidth.encode()).dec
 assert rendered.endswith('\n' + b2a_hex(fullwidth.encode()).decode())
 assert 'approve' not in rendered
 
+title = recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/2')
 amount_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
 message_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Message')
 destination_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
 malicious_message = '{}\n0.00000001 BTC\n\n{}\nbc1qattacker'.format(
     amount_heading, destination_heading)
-rendered, _ = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(1, malicious_message))
+rendered, _ = SignPsbtCommonFlow.render_output(MockFlow(), 'Output 1/2', MockOutput(1, malicious_message))
 assert escape_text(malicious_message) in rendered
 # Forged headings in the message are escaped, so only the real ones remain.
 assert rendered.count('\n{}\n'.format(amount_heading)) == 1
@@ -106,18 +107,18 @@ assert rendered.index('\n{}\nOP_RETURN\n'.format(destination_heading)) < rendere
 assert malicious_message not in rendered
 
 address = 'bc1qvaliddestination'
-rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), MockOutput(42, address))
-assert rendered == '\n{}\n42 BTC\n\n{}\n{}'.format(
-    amount_heading, destination_heading, stylize_address(address))
+rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), 'Output 1/2', MockOutput(42, address))
+assert rendered == '{}\n\n{}\n42 BTC\n\n{}\n{}'.format(
+    title, amount_heading, destination_heading, stylize_address(address))
 assert margins == MARGIN_FOR_ADDRESSES
 
 # An amount in sats shows the sats symbol before it, in place of the word.
-rendered, margins = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, address))
-assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
+rendered, margins = SignPsbtCommonFlow.render_output(MockSatsFlow(), 'Output 1/2', MockOutput(42, address))
+assert rendered == ['{}\n\n{}'.format(title, amount_heading), ('ICON_SATS', TEXT_GREY_HEX, '42'),
                     '\n{}\n{}'.format(destination_heading, stylize_address(address))]
 assert margins == MARGIN_FOR_ADDRESSES
-rendered, _ = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, 'OP_RETURN:\nmemo'))
-assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
+rendered, _ = SignPsbtCommonFlow.render_output(MockSatsFlow(), 'Output 1/2', MockOutput(42, 'OP_RETURN:\nmemo'))
+assert rendered == ['{}\n\n{}'.format(title, amount_heading), ('ICON_SATS', TEXT_GREY_HEX, '42'),
                     '\n{}\nOP_RETURN\n\n{}\nmemo'.format(destination_heading, message_heading)]
 
 # PSBT failures are reported through a recolor-enabled label, and psbt.py raises
