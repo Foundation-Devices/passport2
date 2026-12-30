@@ -111,7 +111,7 @@ class SignPsbtCommonFlow(Flow):
             # Its message already says what's wrong, and the advice what to do. The advice
             # leads, so that it shows without scrolling.
             text = '{}\n\n{}'.format(incorrect_key_advice(), escape_text(error_msg))
-            card_header = {'title': 'Incorrect Active Key'}
+            card_header = {'title': 'Wrong Active Key'}
         else:
             text = self.psbt_error_text(error_msg)
         await ErrorPage(text=text, card_header=card_header).show()
