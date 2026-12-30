@@ -271,13 +271,23 @@ def pixels():
 
 
 def check_texts(drawing):
-    # Its texts, in order. Each is whole on the page, clear of the others.
+    # Its texts, in order. Each is whole on the page, clear of the others that show with it.
+    if drawing.fold is None:
+        return texts_showing(drawing)
+    folded = texts_showing(drawing)
+    drawing.unfolded = True
+    unfolded = texts_showing(drawing)
+    drawing.unfolded = False
+    return folded + [text for text in unfolded if text not in folded]
+
+
+def texts_showing(drawing):
     from pages.signing_overview_page import text_width
     from signing_overview_chart import TEXT
 
     boxes = []
-    for top, bottom, shapes in drawing.bands:
-        for shape in drawing.shapes(shapes):
+    for i, (top, bottom, shapes) in enumerate(drawing.bands):
+        for shape in drawing.shapes(shapes) if drawing.shows(i) else ():
             if shape[0] == TEXT:
                 _, x, y, text, _ = shape
                 # From the top of its capitals to its baseline.
@@ -290,13 +300,29 @@ def check_texts(drawing):
     return [text for text, _ in boxes]
 
 
+def check_line(chart, area, view):
+    # One line runs down the left side to the last row, past the first ones of the summary,
+    # without a gap.
+    from styles.colors import WHITE_HEX
+
+    last = len(chart.below) - 1
+    y, _, _ = chart.before(last)
+    width = chart.line_width(chart.parts[last], chart.below[last][2] and not passport.IS_COLOR)
+    top = max(view.y1, area.y1 + chart.bend + chart.trunk // 2 + chart.radius)
+    end = min(view.y2, area.y1 + chart.turn_y(y + 17, width))
+    pixel = pixels()
+    assert top < area.y1 + chart.row_y[-1] < end, (top, chart.row_y, end)
+    white = lv.color_hex(WHITE_HEX).full if passport.IS_COLOR else 1
+    assert all(pixel(area.x1 + 2, y) != white for y in range(top, end))
+
+
 def test_page(long):
     # long: only the transactions with rows below the first screen, or only the others. In
     # one run they take too long for the simulator's time limit.
     from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT
     from display import Display
     from pages import signing_overview_page
-    from signing_overview_chart import ARROW, ICON, RECT, STRIP_HEIGHT, Chart
+    from signing_overview_chart import ARROW, ICON, RECT, STRIP_HEIGHT, TEXT, Chart
     from styles.colors import FLOW_TOTAL_HEX, WHITE_HEX
     from views import Card
 
@@ -327,7 +353,7 @@ def test_page(long):
             (Transaction([Input(big + 1), Input(big, account=1)], sends(5, (big,)), warnings, fee=big + 1),
              ['Primary', '1 coin', '20999999.97690001', 'Savings', '1 coin', '20999999.97690000', '2 sources',
               '2 coins', '41999999.95380001', 'Change', '20999999.97690000', 'Fee', '20999999.97690001', '5 outputs',
-              '0.00000015', 'Outputs', 'Output 1', '0.00000001', 'Output 2', '0.00000002', 'Output 3', '0.00000003',
+              '0.00000015', 'Output 1', '0.00000001', 'Output 2', '0.00000002', 'Output 3', '0.00000003',
               'Output 4', '0.00000004', 'Output 5', '0.00000005'], '2 warnings follow', True),
             # The footer that isn't a warning, where there's room for it.
             (Transaction([Input(3 * 10 ** 6, keys=0)], sends(1)),
@@ -336,11 +362,10 @@ def test_page(long):
              ['212 coins', 'Self-Send 1', 'Self-Send 2'], None, False),
             (unverified, ['Unverified', 'Output 1', '0.00000001 BTC', 'Fee', 'Unverified'], '1 warning follows',
              False),
-            (Transaction([Input(10 ** 9)], sends(150)), ['150 outputs', '0.00011325 BTC', 'Outputs', 'Output 29',
-                                                         '+121 more', '0.00010890 BTC'], None, True),
+            (Transaction([Input(10 ** 9)], sends(150)), ['150 outputs', '0.00011325 BTC', 'Output 29', '+121 more',
+                                                         '0.00010890 BTC'], None, True),
             # Much change: that's what is listed.
-            (Transaction([Input(10 ** 6)], sends(1, (5, 6))), ['2 x Change', 'Change', 'Change 1', 'Change 2'], None,
-             True),
+            (Transaction([Input(10 ** 6)], sends(1, (5, 6))), ['2 x Change', 'Change 1', 'Change 2'], None, True),
             # The heading says whether one path or several are possible.
             (policy_transaction(policy, (0xfffffffd,)), ['Recovery', 'Signing path', 'Spend now (1-of-1)'], None,
              not passport.IS_COLOR),
@@ -369,7 +394,7 @@ def test_page(long):
             assert [text for text in found if text in shown] == shown, (shown, found)
             assert ('Signing path' in shown) == ('Signing path' in found), found
             first = [shape for _, _, shapes in flow.bands if isinstance(shapes, list) for shape in shapes]
-            # Every row of the first screen has an arrow, also the one that sums the rows below.
+            # Every row of the first screen has an arrow, also the one that sums others.
             assert sum(shape[0] == ARROW for shape in first) == len(overview.rows()[0])
             # In sats, each amount has the icon, as on the review pages.
             icons = [shape for shape in first if shape[0] == ICON and shape[3] == 'ICON_SATS']
@@ -393,6 +418,11 @@ def test_page(long):
             # total is on it, in its colour, and beside it the page is white.
             assert root.get_scroll_y() == page.home, (root.get_scroll_y(), page.home)
             assert (page.home > 0) == (len(overview.sources) > 1)
+            # The row that sums the others shows whole, instead of them.
+            assert not flow.unfolded and (flow.fold is not None) == long
+            if long:
+                lowest = max(shape[2] for shape in flow.bands[flow.fold][2] if shape[0] == TEXT)
+                assert area.y1 + lowest + 13 <= view.y2, (area.y1, lowest, view.y2)
             total = [shape for _, _, shapes in flow.bands if isinstance(shapes, list) for shape in shapes
                      if shape[0] == RECT and shape[5] == FLOW_TOTAL_HEX and shape[3] - shape[1] > 60]
             if overview.total() is not None:
@@ -404,27 +434,37 @@ def test_page(long):
                 white = lv.color_hex(WHITE_HEX).full if passport.IS_COLOR else 1
                 assert pixel(whole.x1, view.y1 + 1) == white, pixel(whole.x1, view.y1 + 1)
 
-            # The keys scroll all of it, drawing it without an error. The rows below the
-            # first screen are made as they come on screen, and only a few are kept, however
-            # many there are: enough for all those on screen, which are then made once.
-            for key, left in ((lv.KEY.UP, root.get_scroll_top), (lv.KEY.DOWN, root.get_scroll_bottom)):
+            # The keys scroll all of it, drawing it without an error, and always stop at the
+            # summary. Below that, the summed rows take the place of their sum. They are made
+            # as they come on screen, and only a few are kept, however many there are: enough
+            # for all those on screen, which are then made once. Not back up all of a long list:
+            # that takes too long.
+            passes = [(lv.KEY.UP, root.get_scroll_top), (lv.KEY.DOWN, root.get_scroll_bottom)]
+            for key, left in passes + (passes[:1] if len(charts[-1].below) < 10 else []):
                 assert key == lv.KEY.UP or (left() > 0) == scrolls, left()
+                stops = [root.get_scroll_y()]
                 for _ in range(60):
                     if left() <= 0:
                         break
                     before = left()
                     group.send_data(key)
                     assert left() < before, before
+                    stops.append(root.get_scroll_y())
+                    assert flow.unfolded == (stops[-1] > page.home), (stops, page.home)
+                    if long and key == lv.KEY.DOWN and stops[-2:-1] == [page.home]:
+                        check_line(charts[-1], coords(flow), view)
                     lv.refr_now(None)
                     y = coords(flow).y1
-                    on_screen = [shapes for top, bottom, shapes in flow.bands if not isinstance(shapes, list) and
+                    on_screen = [shapes for i, (top, bottom, shapes) in enumerate(flow.bands)
+                                 if flow.shows(i) and not isinstance(shapes, list) and
                                  y + top <= view.y2 and y + bottom >= view.y1]
                     assert all(index in flow.kept for index in on_screen), (on_screen, flow.kept)
                     assert len(flow.kept) <= signing_overview_page.MOST_KEPT, len(flow.kept)
-                assert left() <= 0
+                assert left() <= 0 and page.home in stops, (left(), stops, page.home)
+                if long and key == lv.KEY.DOWN:
+                    assert len(charts[-1].below) - 1 in flow.kept, flow.kept
             below = len(charts[-1].below)
             assert below == sum(not isinstance(shapes, list) for _, _, shapes in flow.bands)
-            assert not below or below - 1 in flow.kept, flow.kept
 
             # If there's no room for one, the kept ones make room.
             if below:

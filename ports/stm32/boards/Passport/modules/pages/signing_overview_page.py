@@ -13,7 +13,7 @@ from views import View
 FONT = lv.font_montserrat_16 if passport.IS_COLOR else lv.font_montserrat_16_mono
 # Wider than any text, so that none wraps.
 WIDEST = const(999)
-# The rows below the first screen whose shapes are kept: as many as can show at once.
+# The rows summed on the first screen whose shapes are kept: as many as can show at once.
 MOST_KEPT = const(8)
 
 
@@ -25,11 +25,14 @@ def text_width(text):
 
 class Drawing(View):
     # Draws a chart's shapes, on top of the view's background.
-    def __init__(self, bands, width, height, listed=None):
+    def __init__(self, bands, width, height, listed=None, fold=None):
         # listed: makes the shapes of a band that has an index instead.
+        # fold: the index of the band that sums those after it, which show once unfolded.
         super().__init__()
         self.bands = bands
         self.listed = listed
+        self.fold = fold
+        self.unfolded = False
         self.kept = {}
         self.set_size(width, height)
         self.set_no_scroll()
@@ -67,8 +70,8 @@ class Drawing(View):
             clip = event.get_clip_area()
             self.lvgl_root.get_coords(self.coords)
             x, y = self.coords.x1, self.coords.y1
-            for top, bottom, shapes in self.bands:
-                if y + top <= clip.y2 and y + bottom >= clip.y1:
+            for i, (top, bottom, shapes) in enumerate(self.bands):
+                if self.shows(i) and y + top <= clip.y2 and y + bottom >= clip.y1:
                     for shape in self.shapes(shapes):
                         self.draw(shape, x, y, clip)
         except Exception as e:
@@ -78,6 +81,9 @@ class Drawing(View):
         finally:
             if not passport.IS_COLOR:
                 driver.antialiasing = 1
+
+    def shows(self, i):
+        return self.fold is None or i < self.fold or (i > self.fold) == self.unfolded
 
     def shapes(self, shapes):
         if isinstance(shapes, list):
@@ -174,10 +180,22 @@ class SigningOverviewPage(LongTextPage):
             2 * (constants.CARD_BORDER_WIDTH + border)
         height = constants.CARD_CONTENT_HEIGHT_WITH_HEADER - border
         chart = Chart(overview, chain, text_width, width, height)
-        self.home = chart.home
-        self.container.add_child(Drawing(chart.bands, width, chart.height, chart.listed))
+        self.home = self.scroll_y = chart.opens_at
+        self.flow = Drawing(chart.bands, width, chart.height, chart.listed, chart.fold)
+        self.container.add_child(self.flow)
         if chart.strip:
             self.add_child(Drawing(chart.strip, width, STRIP_HEIGHT))
+
+    def on_scroll(self, event):
+        # Stops at the summary on the way, up or down. Below it, the outputs take the place
+        # of the row that sums them.
+        root = self.container.lvgl_root
+        y = root.get_scroll_y()
+        if (y - self.home) * (self.scroll_y - self.home) < 0:
+            root.scroll_to_y(self.home, lv.ANIM.OFF)
+            return
+        self.scroll_y = y
+        self.flow.unfolded = y > self.home
 
     def go_home(self):
         # The summary, which has the sources above it and the outputs below it.
@@ -186,6 +204,8 @@ class SigningOverviewPage(LongTextPage):
 
     def mount(self, lvgl_parent):
         super().mount(lvgl_parent)
+        # Goes away with the view.
+        self.container.lvgl_root.add_event_cb(self.on_scroll, lv.EVENT.SCROLL, None)
         self.go_home()
 
     async def display(self, auto_close_timeout=None):

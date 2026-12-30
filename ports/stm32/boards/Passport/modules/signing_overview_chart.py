@@ -4,9 +4,9 @@
 # signing_overview_chart.py - Lays out the Signing Overview: coins flow into one line
 # with the total in it, and the outputs branch off that line.
 #
-# With more rows than fit, the first screen sums them: each source is above it, and below
-# it is a line of its own that each output branches off. Everything is placed once, but the
-# shapes of the outputs below are only made when they're drawn: all of them at once take
+# With more rows than fit, the first screen sums them: each source is above it, and its last
+# row sums the outputs, which take that row's place further down. Everything is placed once,
+# but the shapes of those outputs are only made when they're drawn: all of them at once take
 # more memory than mono has to spare.
 
 import passport
@@ -30,8 +30,6 @@ STRAND_WIDTH = const(26)
 STRIP_HEIGHT = const(22)
 # From the right edge to the left of the scrollbar.
 SCROLLBAR_ROOM = const(11)
-# The heading of the outputs below the first screen.
-HEADING_HEIGHT = const(28)
 # The sats icon and the space after it.
 SATS_WIDTH = const(11)
 # The curve of a strand: how far down it is, in 64ths, at each x.
@@ -97,8 +95,10 @@ class Chart:
         # The colors of the turns, which share them.
         self.fades = {}
         # (top, bottom, shapes) of parts of the page, to draw only those on screen. For a
-        # row below the first screen, its index instead of its shapes: listed() makes them.
+        # row summed on the first screen, its index instead of its shapes: listed() makes them.
         self.bands = []
+        # The index of the band that sums those after it, if any: either it shows, or they do.
+        self.fold = None
         self.strip = None
         self.view = height
         if overview.warnings:
@@ -117,8 +117,6 @@ class Chart:
         self.add_sources()
         self.add_total(render(total))
         self.add_outputs()
-        if self.below:
-            self.add_list('Outputs' if not self.below[0][2] else 'Self-Sends' if overview.self_send else 'Change')
         if overview.paths is not None:
             self.add_paths(overview.paths)
         elif not overview.warnings and overview.footer() and self.view - self.height >= 26:
@@ -195,9 +193,12 @@ class Chart:
             # Mono's scrollbar never fades: clear of it, unless the amounts are too wide.
             text_x = max(min(text_x, self.trunk + self.gap + 12), text_x - SCROLLBAR_ROOM)
         self.text_x = min(self.trunk + 44, text_x)
-        self.more_y = max(end + 8, self.home + self.view) + HEADING_HEIGHT
+        # Where the page opens. If the first screen is too tall, its last row still shows whole:
+        # further down the rows that it sums take its place.
+        self.opens_at = self.home
         if self.below:
-            end = self.more_y + OUTPUT_PITCH * len(self.below) - 1
+            self.opens_at = max(self.home, end - self.view)
+            end = self.row_y[-1] + OUTPUT_PITCH * len(self.below) - 1
         self.height = end
         return True
 
@@ -405,31 +406,29 @@ class Chart:
             self.small_radius, self.tip = 3, self.text_x - 2
         self.remaining = self.trunk
         self.reached = self.bend - self.trunk // 2 + self.radius + self.trunk
-        self.line_color = self.total_color
 
         parts = shares([row.value for row in self.rows], self.trunk)
         for i, (row, part, y) in enumerate(zip(self.rows, parts, self.row_y)):
             self.band()
+            self.start = self.remaining, self.reached
             after = self.branch(row, y, part, i == len(parts) - 1, self.short and row.fee)
         if self.below:
             self.chevron(after + 7, y + 9)
+            self.add_list(part)
 
-    def add_list(self, heading):
-        # The rows that the last one on the first screen sums, off a line of their own.
-        y = self.more_y - HEADING_HEIGHT
-        self.band()
-        self.rect(4, y + 2, self.width - 5, y + 2, LIGHT_GREY_HEX)
-        self.centered(self.width // 2, y + 6, heading, HIGHLIGHT_TEXT_HEX)
-        self.line_color = FLOW_OWN_HEX if self.below[0][2] else FLOW_END_HEX
-        self.parts = shares([row[1] for row in self.below], self.trunk)
+    def add_list(self, part):
+        # The rows that the last one on the first screen sums. They start in its place, and
+        # branch off the same line, which has this part left for them.
+        self.fold = len(self.bands) - 1
+        self.parts = shares([row[1] for row in self.below], part)
         for i in range(len(self.below)):
             y, _, reached = self.before(i)
             self.bands.append((min(reached, y - 2), y + 2 * LINE_HEIGHT + 3, i))
 
     def before(self, i):
-        # Where a row below the first screen goes, and what the ones above it left of the line.
-        y = self.more_y + OUTPUT_PITCH * i
-        remaining, reached = self.trunk, self.more_y - 4
+        # Where a summed row goes, and what the ones above it left of the line.
+        y = self.row_y[-1] + OUTPUT_PITCH * i
+        remaining, reached = self.start
         for part in self.parts[:i]:
             remaining -= part
         if i:
@@ -439,7 +438,7 @@ class Chart:
         return y, remaining, reached
 
     def listed(self, i):
-        # The shapes of a row below the first screen.
+        # The shapes of a summed row.
         self.bands = []
         self.band()
         y, self.remaining, self.reached = self.before(i)
@@ -467,7 +466,7 @@ class Chart:
 
     def branch(self, row, y, part, last, one_line=False):
         # Returns where its name ends.
-        line = self.line_color
+        line = self.total_color
         width = self.line_width(part, row.style == HOLLOW)
         middle = y + (8 if one_line else 17)
         x1 = 2 if last else 2 + max(0, round(self.remaining - part))
