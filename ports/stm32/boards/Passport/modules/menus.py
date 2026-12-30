@@ -488,7 +488,7 @@ def developer_pubkey_menu():
          'is_visible': lambda: not has_dev_pubkey()},
         {'icon': 'ICON_ONE_KEY', 'label': 'View PubKey', 'flow': ViewDevPubkeyFlow,
          'is_visible': has_dev_pubkey},
-        {'icon': 'ICON_CANCEL', 'label': 'Remove Pubkey', 'flow': RemoveDevPubkeyFlow,
+        {'icon': 'ICON_CANCEL', 'label': 'Remove PubKey', 'flow': RemoveDevPubkeyFlow,
          'is_visible': has_dev_pubkey}
     ]
 
@@ -523,7 +523,7 @@ def advanced_menu():
         {'icon': 'ICON_SEED', 'label': 'View Seed Words', 'flow': ViewSeedWordsFlow, 'is_visible': has_seed,
          'statusbar': {'title': 'SEED WORDS', 'icon': 'ICON_SEED'},
          'args': {'qr_button': True}},
-        {'icon': 'ICON_ONE_KEY', 'label': 'Developer Pubkey', 'submenu': developer_pubkey_menu,
+        {'icon': 'ICON_ONE_KEY', 'label': 'Developer PubKey', 'submenu': developer_pubkey_menu,
          'statusbar': {'title': 'DEV. PUBKEY'}},
         {'icon': 'ICON_MICROSD', 'label': 'microSD', 'submenu': microsd_menu},
         {'icon': 'ICON_FILE', 'label': 'Load Transaction', 'flow': LoadTransactionFlow},
