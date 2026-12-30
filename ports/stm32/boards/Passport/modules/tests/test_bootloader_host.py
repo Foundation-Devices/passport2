@@ -5,6 +5,7 @@
 
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 
@@ -207,15 +208,21 @@ int main(void) {
 ''')
 
 
-def test_missing_glyphs_are_empty_c(tmp_path):
-    fonts = ((BOARD / 'include/passport_fonts.h').read_text().replace('#pragma once', '') +
-             (BOARD / 'bootloader/passport_fonts.c').read_text().replace('#include "passport_fonts.h"', ''))
+def bootloader_fonts():
+    return ((BOARD / 'include/passport_fonts.h').read_text().replace('#pragma once', '') +
+            (BOARD / 'bootloader/passport_fonts.c').read_text().replace('#include "passport_fonts.h"', ''))
+
+
+def text_helpers():
     source = (BOARD / 'common/display.c').read_text()
-    text_helpers = source[source.index("// A character the font doesn't have"):source.index('void display_rect(')]
+    return source[source.index("// A character the font doesn't have"):source.index('void display_rect(')]
+
+
+def test_missing_glyphs_are_empty_c(tmp_path):
     build_and_run(tmp_path, 'missing_glyphs', HAL_STUB + '''
 #define SCREEN_WIDTH 240
 #define CENTER_X 32767
-''' + fonts + '''
+''' + bootloader_fonts() + '''
 static int drawn, last_x;
 
 void lcd_set_pixel(int16_t x, int16_t y, uint16_t color) {}
@@ -226,7 +233,7 @@ static void display_glyph(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_
     drawn++;
     last_x = x;
 }
-''' + text_helpers + '''
+''' + text_helpers() + '''
 // Leaves garbage where the next call keeps its locals.
 static __attribute__((noinline)) void dirty_stack(void) {
     volatile uint8_t junk[512];
@@ -256,6 +263,42 @@ int main(void) {
     int x = last_x;
     display_text("2\\x01.\\xFF" "5", 0, 0, &FontTiny, 0);
     assert(last_x == x);
+    return 0;
+}
+''')
+
+
+def test_fatal_errors_fit_on_the_page_c(tmp_path):
+    source = (BOARD / 'bootloader/ui.c').read_text()
+    wrap = source[source.index('uint16_t ui_draw_wrapped_text('):source.index('KEY_ID STD_KEYS')]
+    messages = [message for name in ('main.c', 'update.c') for message in
+                re.findall(r'ui_show_fatal_error\(\s*(".*?")\);', (BOARD / 'bootloader' / name).read_text(), re.S)]
+    assert len(messages) >= 15
+    build_and_run(tmp_path, 'fatal_errors', HAL_STUB + '''
+#define SCREEN_WIDTH 240
+#define SIDE_MARGIN 16
+#define CENTER_X 32767
+#define COLOR_TEXT_GREY 0
+// What the card has room for under the error icon.
+#define MAX_LINES 5
+''' + bootloader_fonts() + '''
+void lcd_set_pixel(int16_t x, int16_t y, uint16_t color) {}
+
+static void display_glyph(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t* glyph, uint16_t color) {
+    // The last line is level with the lower corners of the card, so it has less room at the sides.
+    if (y >= (MAX_LINES - 1) * FontTiny.leading) {
+        assert(x >= 30 && x + w <= SCREEN_WIDTH - 30);
+    }
+}
+''' + text_helpers() + wrap + '''
+int main(void) {
+    char* messages[] = {
+        ''' + ',\n        '.join(messages) + '''
+    };
+    for (size_t i = 0; i < sizeof(messages) / sizeof(messages[0]); i++) {
+        uint16_t height = ui_draw_wrapped_text(SIDE_MARGIN, 0, SCREEN_WIDTH - SIDE_MARGIN * 2, messages[i], true);
+        assert(height > 0 && height <= MAX_LINES * FontTiny.leading);
+    }
     return 0;
 }
 ''')
