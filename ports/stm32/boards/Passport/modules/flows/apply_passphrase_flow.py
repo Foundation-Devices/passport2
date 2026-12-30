@@ -102,7 +102,7 @@ Passport clears your passphrase when you shut down. You can save an encrypted co
 
         if error is not None:
             if error is Error.NOT_BIP39_MODE:
-                await ErrorPage(text='Unable to {} passphrase. Not in BIP39 mode.'.format(self.msg.lower())).show()
+                await ErrorPage(text="This seed was imported without seed words, so it can't use a passphrase.").show()
             else:
                 await ErrorPage(text='Unable to {} passphrase.'.format(self.msg.lower())).show()
             self.set_result(False)

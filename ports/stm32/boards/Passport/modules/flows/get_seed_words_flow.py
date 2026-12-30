@@ -12,15 +12,21 @@ class GetSeedWordsFlow(Flow):
         self.external_key = external_key
 
     async def get_words(self):
+        from errors import Error
         from tasks import get_seed_words_task
         from utils import spinner_task, get_words_from_seed
-        from pages import ErrorPage
+        from pages import ErrorPage, InfoPage
 
         if self.external_key:
             (words, error) = get_words_from_seed(self.external_key)
         else:
             (words, error) = await spinner_task(text='Retrieving Seed',
                                                 task=get_seed_words_task)
+
+        if error is Error.NOT_BIP39_MODE:
+            await InfoPage(text='This seed was imported without seed words, so there are none to show.').show()
+            self.set_result(None)
+            return
 
         if error is not None or words is None:
             await ErrorPage(text='Unable to retrieve seed: {}'.format(error)).show()
