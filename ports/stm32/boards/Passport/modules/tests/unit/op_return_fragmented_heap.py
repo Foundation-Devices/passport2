@@ -3,6 +3,7 @@
 #
 # The review page of an output with a long OP_RETURN message shows on a heap that has room
 # for only three more copies of the message: a review that makes more runs out of memory.
+# Saving the signed transaction in hex needs room for only one.
 
 import gc
 
@@ -13,7 +14,10 @@ from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from pages import LongTextPage
 from psbt import psbtOutputProxy
 from serializations import CTxOut
+from trezorcrypto import sha256
+from ubinascii import hexlify
 from uio import BytesIO
+from utils import HexWriter
 
 LINES = ['Line {} of a message that is much longer than most'.format(line) for line in range(100, 200)]
 MESSAGE = '\n'.join(LINES)
@@ -79,6 +83,29 @@ def take_blocks(size):
             return taken
 
 
+def leave_room_for(copies):
+    # A page also needs small blocks, the largest of 0.6 KB.
+    held = fragment_heap([768] * 48 + [COPY] * copies)
+    # Garbage freed after the fill can leave another block a copy fits in: hold those too,
+    # and give back as many as asked for.
+    taken = take_blocks(COPY)
+    assert len(taken) >= copies, len(taken)
+    for i in range(copies):
+        taken[i] = None
+    return held, taken
+
+
+class File:
+    # Keeps what is written as its size and hash.
+    def __init__(self):
+        self.size = 0
+        self.hash = sha256()
+
+    def write(self, data):
+        self.size += len(data)
+        self.hash.update(data)
+
+
 def show(parent, transaction):
     # The first review page, as the flow shows it.
     flow = SignPsbtCommonFlow(0)
@@ -99,27 +126,33 @@ common.ui, common.settings = UI(), {}
 parent = lv.obj(lv.scr_act())
 parent.set_size(230, 220)
 parent.set_flex_flow(lv.FLEX_FLOW.COLUMN)
-held = taken = None
+held = None
 try:
     # The first page also imports what showing one needs.
     show(parent, Transaction(b'memo')).unmount()
 
     transaction = Transaction(MESSAGE.encode())
-    # A page also needs small blocks, the largest of 0.6 KB.
-    held = fragment_heap([768] * 48 + [COPY] * 3)
-    # Garbage freed after the fill can leave another block a copy fits in: hold those too,
-    # and give back three.
-    taken = take_blocks(COPY)
-    assert len(taken) >= 3, len(taken)
-    for i in range(3):
-        taken[i] = None
+    held = leave_room_for(3)
     page = show(parent, transaction)
-    held = taken = None
+    held = None
     gc.collect()
     assert page.text.lvgl_root.get_text().endswith('\n' + MESSAGE)
     page.unmount()
+    page = None
+
+    file = File()
+    writer = HexWriter(file)
+    held = leave_room_for(1)
+    writer.write(transaction.output.serialize())
+    held = None
+    gc.collect()
+    output = bytes(8) + b'\xfd' + bytes([(len(MESSAGE) + 4) & 0xff, (len(MESSAGE) + 4) >> 8]) + \
+        transaction.output.scriptPubKey
+    assert writer.tell() == len(output) and file.size == 2 * len(output), (writer.tell(), file.size)
+    assert file.hash.digest() == sha256(hexlify(output)).digest()
+    assert writer.checksum.digest() == sha256(output).digest()
 finally:
-    held = taken = None
+    held = None
     parent.delete()
     common.ui, common.settings = original
 
