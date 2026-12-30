@@ -44,34 +44,34 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
         is_comp = self.psbt.is_complete()
         target_fname = signed_psbt_filename(base, is_comp)
 
-        result_1 = await SaveToMicroSDFlow(filename=target_fname,
-                                           write_fn=self.write_psbt_fn,
-                                           success_text="PSBT",
-                                           path=orig_path,
-                                           automatic=False,
-                                           auto_prompt=True,
-                                           show_progress=True,
-                                           progress_text=self.SAVING,
-                                           failure_text=self.SAVE_FAILED).run()
-        if not result_1:
+        saved = await SaveToMicroSDFlow(filename=target_fname,
+                                        write_fn=self.write_psbt_fn,
+                                        success_text="PSBT",
+                                        path=orig_path,
+                                        automatic=False,
+                                        auto_prompt=True,
+                                        show_progress=True,
+                                        progress_text=self.SAVING,
+                                        failure_text=self.SAVE_FAILED).run()
+        if not saved:
             # SaveToMicroSDFlow has shown why, and this state runs again.
             return
 
         if is_comp:
             target2_fname = base + '-final.txn'
-            result_2 = await SaveToMicroSDFlow(filename=target2_fname,
-                                               write_fn=self.write_final_fn,
-                                               success_text="transaction",
-                                               path=orig_path,
-                                               automatic=False,
-                                               auto_prompt=True,
-                                               show_progress=True,
-                                               progress_text=self.SAVING,
-                                               failure_text=self.SAVE_FAILED).run()
-            if not result_2:
-                return
+            saved = await SaveToMicroSDFlow(filename=target2_fname,
+                                            write_fn=self.write_final_fn,
+                                            success_text="transaction",
+                                            path=orig_path,
+                                            automatic=False,
+                                            auto_prompt=True,
+                                            show_progress=True,
+                                            progress_text=self.SAVING,
+                                            failure_text=self.SAVE_FAILED).run()
 
-        if self.added_signature:
+        # Without the transaction, the signed PSBT is still enough to send it. The original
+        # stays then, to try again.
+        if saved and self.added_signature:
             securely_blank_file(self.file_path)
         self.goto(self.show_success)
 

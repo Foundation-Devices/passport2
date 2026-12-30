@@ -91,13 +91,15 @@ class MockFilePickerFlow:
 class MockSaveToMicroSDFlow:
     # What each save shows while it writes and when it fails.
     texts = []
+    # Which saves work, in turn; then all of them.
+    results = []
 
     def __init__(self, filename, path=None, progress_text=None, failure_text=None, **kwargs):
         events.append(('save', filename, path))
         self.texts.append((progress_text, failure_text))
 
     async def run(self):
-        return '/sd/saved'
+        return '/sd/saved' if not self.results or self.results.pop(0) else None
 
 
 class MockShowQRPage:
@@ -244,9 +246,28 @@ async def run_tests():
                   "Couldn't save the transaction to microSD. Check the card is inserted and has space, then try again.")
         assert MockSaveToMicroSDFlow.texts == [saving] * 4, MockSaveToMicroSDFlow.texts
 
+        # A signed PSBT that wasn't saved is saved again.
+        success = ('success', 'Signature added', microns.ScanQR)
+        save_part = ('save', 'tx-part.psbt', '/sd/transactions')
+        blank = ('blank', '/sd/transactions/tx-part.psbt')
+        events.clear()
+        MockSaveToMicroSDFlow.results = [False, True]
+        await flows.SignPsbtMicroSDFlow().run()
+        assert events[2:] == [save_part, save_part, blank, success], events
+
+        # A complete one is enough without the transaction, but the original isn't erased then.
+        Scenario.complete = True
+        saves = [('save', 'tx-part-signed.psbt', '/sd/transactions'),
+                 ('save', 'tx-part-final.txn', '/sd/transactions')]
+        for saved, erased in ((True, [blank]), (False, [])):
+            events.clear()
+            MockSaveToMicroSDFlow.results = [True, saved]
+            await flows.SignPsbtMicroSDFlow().run()
+            assert events[2:] == saves + erased + [success], events
+        Scenario.complete = False
+
         # From the success page, the signed PSBT is shown as a psbt UR. Going back from
         # it returns to the success page.
-        success = ('success', 'Signature added', microns.ScanQR)
         events.clear()
         Scenario.success = [False]
         assert isinstance(await flows.SignPsbtMicroSDFlow().run(), MockPsbt)
@@ -342,6 +363,7 @@ async def run_tests():
         Scenario.out_of_memory = False
         Scenario.padding = 0
         Scenario.success = []
+        MockSaveToMicroSDFlow.results = []
         for path in (PICKED, WRITTEN):
             try:
                 os.remove(path)
