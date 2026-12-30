@@ -166,6 +166,11 @@ class NoValueCache:
         pass
 
 
+class UI:
+    def set_page(self, page):
+        pass
+
+
 class ReviewFlow(SignPsbtCommonFlow):
     def __init__(self, psbt):
         super().__init__(0)
@@ -386,8 +391,10 @@ async def run_test():
         assert overview.footer() == '1 warning follows'
 
 
-originals = (common.settings, common.pa, stash.SensitiveValues, history.OutptValueCache, history.verify_amount)
+originals = (common.settings, common.ui, common.pa, stash.SensitiveValues, history.OutptValueCache,
+             history.verify_amount)
 common.settings = MemorySettings()
+common.ui = UI()
 common.pa = Seed()
 stash.SensitiveValues = SeedSecrets
 history.OutptValueCache = NoValueCache
@@ -395,6 +402,7 @@ history.verify_amount = lambda *args: None
 try:
     uasyncio.run(run_test())
 finally:
-    common.settings, common.pa, stash.SensitiveValues, history.OutptValueCache, history.verify_amount = originals
+    (common.settings, common.ui, common.pa, stash.SensitiveValues, history.OutptValueCache,
+     history.verify_amount) = originals
 
 return_value.write(b'OK')

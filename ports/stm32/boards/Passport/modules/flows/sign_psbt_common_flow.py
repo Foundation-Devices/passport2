@@ -21,14 +21,21 @@ FEE_WARNINGS = ('Big Fee', 'Huge Fee', 'Unverified Fee')
 
 
 def page_parts(*parts):
-    # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one text.
+    # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one
+    # text. They join in one go, because a long message leaves no memory for a copy per part.
     merged = []
+    texts = []
     for part in parts:
         for item in part if isinstance(part, list) else [part]:
-            if isinstance(item, str) and merged and isinstance(merged[-1], str):
-                merged[-1] = '{}\n{}'.format(merged[-1], item)
-            else:
-                merged.append(item)
+            if isinstance(item, str):
+                texts.append(item)
+                continue
+            if texts:
+                merged.append('\n'.join(texts))
+                texts = []
+            merged.append(item)
+    if texts:
+        merged.append('\n'.join(texts))
     return merged[0] if len(merged) == 1 else merged
 
 
@@ -192,9 +199,17 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(None)
 
     async def show_overview(self):
+        import common
+        from pages import Page
+
         try:
             from pages.signing_overview_page import SigningOverviewPage
-            return await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+            result = await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+            if result:
+                # Free its memory for the first review page, which may have a long OP_RETURN
+                # message. That page shows before the next redraw, so this empty one never does.
+                common.ui.set_page(Page())
+            return result
         except Exception:
             self.overview = None
 
@@ -212,8 +227,7 @@ class SignPsbtCommonFlow(Flow):
         for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
-            text, margins = self.render_output(output)
-            yield page_parts(recolor(HIGHLIGHT_TEXT_HEX, title), text), margins
+            yield self.render_output(title, output)
 
         if not self.psbt.self_send:
             if not any(output.is_change for output in self.psbt.outputs):
@@ -344,31 +358,34 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(self.psbt)
             # or in error self.set_result(None)
 
-    def render_output(self, o):
+    def render_output(self, title, o):
         # Pretty-print a transactions output, with the side margins for its page.
         # - expects CTxOut object
         # - gives the user-visible page_parts(), and the margins for review_pages()
         #
         from public_constants import MARGIN_FOR_ADDRESSES
 
+        title = recolor(HIGHLIGHT_TEXT_HEX, title)
         heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
         val = render_amount(self.chain, o.nValue)
+        dest_heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
+
+        if o.scriptPubKey[:1] == b'\x6a':
+            message = self.chain.op_return_message(o.scriptPubKey)
+            if message is not None:
+                # A long message leaves no memory for copies: the script is no longer needed,
+                # and the message is a text of its own.
+                o.scriptPubKey = None
+                parts = page_parts(title, heading, val, dest_heading, 'OP_RETURN\n',
+                                   recolor(HIGHLIGHT_TEXT_HEX, 'Message'))
+                if isinstance(parts, str):
+                    parts = [parts]
+                parts.append(render_op_return_message(message))
+                # A message is no address, so its page gets the standard margins.
+                return parts, None
+
         dest = self.chain.render_address(o.scriptPubKey)
-
-        if dest.startswith("OP_RETURN"):
-            # user-defined message starts after "OP_RETURN:\n"
-            message = dest.split('\n', 1)[1]
-            # A message is no address, so its page gets the standard margins.
-            return page_parts(heading, val, '\n{}\nOP_RETURN\n\n{}\n{}'.format(
-                recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-                recolor(HIGHLIGHT_TEXT_HEX, 'Message'),
-                render_op_return_message(message))), None
-
-        dest = stylize_address(dest)
-
-        return page_parts(heading, val, '\n{}\n{}'.format(
-            recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-            dest)), MARGIN_FOR_ADDRESSES
+        return page_parts(title, heading, val, dest_heading, stylize_address(dest)), MARGIN_FOR_ADDRESSES
 
     def render_change(self, title, o, suspicious):
         # verify_change() has derived every change output before the review.
