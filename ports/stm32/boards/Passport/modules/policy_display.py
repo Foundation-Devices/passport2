@@ -555,7 +555,7 @@ def _path_name(path):
     return name
 
 
-def compatible_path_indexes(policy, tx_version, lock_time, sequence, leaves=None):
+def compatible_path_indexes(policy, tx_version, lock_time, sequence, leaves=None, paths=None):
     """Return paths whose timelocks are permitted by the transaction fields.
 
     This does not claim that a timelock has matured. It only rules out paths
@@ -564,9 +564,11 @@ def compatible_path_indexes(policy, tx_version, lock_time, sequence, leaves=None
 
     For a Taproot input, leaves lists where Passport signs, as a spend plan does:
     a signature can only be used in its own leaf, or the key path.
+
+    paths is policy_paths(policy), for a caller that asks about many inputs.
     """
     compatible = []
-    for index, path in enumerate(policy_paths(policy)):
+    for index, path in enumerate(paths or policy_paths(policy)):
         allowed = leaves is None or path['leaf'] in leaves
         for kind, value in path['locks']:
             if kind == 'older':
@@ -593,10 +595,11 @@ def compatible_path_indexes(policy, tx_version, lock_time, sequence, leaves=None
     return tuple(compatible)
 
 
-def signed_path_indexes(policy, leaves):
+def signed_path_indexes(policy, leaves, paths=None):
     """Return the Taproot paths Passport's signatures are for: those with one of its
-    keys, in a leaf the spend plan signs or the key path. Timelocks aren't checked."""
-    return tuple(index for index, path in enumerate(policy_paths(policy))
+    keys, in a leaf the spend plan signs or the key path. Timelocks aren't checked.
+    paths is as above."""
+    return tuple(index for index, path in enumerate(paths or policy_paths(policy))
                  if path['leaf'] in leaves and
                  any(key in policy.owned_key_indexes for key in path['keys']))
 

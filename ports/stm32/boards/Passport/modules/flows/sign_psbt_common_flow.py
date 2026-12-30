@@ -283,7 +283,7 @@ class SignPsbtCommonFlow(Flow):
             self.goto(self.sign_transaction, save_curr=False)
             return
 
-        from policy_display import compatible_path_indexes, signed_path_indexes
+        from policy_display import compatible_path_indexes, policy_paths, signed_path_indexes
         from psbt_display import input_numbers
         # Inputs, one bit each, by the spending paths Passport's signatures allow in
         # them: those whose timelocks the transaction meets. A Taproot signature is for
@@ -292,13 +292,16 @@ class SignPsbtCommonFlow(Flow):
         groups = {}
         count = len(self.psbt.inputs)
         try:
+            # Listed once, and each input's leaves come from the input table: with
+            # hundreds of inputs, doing both again for each one froze this page.
+            all_paths = policy_paths(policy)
             for input_index, txin in self.psbt.input_iter():
-                leaves = self.psbt.inputs[input_index].policy_leaves
+                leaves = self.psbt.inputs.get_policy_leaves(input_index)
                 if leaves is not None:
                     compatible = compatible_path_indexes(
-                        policy, self.psbt.txn_version, self.psbt.lock_time, txin.nSequence, leaves or None)
+                        policy, self.psbt.txn_version, self.psbt.lock_time, txin.nSequence, leaves or None, all_paths)
                     unusable = tuple(
-                        index for index in signed_path_indexes(policy, leaves) if index not in compatible)
+                        index for index in signed_path_indexes(policy, leaves, all_paths) if index not in compatible)
                     paths = (compatible, unusable)
                     if paths not in groups:
                         groups[paths] = bytearray((count + 7) // 8)
