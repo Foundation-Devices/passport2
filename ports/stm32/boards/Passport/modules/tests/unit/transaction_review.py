@@ -30,7 +30,7 @@ class Transaction:
             self.outputs.append(output)
         self.self_send = self_send
         self.warnings = warnings
-        # The message of an OP_RETURN first output, as Chain.render_address() shows it.
+        # The message of an OP_RETURN first output.
         self.op_return = op_return
 
     def output_iter(self):
@@ -38,7 +38,7 @@ class Transaction:
         for index in range(len(self.outputs)):
             output.nValue = index + 1
             if index == 0 and self.op_return is not None:
-                output.scriptPubKey = 'OP_RETURN:\n{}'.format(self.op_return)
+                output.scriptPubKey = b'\x6a' + self.op_return.encode()
             else:
                 output.scriptPubKey = 'destination-{}'.format(index)
             yield index, output
@@ -52,6 +52,9 @@ class Chain:
 
     def render_value(self, value):
         return str(value), 'BTC'
+
+    def op_return_message(self, script):
+        return script[1:].decode()
 
     def render_address(self, script):
         return script

@@ -30,7 +30,7 @@ class Output:
 
 class PSBT:
     input_iter = psbtObject.input_iter
-    output_iter = psbtObject.output_iter
+    copy_outputs = psbtObject.copy_outputs
     input_witness_iter = psbtObject.input_witness_iter
 
     def __init__(self, raw):

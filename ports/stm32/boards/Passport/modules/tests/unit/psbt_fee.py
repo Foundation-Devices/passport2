@@ -309,12 +309,12 @@ class MockFlow:
         self.psbt = psbt
 
 
-review = SignPsbtCommonFlow.render_fee(MockFlow(unverified_fee_psbt))
+review = SignPsbtCommonFlow.render_fee(MockFlow(unverified_fee_psbt), 1000)
 assert 'Unverified' in review
 assert '4000 sats' not in review
 assert '5000 sats' not in review
 
-review = SignPsbtCommonFlow.render_fee(MockFlow(verified_fee_psbt))
+review = SignPsbtCommonFlow.render_fee(MockFlow(verified_fee_psbt), 1000)
 # The total is the 1000 sats sent plus the fee.
 assert review == [recolor(HIGHLIGHT_TEXT_HEX, 'Network Fee'), ('ICON_SATS', TEXT_GREY_HEX, '4000'),
                   '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Total'), ('ICON_SATS', TEXT_GREY_HEX, '5000')]

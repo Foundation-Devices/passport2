@@ -753,7 +753,7 @@ def test_finalized_save_progress_climbs_through_every_pass(psbt_module, monkeypa
 
     class PSBT:
         input_iter = psbt_class.input_iter
-        output_iter = psbt_class.output_iter
+        copy_outputs = psbt_class.copy_outputs
         input_witness_iter = psbt_class.input_witness_iter
 
         def __init__(self):
@@ -804,7 +804,7 @@ def test_a_failed_finalization_leaves_no_change_for_the_next(psbt_module, monkey
 
     class PSBT:
         input_iter = psbt_class.input_iter
-        output_iter = psbt_class.output_iter
+        copy_outputs = psbt_class.copy_outputs
         input_witness_iter = psbt_class.input_witness_iter
 
         def __init__(self):

@@ -21,14 +21,21 @@ FEE_WARNINGS = ('Big Fee', 'Huge Fee', 'Unverified Fee')
 
 
 def page_parts(*parts):
-    # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one text.
+    # LongTextPage parts. Adjacent texts join line by line, so a page without icons stays one
+    # text. They join in one go, because a long message leaves no memory for a copy per part.
     merged = []
+    texts = []
     for part in parts:
         for item in part if isinstance(part, list) else [part]:
-            if isinstance(item, str) and merged and isinstance(merged[-1], str):
-                merged[-1] = '{}\n{}'.format(merged[-1], item)
-            else:
-                merged.append(item)
+            if isinstance(item, str):
+                texts.append(item)
+                continue
+            if texts:
+                merged.append('\n'.join(texts))
+                texts = []
+            merged.append(item)
+    if texts:
+        merged.append('\n'.join(texts))
     return merged[0] if len(merged) == 1 else merged
 
 
@@ -198,9 +205,17 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(None)
 
     async def show_overview(self):
+        import common
+        from pages import Page
+
         try:
             from pages.signing_overview_page import SigningOverviewPage
-            return await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+            result = await SigningOverviewPage(self.overview, self.chain, card_header={'title': 'Overview'}).show()
+            if result:
+                # Free its memory for the first review page, which may have a long OP_RETURN
+                # message. That page shows before the next redraw, so this empty one never does.
+                common.ui.set_page(Page())
+            return result
         except Exception:
             self.overview = None
 
@@ -215,11 +230,14 @@ class SignPsbtCommonFlow(Flow):
 
         # A suspicious change warning carries (output index, reason, path).
         suspicious = [warning[1][0] for warning in self.psbt.warnings if warning[0] == 'Suspicious Change Outputs']
+        # Added up here: reading a long OP_RETURN output once more just for the total can
+        # run out of memory.
+        sent = 0
         for (index, output), title in zip(self.psbt.output_iter(), self.output_titles()):
             if self.psbt.outputs[index].is_change and not self.psbt.self_send:
                 continue
-            text, margins = self.render_output(output)
-            yield page_parts(recolor(HIGHLIGHT_TEXT_HEX, title), text), margins
+            sent += output.nValue
+            yield self.render_output(title, output)
 
         if not self.psbt.self_send:
             if not any(output.is_change for output in self.psbt.outputs):
@@ -228,7 +246,7 @@ class SignPsbtCommonFlow(Flow):
                 if self.psbt.outputs[index].is_change:
                     yield self.render_change(title, output, index in suspicious), MARGIN_FOR_ADDRESSES
 
-        fee_text = self.render_fee()
+        fee_text = self.render_fee(sent)
         fee_warnings = [warning for warning in self.psbt.warnings if warning[0] in FEE_WARNINGS]
         if fee_warnings:
             for warning in fee_warnings:
@@ -363,31 +381,34 @@ class SignPsbtCommonFlow(Flow):
             self.set_result(self.psbt)
             # or in error self.set_result(None)
 
-    def render_output(self, o):
+    def render_output(self, title, o):
         # Pretty-print a transactions output, with the side margins for its page.
         # - expects CTxOut object
         # - gives the user-visible page_parts(), and the margins for review_pages()
         #
         from public_constants import MARGIN_FOR_ADDRESSES
 
+        title = recolor(HIGHLIGHT_TEXT_HEX, title)
         heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
         val = render_amount(self.chain, o.nValue)
+        dest_heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
+
+        if o.scriptPubKey[:1] == b'\x6a':
+            message = self.chain.op_return_message(o.scriptPubKey)
+            if message is not None:
+                # A long message leaves no memory for copies: the script is no longer needed,
+                # and the message is a text of its own.
+                o.scriptPubKey = None
+                parts = page_parts(title, heading, val, dest_heading, 'OP_RETURN\n',
+                                   recolor(HIGHLIGHT_TEXT_HEX, 'Message'))
+                if isinstance(parts, str):
+                    parts = [parts]
+                parts.append(render_op_return_message(message))
+                # A message is no address, so its page gets the standard margins.
+                return parts, None
+
         dest = self.chain.render_address(o.scriptPubKey)
-
-        if dest.startswith("OP_RETURN"):
-            # user-defined message starts after "OP_RETURN:\n"
-            message = dest.split('\n', 1)[1]
-            # A message is no address, so its page gets the standard margins.
-            return page_parts(heading, val, '\n{}\nOP_RETURN\n\n{}\n{}'.format(
-                recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-                recolor(HIGHLIGHT_TEXT_HEX, 'Message'),
-                render_op_return_message(message))), None
-
-        dest = stylize_address(dest)
-
-        return page_parts(heading, val, '\n{}\n{}'.format(
-            recolor(HIGHLIGHT_TEXT_HEX, 'Destination'),
-            dest)), MARGIN_FOR_ADDRESSES
+        return page_parts(title, heading, val, dest_heading, stylize_address(dest)), MARGIN_FOR_ADDRESSES
 
     def render_change(self, title, o, suspicious):
         # verify_change() has derived every change output before the review.
@@ -417,7 +438,8 @@ class SignPsbtCommonFlow(Flow):
             return self.psbt_error_text(message)
         return 'Invalid PSBT: {}'.format(escape_text(message))
 
-    def render_fee(self):
+    def render_fee(self, sent):
+        # - sent is the amount of the outputs that aren't change
         fee = self.psbt.calculate_fee()
         verified = self.psbt.fee_is_verified and fee is not None
         amount = render_amount(self.chain, fee) if verified else 'Unverified'
@@ -426,12 +448,7 @@ class SignPsbtCommonFlow(Flow):
         # shows it. A self-send's destination can't be told from its change, so it
         # has none.
         if not self.psbt.self_send:
-            if verified:
-                sent = sum(output.nValue for index, output in self.psbt.output_iter()
-                           if not self.psbt.outputs[index].is_change)
-                total = render_amount(self.chain, sent + fee)
-            else:
-                total = 'Unverified'
+            total = render_amount(self.chain, sent + fee) if verified else 'Unverified'
             parts += ['\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Total'), total]
         return page_parts(*parts)
 
