@@ -527,7 +527,8 @@ def advanced_menu():
          'statusbar': {'title': 'DEV. PUBKEY'}},
         {'icon': 'ICON_MICROSD', 'label': 'microSD', 'submenu': microsd_menu},
         {'icon': 'ICON_FILE', 'label': 'Load Transaction', 'flow': LoadTransactionFlow},
-        {'icon': 'ICON_ERASE', 'label': 'Clear Saved Input Amounts', 'flow': ClearUTXOCacheFlow},
+        {'icon': 'ICON_ERASE', 'label': 'Clear Saved Input Amounts', 'flow': ClearUTXOCacheFlow,
+         'statusbar': {'title': 'SAVED AMOUNTS', 'icon': 'ICON_ERASE'}},
         {'icon': 'ICON_ERASE', 'label': 'Erase Passport', 'flow': ErasePassportFlow,
          'is_visible': lambda: not has_temporary_seed()},
     ]
