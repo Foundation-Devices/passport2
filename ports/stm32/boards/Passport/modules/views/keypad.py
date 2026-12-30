@@ -13,15 +13,17 @@ from .view import View
 LIGHT_PINK = lv.color_hex(0xFFB6C1)
 LIGHT_BLUE = lv.color_hex(0xADD8E6)
 
-WIDTH = 210
+# The page can't scroll while the keys are being tested, so the whole keypad has to fit
+# on the card. On mono that leaves 202 x 168 pixels under the header.
+WIDTH = 210 if passport.IS_COLOR else 202
 HEIGHT = 300
 HALF_WIDTH = WIDTH // 2
 
-TOP_MARGIN = 10
+TOP_MARGIN = 10 if passport.IS_COLOR else 4
 NUMKEY_HGAP = 4
 NUMKEY_VGAP = 1
 KEY_WIDTH = 46
-KEY_HEIGHT = 24
+KEY_HEIGHT = 24 if passport.IS_COLOR else 22
 
 Keys = [
     ['1', '2', '3'],
