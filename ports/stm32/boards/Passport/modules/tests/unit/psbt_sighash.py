@@ -271,8 +271,8 @@ class MockPSBT:
     def input_iter(self):
         return psbtObject.input_iter(self)
 
-    def output_iter(self):
-        return psbtObject.output_iter(self)
+    def copy_outputs(self, write):
+        return psbtObject.copy_outputs(self, write)
 
 
 # ------------------------------------------------------------------ taproot digests

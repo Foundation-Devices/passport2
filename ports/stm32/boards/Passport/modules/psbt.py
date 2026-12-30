@@ -2153,8 +2153,10 @@ class psbtObject(psbtProxy):
         else:
             self.unknowns[key] = val
 
-    def output_iter(self):
-        # yield the txn's outputs: index, (CTxOut object) for each
+    def output_iter(self, scripts=None):
+        # yield the txn's outputs: index, (CTxOut object) for each. With scripts, a flag for each
+        # output, only those marked have their script: memory may have no room for a long
+        # OP_RETURN script again.
         assert self.vout_start is not None      # must call input_iter/validate first
 
         fd = self.fd
@@ -2164,7 +2166,12 @@ class psbtObject(psbtProxy):
         tx_out = CTxOut()
         for idx in range(self.num_outputs):
 
-            tx_out.deserialize(fd)
+            if scripts is None or scripts[idx]:
+                tx_out.deserialize(fd)
+            else:
+                tx_out.nValue = unpack('<q', fd.read(8))[0]
+                tx_out.scriptPubKey = None
+                fd.seek(deser_compact_size(fd), 1)
 
             if not 0 <= tx_out.nValue <= MAX_MONEY:
                 raise FatalPSBTIssue('Invalid amount for output #%d' % idx)
@@ -2182,6 +2189,36 @@ class psbtObject(psbtProxy):
             self.total_value_out = total_out
         else:
             assert self.total_value_out == total_out
+
+    def copy_outputs(self, write):
+        # Hashes or saves the txn's outputs as they are in it, and yields each one's index and
+        # amount. In small pieces: memory may have no room for a long OP_RETURN script.
+        assert self.vout_start is not None      # must call input_iter/validate first
+
+        fd = self.fd
+        fd.seek(self.vout_start)
+
+        total_out = 0
+        for idx in range(self.num_outputs):
+            amount = fd.read(8)
+            write(amount)
+            amount = unpack('<q', amount)[0]
+            total_out += amount
+
+            left = deser_compact_size(fd)
+            write(ser_compact_size(left))
+            while left:
+                piece = fd.read(min(left, 256))
+                assert piece, 'output cut short'
+                write(piece)
+                left -= len(piece)
+
+            cont = fd.tell()
+            yield idx, amount
+
+            fd.seek(cont)
+
+        assert self.total_value_out in (None, total_out)
 
     def parse_txn(self):
         # Need to semi-parse in unsigned transaction.
@@ -3058,8 +3095,8 @@ class psbtObject(psbtProxy):
 
         # outputs
         rv.update(ser_compact_size(self.num_outputs))
-        for out_idx, txo in self.output_iter():
-            rv.update(txo.serialize())
+        for _ in self.copy_outputs(rv.update):
+            pass
 
         # locktime
         rv.update(pack('<I', self.lock_time))
@@ -3103,12 +3140,12 @@ class psbtObject(psbtProxy):
 
             # output side
             ho = trezorcrypto.sha256()
-            for out_idx, txo in self.output_iter():
-                ho.update(txo.serialize())
+            for _ in self.copy_outputs(ho.update):
+                pass
 
             self.hashOutputs = trezorcrypto.sha256(ho.digest()).digest()
 
-            del ho, txo
+            del ho
             gc.collect()
 
             # print('hPrev: %s' % str(b2a_hex(self.hashPrevouts), 'ascii'))
@@ -3181,12 +3218,12 @@ class psbtObject(psbtProxy):
 
             # output side
             outputs = trezorcrypto.sha256()
-            for out_idx, txo in self.output_iter():
-                outputs.update(txo.serialize())
+            for _ in self.copy_outputs(outputs.update):
+                pass
 
             self.tap_hashOutputs = outputs.digest()
 
-            del outputs, txo
+            del outputs
             gc.collect()
 
         data = bytes([sighash_type])
@@ -3299,15 +3336,13 @@ class psbtObject(psbtProxy):
         # that a finalization that fails records none of them
         change = []
         fd.write(ser_compact_size(self.num_outputs))
-        for out_idx, txo in self.output_iter():
-            fd.write(txo.serialize())
-
+        for out_idx, amount in self.copy_outputs(fd.write):
             # print('self.outputs[{}].is_change: {}  self.outputs[{}].witness_script: {}'.format(
             #     out_idx, self.outputs[out_idx].is_change, out_idx, self.outputs[out_idx].witness_script))
 
             # capture change output amounts (if segwit)
             if self.outputs[out_idx].is_change and self.outputs[out_idx].witness_script:
-                change.append((out_idx, txo.nValue))
+                change.append((out_idx, amount))
 
         body_end = fd.tell()
 

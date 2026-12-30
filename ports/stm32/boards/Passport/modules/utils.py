@@ -479,7 +479,10 @@ class HexWriter:
         self.checksum.update(b)
         self.pos += len(b)
 
-        self.fd.write(b2a_hex(b))
+        # In pieces: the hex of a long OP_RETURN output needs a free block twice its size.
+        b = memoryview(b)
+        for start in range(0, len(b), 256):
+            self.fd.write(b2a_hex(b[start:start + 256]))
 
     def seek(self, offset, whence=0):
         assert whence == 0          # limited support
