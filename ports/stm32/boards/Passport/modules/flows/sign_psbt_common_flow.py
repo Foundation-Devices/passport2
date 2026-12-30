@@ -224,7 +224,11 @@ class SignPsbtCommonFlow(Flow):
             qalog.end_timing('overview')
             page = None
             if result:
+                import common
+                from pages import Page
                 qalog.log_heap('after the overview')
+                common.ui.set_page(Page())
+                qalog.log_heap('after the empty page')
             return result
         except Exception as e:
             qalog.log('OVERVIEW ERROR', repr(e))
@@ -406,17 +410,16 @@ class SignPsbtCommonFlow(Flow):
         heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
         val = render_amount(self.chain, o.nValue)
         dest_heading = '\n' + recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
-
-        if o.scriptPubKey[:1] == b'\x6a':
-            message = self.chain.op_return_message(o.scriptPubKey)
-            if message is not None:
-                o.scriptPubKey = None
-                parts = page_parts(title, heading, val, dest_heading, 'OP_RETURN\n',
-                                   recolor(HIGHLIGHT_TEXT_HEX, 'Message'))
-                message = render_op_return_message(message)
-                return (parts if isinstance(parts, list) else [parts]) + [message], None
-
         dest = self.chain.render_address(o.scriptPubKey)
+
+        if dest.startswith("OP_RETURN"):
+            # user-defined message starts after "OP_RETURN:\n". dest must not keep a second
+            # copy: a long message leaves no memory for it.
+            dest = dest.split('\n', 1)[1]
+            # A message is no address, so its page gets the standard margins.
+            return page_parts(title, heading, val, dest_heading, 'OP_RETURN\n',
+                              recolor(HIGHLIGHT_TEXT_HEX, 'Message'), render_op_return_message(dest)), None
+
         return page_parts(title, heading, val, dest_heading, stylize_address(dest)), MARGIN_FOR_ADDRESSES
 
     def render_change(self, title, o, suspicious):

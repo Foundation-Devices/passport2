@@ -83,7 +83,7 @@ def log(kind, msg=''):
     try:
         if not _started:
             _started = True
-            log('BOOT', 'qa-1230hC build, ' + _context())
+            log('BOOT', 'qa-1230hA build, ' + _context())
             _log_crash()
         _seq += 1
         import utime
