@@ -50,6 +50,7 @@ enum Transfer {
 pub struct SdCard {
     file: File,
     blocks: u64,
+    serial: u32,
     state: State,
     app_command: bool,
     transfer: Transfer,
@@ -72,6 +73,7 @@ impl SdCard {
         Ok(Self {
             file,
             blocks: size / BLOCK as u64,
+            serial: serial(path),
             state: State::Idle,
             app_command: false,
             transfer: Transfer::None,
@@ -85,13 +87,13 @@ impl SdCard {
         ((self.state as u32) << 9) | ready | if self.app_command { 1 << 5 } else { 0 }
     }
 
-    fn cid() -> [u32; 4] {
+    fn cid(&self) -> [u32; 4] {
         // manufacturer 0x03, OEM "FD", product "CORE ", revision 1.0, serial, 2026-12
         let cid: u128 = (0x03u128 << 120)
             | (u128::from(u16::from_be_bytes(*b"FD")) << 104)
             | (u128::from(u64::from_be_bytes(*b"\0\0\0CORE ") & 0xFF_FFFF_FFFF) << 64)
             | (0x10u128 << 56)
-            | (0x1234_5678u128 << 24)
+            | (u128::from(self.serial) << 24)
             | (0x1AC << 8)
             | 1;
         split(cid)
@@ -115,6 +117,10 @@ impl SdCard {
 
     pub fn command(&mut self, index: u8, argument: u32) -> Response {
         let app = std::mem::take(&mut self.app_command);
+        // Not initialised yet: only the commands that start the initialisation get an answer.
+        if self.state == State::Idle && !matches!((app, index), (_, 0 | 8 | 55) | (true, 41)) {
+            return Response::None;
+        }
         if app {
             match index {
                 // SET_BUS_WIDTH
@@ -150,7 +156,7 @@ impl SdCard {
             }
             2 => {
                 self.state = State::Ident;
-                Response::Long(Self::cid())
+                Response::Long(self.cid())
             }
             3 => {
                 self.state = State::Standby;
@@ -169,7 +175,7 @@ impl SdCard {
             // SEND_IF_COND: the voltage and the check pattern back
             8 => Response::Short(argument & 0xFFF),
             9 => Response::Long(self.csd()),
-            10 => Response::Long(Self::cid()),
+            10 => Response::Long(self.cid()),
             12 => {
                 let status = self.status();
                 self.transfer = Transfer::None;
@@ -255,6 +261,13 @@ impl SdCard {
     }
 }
 
+/// The serial number in the CID: each image file is a card of its own (FNV-1a of
+/// its path), so that the firmware can tell a swapped card.
+fn serial(path: &Path) -> u32 {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    path.to_string_lossy().bytes().fold(0x811C_9DC5, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+}
+
 fn split(value: u128) -> [u32; 4] {
     [(value >> 96) as u32, (value >> 64) as u32, (value >> 32) as u32, value as u32]
 }
@@ -271,6 +284,27 @@ mod tests {
         image[BLOCK] = 0xAB;
         std::fs::write(&path, image).unwrap();
         (SdCard::open(&path).unwrap(), path)
+    }
+
+    fn initialise(sd: &mut SdCard) {
+        for (index, argument) in [(55, 0), (41, 0x5130_0000), (2, 0), (3, 0), (7, RCA << 16)] {
+            assert_ne!(sd.command(index, argument), Response::None, "CMD{index}");
+        }
+    }
+
+    #[test]
+    fn a_card_just_put_in_takes_no_data() {
+        let (mut sd, path) = card(2051);
+        for index in [2, 3, 7, 10, 12, 13, 17, 18, 24, 25, 41] {
+            assert_eq!(sd.command(index, 1), Response::None, "CMD{index}");
+            assert!(!sd.read_block(&mut [0u8; BLOCK]) && !sd.write_block(&[7u8; BLOCK]), "CMD{index}");
+        }
+        initialise(&mut sd);
+        sd.command(17, 1);
+        let mut buf = [0u8; BLOCK];
+        assert!(sd.read_block(&mut buf));
+        assert_eq!(buf[0], 0xAB, "the block is as before");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -292,9 +326,22 @@ mod tests {
     }
 
     #[test]
+    fn each_image_is_a_card_of_its_own() {
+        let ((mut one, path_one), (mut two, path_two)) = (card(2049), card(2050));
+        initialise(&mut one);
+        initialise(&mut two);
+        assert_ne!(one.command(10, RCA << 16), two.command(10, RCA << 16));
+        let mut again = SdCard::open(&path_one).unwrap();
+        initialise(&mut again);
+        assert_eq!(one.command(10, RCA << 16), again.command(10, RCA << 16));
+        let _ = std::fs::remove_file(path_one);
+        let _ = std::fs::remove_file(path_two);
+    }
+
+    #[test]
     fn blocks_read_and_written() {
         let (mut sd, path) = card(2048);
-        sd.command(7, RCA << 16);
+        initialise(&mut sd);
         sd.command(18, 0);
         let mut buf = [0u8; BLOCK];
         assert!(sd.read_block(&mut buf));
