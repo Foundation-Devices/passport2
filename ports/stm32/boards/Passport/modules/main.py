@@ -55,11 +55,6 @@ def go():
     common.system = System()
     # common.system.show_busy_bar()
 
-    # Setup alternate constants for Gen 1 devices before anyone imports them
-    if not passport.IS_COLOR:
-        import constants
-        constants.set_gen1_constants()
-
     # Initialize SD card
     from files import CardSlot
     CardSlot.setup()

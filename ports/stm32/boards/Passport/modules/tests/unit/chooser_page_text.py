@@ -6,12 +6,6 @@
 # options still show at once, on both screens.
 
 import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import flows
 import lvgl as lv
