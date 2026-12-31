@@ -212,6 +212,11 @@ class Chain:
 
 
 class UI:
+    page = None
+
+    def set_page(self, page):
+        self.page = page
+
     def set_left_micron(self, micron):
         pass
 
@@ -356,6 +361,7 @@ async def run_flow(transaction, setting, responses):
                                {'accounts': ACCOUNTS, 'xfp': XFP, 'signing_overview': setting})
     flow = ReviewFlow(transaction)
     ReviewPage.shown, ReviewPage.responses = [], list(responses)
+    common.ui = UI()
     built.clear()
     result = await flow.run()
     assert not ReviewPage.responses
@@ -405,6 +411,10 @@ async def test_flow():
         # to it, and back from it cancels.
         assert await run_flow(transaction, True, [True] * (len(review) + 1)) == ('signed', ['overview'] + review)
         assert built == [transaction]
+        # An empty page took its place, so its memory was free for the first review page.
+        assert type(common.ui.page) is pages.Page
+        assert await run_flow(transaction, True, [False]) == (None, ['overview'])
+        assert common.ui.page is None
         assert await run_flow(transaction, True, [True, False, False]) == (None, ['overview', review[0], 'overview'])
         assert built == [transaction]
 

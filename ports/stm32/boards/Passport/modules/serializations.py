@@ -342,9 +342,8 @@ class CTxOut(object):
         self.scriptPubKey = deser_string(f)
 
     def serialize(self):
-        r = struct.pack("<q", self.nValue)
-        r += ser_string(self.scriptPubKey)
-        return r
+        # Joined at once: a long OP_RETURN script is copied only this once.
+        return b''.join((struct.pack("<q", self.nValue), ser_compact_size(len(self.scriptPubKey)), self.scriptPubKey))
 
     def get_address(self):
         # Detect type of output from scriptPubKey, and return 3-tuple:
