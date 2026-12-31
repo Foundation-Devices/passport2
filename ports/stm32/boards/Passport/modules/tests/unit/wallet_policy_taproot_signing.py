@@ -8,19 +8,24 @@ The policy is Liana's multisig with a recovery key: an unspendable internal key,
 first receive address, gives both leaves, and sends change to its first change address.
 Passport signs both leaves, and each signature is checked with a BIP340 verifier written
 out below, against the sighash embit computed.
+
+With MANY_INPUTS, from test_wallet_policy_simulator.py, it's the same input many times.
 """
 
+import gc
 import uasyncio
 from ubinascii import a2b_base64, unhexlify
 from uio import BytesIO
+from ustruct import pack
 
 import common
 import history
 import stash
+from errors import Error
 from exceptions import FatalPSBTIssue
 from psbt import psbtObject
 from registration_mac import RegistrationKey
-from serializations import CTxIn, CTxInWitness, CTxOut, deser_compact_size
+from serializations import CTxIn, CTxInWitness, CTxOut, deser_compact_size, ser_string
 from taproot import tagged_hash
 from tasks.double_check_psbt_change_task import double_check_psbt_change_task
 from tasks.sign_psbt_task import sign_psbt_task
@@ -319,9 +324,9 @@ async def run_test():
 
         await double_check_psbt_change_task(checked, parsed)
         assert checks == [(None, None)], checks
-        plan = parsed.inputs[0].policy_spend_plan
-        assert [(xonly, leaf) for _, xonly, leaf in plan.targets] == [
-            (xonly, leaf) for xonly, leaf, _ in TARGETS]
+        # Both leaves, in the policy's order.
+        assert parsed.inputs[0].policy_leaves == (0, 1)
+        assert parsed.inputs[0].required_key == set(xonly for xonly, _, _ in TARGETS)
         await sign_psbt_task(done, parsed)
     finally:
         stash.SensitiveValues = original_values
@@ -366,8 +371,7 @@ async def run_key_path_test():
         parsed.consider_outputs()
         assert parsed.outputs[1].is_change
         # Only the key path: Passport isn't in the heir's leaf.
-        plan = parsed.inputs[0].policy_spend_plan
-        assert [leaf for _, _, leaf in plan.targets] == [None]
+        assert parsed.inputs[0].policy_leaves == (None,)
         await sign_psbt_task(done, parsed)
     finally:
         stash.SensitiveValues = original_values
@@ -404,8 +408,8 @@ async def run_finalize_test():
         parsed.consider_keys()
         parsed.consider_outputs()
         assert parsed.presigned_inputs == {0}
-        assert parsed.inputs[0].policy_spend_plan is None
-        assert [leaf for _, _, leaf in parsed.inputs[1].policy_spend_plan.targets] == [None]
+        assert parsed.inputs[0].policy_leaves is None
+        assert parsed.inputs[1].policy_leaves == (None,)
         await sign_psbt_task(done, parsed)
         assert results == [(None, None)], results
         assert parsed.is_complete()
@@ -522,7 +526,7 @@ async def run_no_leaf_given_test():
         stash.SensitiveValues = original_values
         history.OutptValueCache = original_cache
     assert parsed.active_policy.policy_id == policy.policy_id
-    assert parsed.inputs[0].policy_spend_plan is None
+    assert parsed.inputs[0].policy_leaves is None
     assert parsed.inputs[0].required_key is None
     assert not parsed.is_complete()
 
@@ -548,8 +552,76 @@ async def run_single_sig_beside_policy_test():
             assert message == 'Cannot mix registered wallet policy and single-sig inputs', message
             assert mixed.active_policy.policy_id == policy.policy_id
             assert mixed.inputs[single_sig].required_key
-            assert mixed.inputs[single_sig].policy_spend_plan is None
-            assert mixed.inputs[1 - single_sig].policy_spend_plan is not None
+            assert mixed.inputs[single_sig].policy_leaves is None
+            assert mixed.inputs[1 - single_sig].policy_leaves == (0, 1)
+    finally:
+        stash.SensitiveValues = original_values
+        history.OutptValueCache = original_cache
+
+
+def with_inputs(raw, count):
+    # The same PSBT with its only input given count times, each from its own transaction.
+    assert raw[5:7] == b'\x01\x00'
+    size, start = read_compact_size(raw, 7)
+    txn = raw[start:start + size]
+    assert txn[4] == 1
+    txins = b''.join(pack('<I', index) + txn[9:46] for index in range(count))
+    start += size + 1
+    pos = start
+    while raw[pos]:
+        for _ in range(2):
+            size, pos = read_compact_size(raw, pos)
+            pos += size
+    pos += 1
+    return (raw[:7] + ser_string(txn[:4] + bytes([count]) + txins + txn[46:]) + b'\x00' +
+            raw[start:pos] * count + raw[pos:])
+
+
+async def run_many_inputs_test():
+    # What checking an input of the policy leaves in the heap has to be next to nothing.
+    # Its spend plan takes 1 KB here in small objects, which break up Passport's heap
+    # until the screen can't be drawn.
+    policy = MiniscriptPolicy.from_multipath_descriptor('Liana Taproot', 'TBTC', DESCRIPTOR, (1,))
+    common.settings.set('chain', 'TBTC')
+    common.settings.set('xfp', int.from_bytes(XFP, 'little'))
+    common.settings.set('wallet_policies', [registered(policy)])
+    history.verify_amount = lambda *args: None
+
+    results = []
+
+    async def done(error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    original_values = stash.SensitiveValues
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = AccountSecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        held = []
+        for count in (5, 40):
+            parsed = psbtObject.read_psbt(BytesIO(with_inputs(a2b_base64(PSBT_BASE64), count)))
+            await parsed.validate()
+            gc.collect()
+            free = gc.mem_free()
+            parsed.consider_inputs()
+            gc.collect()
+            held.append(free - gc.mem_free())
+        assert held[1] - held[0] < 35 * 200, held
+
+        parsed.consider_keys()
+        parsed.consider_outputs()
+        await sign_psbt_task(done, parsed)
+        assert results == [(None, None)], results
+        for inp in parsed.inputs:
+            assert set(inp.added_tap_script_sigs) == set(xonly + leaf for xonly, leaf, _ in TARGETS)
+
+        # The signer signs only where the review showed.
+        changed = psbtObject.read_psbt(BytesIO(with_inputs(a2b_base64(PSBT_BASE64), 2)))
+        await changed.validate()
+        changed.consider_inputs()
+        changed.inputs[1].policy_leaves = (1,)
+        await sign_psbt_task(done, changed)
+        assert results[1:] == [('Input #1 changed after it was checked', Error.PSBT_FATAL_ERROR)], results
     finally:
         stash.SensitiveValues = original_values
         history.OutptValueCache = original_cache
@@ -564,4 +636,4 @@ async def run_all():
     await run_single_sig_beside_policy_test()
 
 
-uasyncio.run(run_all())
+uasyncio.run(run_many_inputs_test() if MANY_INPUTS else run_all())

@@ -243,7 +243,7 @@ def test_registered_multi_policy_is_not_preempted_by_global_xpubs(
     asyncio.run(psbt.validate())
     inp.determine_my_signing_key(0, txo, psbt.my_xfp, psbt)
     assert psbt.active_policy.policy_id == policy.policy_id
-    assert inp.policy_spend_plan is not None
+    assert inp.policy_leaves == ()
     assert psbt.active_multisig is None
     assert not psbt.multisig_import_needs_approval
 
@@ -286,7 +286,7 @@ def test_legacy_multisig_discovery_still_validates_and_requests_approval(
     inp.determine_my_signing_key(0, txo, psbt.my_xfp, psbt)
     assert psbt.active_multisig is legacy
     assert psbt.active_policy is None
-    assert inp.policy_spend_plan is None
+    assert inp.policy_leaves is None
     assert inp.required_key
     assert psbt.multisig_import_needs_approval == (discovery == 'import')
     assert calls == ({'stored': ['xpubs', 'match', 'script'],
@@ -393,7 +393,7 @@ def test_legacy_multisig_ignores_a_nonowned_fingerprint_collision(monkeypatch, p
     inp = types.SimpleNamespace(
         has_utxo=lambda: True,
         required_key={owned_pub, foreign_pub} if collision else {owned_pub}, fully_signed=False,
-        scriptSig=b'script', policy_spend_plan=None, is_segwit=True, is_multisig=True,
+        scriptSig=b'script', policy_leaves=None, is_segwit=True, is_multisig=True,
         tap_subpaths={}, is_taproot=False, amount=10000, scriptCode=b'script', sighash=1,
         subpaths={owned_pub: [xfp, 0], foreign_pub: [xfp, 0]}, added_sigs=None,
         added_sig=None, tap_key_sig=None, amount_proven=False,
@@ -513,7 +513,7 @@ def test_signing_node_is_wiped_when_deriving_it_fails(psbt_module, monkeypatch, 
     xfp = 0x12345678
     inp = types.SimpleNamespace(is_multisig=False, required_key=b'key', tap_subpaths={},
                                 subpaths={b'key': [xfp, 84 | 0x80000000, 0, 5]},
-                                policy_spend_plan=None)
+                                policy_leaves=None)
     get_signing_node = types.MethodType(psbt_module.psbtInputProxy.get_signing_node, inp)
     with pytest.raises(MemoryError):
         get_signing_node(Values(), xfp, 0, {})

@@ -8,6 +8,7 @@ import files
 import flows
 import microns
 import pages
+import psbt_display
 import utils
 import uasyncio as asyncio
 import flows.scan_qr_flow as scan_module
@@ -19,6 +20,7 @@ from foundation import ur
 from pages.scan_qr_page import QRScanResult
 
 shown = []
+write_error = OSError(28)
 
 
 class MockScanQRPage:
@@ -59,8 +61,19 @@ class MockCardSlot:
 
 
 async def mock_spinner_task(text, task, args=(), show_progress=False):
+    # Runs the task, whose write fails.
     shown.append(('progress', text))
-    return Error.FILE_WRITE_ERROR
+    results = []
+
+    async def on_done(error):
+        results.append(error)
+
+    def write_fn(filename):
+        raise write_error
+
+    await task(on_done, args[0], write_fn)
+    assert len(results) == 1, results
+    return results[0]
 
 
 def reraise(e):
@@ -87,6 +100,8 @@ async def scan(result, flow=None):
 
 
 async def run_tests():
+    global write_error
+
     replacements = [
         (scan_module, 'ScanQRPage', MockScanQRPage),
         (scan_module, 'ErrorPage', MockErrorPage),
@@ -130,6 +145,24 @@ async def run_tests():
                        'Check the card is inserted and has space, then try again.',
                        'Technical details\n\nwrite task failed\nQR-part.psbt'], microns.Checkmark),
         ], shown
+
+        # When memory runs out, the card isn't to blame.
+        write_error = MemoryError()
+        shown.clear()
+        assert await flows.SaveToMicroSDFlow(filename='QR-part.psbt', data='70736274ff', auto_prompt=True,
+                                             progress_text=SignPsbtFlow.SAVING,
+                                             failure_text=SignPsbtFlow.SAVE_FAILED).run() is None
+        assert shown == [
+            ('progress', 'Saving transaction to microSD'),
+            ('error', [psbt_display.TOO_LARGE, 'Technical details\n\nout of memory\nQR-part.psbt'],
+             microns.Checkmark),
+        ], shown
+        shown.clear()
+        assert await flows.SaveToMicroSDFlow(filename='backup.7z', data='backup', success_text='backup',
+                                             auto_prompt=True).run() is None
+        assert shown == [('progress', 'Writing backup'),
+                         ('error', 'Failed to write file: out of memory', None)], shown
+        write_error = OSError(28)
 
         # Other saves.
         shown.clear()
