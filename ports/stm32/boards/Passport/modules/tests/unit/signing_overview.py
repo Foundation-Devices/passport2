@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # The Signing Overview: what it sums up for a transaction (CASE 'model'), how its page
-# lays that out (CASE 'page' and 'long-page'), and its setting and place in the signing flow (CASE
-# 'flow'). CASE comes from test_unit.py.
+# lays that out (CASE 'page', 'long-page' and 'longest-page'), and its setting and place in the
+# signing flow (CASE 'flow'). CASE comes from test_unit.py.
 
 import passport
 import constants
@@ -321,9 +321,10 @@ def check_line(chart, area, view):
     assert all(pixel(area.x1 + 2, y) != white for y in range(top, end))
 
 
-def test_page(long):
-    # long: only the transactions with rows below the first screen, or only the others. In
-    # one run they take too long for the simulator's time limit.
+def test_page(case):
+    # In one run, all the transactions take too long for the simulator's time limit. So
+    # 'long-page' has those with rows below the first screen, except for the longest one,
+    # 'longest-page'. 'page' has the others.
     from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT
     from display import Display
     from pages import signing_overview_page
@@ -377,7 +378,8 @@ def test_page(long):
             (policy_transaction(policy, (10,)), ['Recovery', 'Possible signing paths', 'Spend now (1-of-1)'], None,
              True)):
         overview = Overview(transaction)
-        if bool(overview.rows()[1]) != long:
+        long = bool(overview.rows()[1])
+        if case != ('longest-page' if len(transaction.outputs) > 100 else 'long-page' if long else 'page'):
             continue
         card = Card(title='Overview')
         card.set_pos(CARD_PAD_LEFT, STATUSBAR_HEIGHT)
@@ -639,10 +641,10 @@ original_settings, original_ui, original_keypad = common.settings, common.ui, co
 try:
     if CASE == 'model':
         test_model()
-    elif CASE in ('page', 'long-page'):
+    elif CASE in ('page', 'long-page', 'longest-page'):
         from display import Display
         Display()
-        test_page(CASE == 'long-page')
+        test_page(CASE)
     else:
         uasyncio.run(test_flow())
 finally:

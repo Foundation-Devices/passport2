@@ -13,6 +13,7 @@ import passport
 
 PADDING = 8
 ROW_HEIGHT = 17 if passport.IS_COLOR else 21
+ROW_GAP = 8
 
 
 class SymbolPicker(View):
@@ -30,7 +31,8 @@ class SymbolPicker(View):
         self.row = 0
         self.col = 0
 
-        self.set_size(lv.pct(100), 2 * PADDING + len(self.symbols) * ROW_HEIGHT)
+        rows = len(self.symbols)
+        self.set_size(lv.pct(100), 2 * PADDING + rows * ROW_HEIGHT + (rows - 1) * ROW_GAP)
         # The widget gives its own state to the selected symbol only.
         self.add_state(lv.STATE.FOCUS_KEY)
 
@@ -38,6 +40,7 @@ class SymbolPicker(View):
             default.radius(MENU_ITEM_CORNER_RADIUS)
             default.bg_color(LIGHT_GREY)
             default.pad(top=PADDING, right=2, bottom=PADDING, left=2)
+            default.pad_row(ROW_GAP)
             default.pad_col(6)
 
         with Stylize(self, selector=lv.PART.ITEMS) as items:

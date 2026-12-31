@@ -293,7 +293,7 @@ def test_transaction_review(test):
 
 
 @pytest.mark.both_screens
-@pytest.mark.parametrize('case', ('model', 'page', 'long-page', 'flow'))
+@pytest.mark.parametrize('case', ('model', 'page', 'long-page', 'longest-page', 'flow'))
 def test_signing_overview(test, case):
     assert test('signing_overview.py', CASE=case) == b'OK'
 

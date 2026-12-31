@@ -108,7 +108,8 @@ def test_edges(page, group):
     grid = page.symbol_picker.lvgl_root
     font = grid.get_style_text_font(lv.PART.ITEMS)
     assert grid.get_width() == page.lvgl_root.get_content_width()
-    assert grid.get_content_height() >= ROWS * font.line_height
+    gaps = (ROWS - 1) * grid.get_style_pad_row(lv.PART.MAIN)
+    assert grid.get_content_height() - gaps >= ROWS * font.line_height
 
     text = page.input.get_text()
     page.left_action(False)
