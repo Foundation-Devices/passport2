@@ -153,6 +153,10 @@ def set_gen1_constants():
     SPI_FLASH_TOTAL_SIZE = 2048 * 1024
 
     # Flash cache - fewer slots so that we can move user settings into external flash like Gen 1.2
+    #
+    # USER_SETTINGS_START keeps its Gen 1.2 value. This chip ignores the address bits above
+    # 2,048K, so it is the start of the user settings here too. A slot's address is part of
+    # how it is encrypted: with another value, saved settings could no longer be read.
     FLASH_CACHE_START = (USER_SETTINGS_START - FLASH_CACHE_SIZE)
     FLASH_CACHE_END = FLASH_CACHE_START + FLASH_CACHE_SIZE
 
@@ -179,3 +183,15 @@ def set_gen1_constants():
     CARD_CONTENT_HEIGHT_WITHOUT_HEADER = (
         303 - STATUSBAR_HEIGHT - CARD_CHEVRON_HEIGHT - CARD_PAD_BOTTOM) + CARD_EXTRA_HEIGHT
     CARD_CONTENT_HEIGHT_WITH_HEADER = CARD_CONTENT_HEIGHT_WITHOUT_HEADER - CARD_HEADER_HEIGHT
+
+
+# Applied here, on the first import, because other modules copy these values when they are
+# imported, and public_constants is imported before main.py runs. On Gen 1 its PSBT areas
+# must not have the Gen 1.2 size: they would reach the flash cache and the user settings.
+try:
+    from passport import IS_COLOR
+except ImportError:
+    IS_COLOR = True
+
+if not IS_COLOR:
+    set_gen1_constants()

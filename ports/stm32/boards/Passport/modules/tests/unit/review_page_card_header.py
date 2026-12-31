@@ -5,13 +5,6 @@
 # fits. A menu leaves the card without a header, so the page's own header takes some of
 # the text's room after the page opens: a text just too long must not count as read.
 
-import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import lvgl as lv
 import microns
