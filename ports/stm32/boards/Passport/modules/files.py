@@ -128,7 +128,13 @@ class CardSlot:
             utime.sleep_ms(5)
 
         # attempt to use micro SD
-        ok = _try_microsd()
+        try:
+            ok = _try_microsd()
+        except MemoryError:
+            # Mounting takes a free block of 640 bytes, and after a long session there may be none.
+            from common import ui
+            ui.drop_done_page()
+            ok = _try_microsd()
 
         if not ok:
             self.recover()

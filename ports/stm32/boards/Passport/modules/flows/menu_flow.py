@@ -5,7 +5,7 @@
 
 from animations.constants import TRANSITION_DIR_POP, TRANSITION_DIR_PUSH
 from flows import Flow, PageFlow
-from pages import MenuPage, ShutdownPage
+from pages import MenuPage, Page, ShutdownPage
 import microns
 import common
 
@@ -34,13 +34,13 @@ class MenuFlow(Flow):
         from common import ui
         self.cleanup()
 
-        # Regenerate the menu items each time if this is a function.
-        # This allows them to update if any state has changed since last running.
-        assert(callable(self.menu))
-        self.items = self.menu()
-        if self.dynamic:
-            assert(callable(self.dynamic))
-            self.items[:0] = self.dynamic()
+        try:
+            self.items = self.make_items()
+        except MemoryError:
+            # Once more, with the memory of the page on the screen. An empty one takes its
+            # place until the menu shows.
+            ui.set_page(Page())
+            self.items = self.make_items()
         self.prev_statusbar = None
         self.prev_card_header = None
 
@@ -132,6 +132,16 @@ class MenuFlow(Flow):
                     action(item, self.context)
 
             self.cleanup()
+
+    def make_items(self):
+        # Regenerate the menu items each time if this is a function.
+        # This allows them to update if any state has changed since last running.
+        assert callable(self.menu)
+        items = self.menu()
+        if self.dynamic:
+            assert callable(self.dynamic)
+            items[:0] = self.dynamic()
+        return items
 
     def apply_page_args(self, item):
         args = item.get('args', {})
