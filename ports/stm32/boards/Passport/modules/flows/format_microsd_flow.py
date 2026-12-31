@@ -38,33 +38,45 @@ class FormatMicroSDFlow(Flow):
         else:
             self.set_result(False)
 
-    async def on_done_format(self, error=None):
+    async def on_done_format(self, card_id, error):
+        self.card_id = card_id
         self.error = error
         self.progress_page.set_result(error is None)
 
     async def do_format(self):
         # Could implement something like progress_task() similar to spinner_task() to clean up ProgressPage handling
-        self.progress_page = ProgressPage(text='Formatting microSD')
+        self.progress_page = ProgressPage(text='Formatting microSD', left_micron=None, right_micron=None)
 
         start_task(format_microsd_task(self.progress_page.set_progress, self.on_done_format))
 
         result = await self.progress_page.show()
         if result:
-            self.goto(self.make_file_system)
-        else:  # elif self.error is Error.MICROSD_CARD_MISSING:
-            result = await InsertMicroSDPage().show()
-            if not result:
-                self.set_result(False)
+            # Going back from there leads to the question, never straight to erasing again.
+            self.goto(self.make_file_system, save_curr=False)
+        else:
+            await self.show_failure(self.error)
 
     async def make_file_system(self):
-        (error,) = await spinner_task('Creating new file system', make_microsd_file_system_task)
+        (error,) = await spinner_task('Creating new file system', make_microsd_file_system_task,
+                                      args=[self.card_id])
         if error is None:
             await SuccessPage(text='Formatting complete.').show()
             self.set_result(True)
-        elif self.error is Error.MICROSD_CARD_MISSING:
-            result = await InsertMicroSDPage().show()
-            if not result:
+        else:
+            await self.show_failure(error)
+
+    async def show_failure(self, error):
+        sd = pyb.SDCard()
+        # The next card has to be powered up from the start, or it can't be read.
+        sd.power(0)
+
+        if error is Error.MICROSD_CARD_MISSING:
+            # The next card may be another one, so go back to the question. It doesn't have to be
+            # readable: it's a new card, or the one that was being erased.
+            if sd.present() or await InsertMicroSDPage(any_card=True).show():
+                self.back()
+            else:
                 self.set_result(False)
-        elif self.error is Error.MICROSD_CARD_MISSING:
+        else:
             await ErrorPage(text='Unable to complete formatting.').show()
             self.set_result(False)
