@@ -10,6 +10,7 @@ import microns
 
 
 class LongQuestionPage(LongTextPage):
+    # What the user accepts can go on below the fold, so it must be read to its end first.
     def __init__(
         self,
         text=None,
@@ -32,4 +33,5 @@ class LongQuestionPage(LongTextPage):
             left_micron=left_micron,
             right_micron=right_micron,
             margins=margins,
-            top_margin=top_margin)
+            top_margin=top_margin,
+            require_scroll_to_end=True)
