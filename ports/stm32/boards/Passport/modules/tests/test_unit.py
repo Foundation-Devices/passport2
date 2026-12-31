@@ -412,6 +412,11 @@ def test_t9_delete(test):
     assert test('t9_delete.py') == b'OK'
 
 
+@pytest.mark.both_screens
+def test_symbol_picker(test):
+    assert test('symbol_picker.py') == b'OK'
+
+
 def test_text_input_full(test):
     assert test('text_input_full.py') == b'OK'
 
