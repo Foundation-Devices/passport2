@@ -146,6 +146,34 @@ SEQUENCE_VALUE_MASK = 0xffff
 SEQUENCE_SECONDS_PER_UNIT = 512
 
 
+# Most runs of input numbers that input_numbers() lists. Up to 20 inputs never have more.
+MAX_INPUT_RUNS = 10
+
+
+def input_numbers(marked, count):
+    """Return which of count inputs are marked, one bit each: "Input 2" or "Inputs 1, 4-9",
+    where a run of three or more is a range. Past MAX_INPUT_RUNS it only says how many, as
+    "354 of 700 inputs": a list of hundreds takes many screens to scroll through, and the
+    heap may have no block for it on every page that starts with it."""
+    runs = []
+    total = 0
+    start = None
+    for index in range(count + 1):
+        if index < count and marked[index >> 3] & (1 << (index & 7)):
+            total += 1
+            if start is None:
+                start = index
+        elif start is not None:
+            if len(runs) <= MAX_INPUT_RUNS:
+                size = index - start
+                runs.append(str(index) if size == 1 else
+                            '{}{}{}'.format(start + 1, ', ' if size == 2 else '-', index))
+            start = None
+    if len(runs) > MAX_INPUT_RUNS:
+        return '{} of {} inputs'.format(total, count)
+    return '{} {}'.format('Inputs' if total > 1 else 'Input', ', '.join(runs))
+
+
 def timelock_warnings(txn_version, lock_time, sequences):
     """Return review warnings for timelocks that delay when the transaction can confirm.
 
@@ -159,9 +187,12 @@ def timelock_warnings(txn_version, lock_time, sequences):
         warnings.append(('Timelock', "This transaction can't be confirmed until after {} UTC.".format(
             format_utc_time(lock_time))))
 
-    # Relative locks apply from version 2 on (BIP68).
-    lines = []
+    # Relative locks apply from version 2 on (BIP68). The inputs that wait as long share a
+    # line, kept as one bit each: a line per input, for hundreds of them, would leave the
+    # heap in pieces too small to go on.
+    waits = []
     if txn_version >= 2:
+        count = len(sequences)
         for index, sequence in enumerate(sequences):
             value = sequence & SEQUENCE_VALUE_MASK
             if sequence & SEQUENCE_DISABLE_FLAG or not value:
@@ -170,11 +201,19 @@ def timelock_warnings(txn_version, lock_time, sequences):
                 wait = format_duration(value * SEQUENCE_SECONDS_PER_UNIT)
             else:
                 wait = '{} block{}'.format(value, '' if value == 1 else 's')
-            lines.append('Input {}: {}'.format(index + 1, wait))
-    if lines:
+            for known, marked in waits:
+                if known == wait:
+                    break
+            else:
+                marked = bytearray((count + 7) // 8)
+                waits.append((wait, marked))
+            marked[index >> 3] |= 1 << (index & 7)
+    if waits:
         warnings.append(('Relative Timelock',
                          "This transaction can't be confirmed until these inputs have waited this long "
-                         'after they were confirmed:\n\n' + '\n'.join(lines)))
+                         'after they were confirmed:\n\n' +
+                         '\n'.join('{}: {}'.format(input_numbers(marked, count), wait)
+                                   for wait, marked in waits)))
     return warnings
 
 

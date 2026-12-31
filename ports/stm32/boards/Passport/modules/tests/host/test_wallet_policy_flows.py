@@ -38,9 +38,20 @@ def flow_method(filename, class_name, method_name):
     return namespace[method_name]
 
 
-def authorization_pages(monkeypatch, policy, plans, sequences):
-    """The pages the signing review of a policy shows, for inputs with these spend
-    plans and sequence numbers. It must go on to signing."""
+class Inputs:
+    """The input table, without its inputs: reading each one again from the PSBT takes long."""
+
+    def __init__(self, policy_leaves):
+        self.get_policy_leaves = policy_leaves.__getitem__
+        self.count = len(policy_leaves)
+
+    def __len__(self):
+        return self.count
+
+
+def authorization_pages(monkeypatch, policy, policy_leaves, sequences):
+    """The pages the signing review of a policy shows, for inputs that sign in these
+    leaves, with these sequence numbers. It must go on to signing."""
     pages = []
 
     class Series:
@@ -53,18 +64,61 @@ def authorization_pages(monkeypatch, policy, plans, sequences):
 
     monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(SeriesOfPagesFlow=Series))
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(LongTextPage=object))
-    # psbt.seq_to_str(), without the rest of psbt.py.
-    monkeypatch.setitem(sys.modules, 'psbt', SimpleNamespace(
-        seq_to_str=lambda seq: ', '.join(str(i) for i in sorted(seq))))
     states = []
     flow = SimpleNamespace(psbt=SimpleNamespace(
         active_policy=policy, txn_version=2, lock_time=0,
-        inputs=[SimpleNamespace(policy_spend_plan=plan) for plan in plans],
+        inputs=Inputs(policy_leaves),
         input_iter=lambda: enumerate(SimpleNamespace(nSequence=sequence) for sequence in sequences)),
         sign_transaction='sign', goto=states.append)
     asyncio.run(flow_method('sign_psbt_common_flow.py', 'SignPsbtCommonFlow', 'show_policy_authorization')(flow))
     assert states == ['sign']
     return pages
+
+
+def test_the_review_of_many_inputs_keeps_no_list_of_them(monkeypatch):
+    # With 700 inputs a list of their numbers takes one block of 4 KB.
+    import policy_display
+    policy = MiniscriptPolicy('Test', 'BTC', 'wsh(or_d(pk(@0/<0;1>/*),and_v(v:pk(@0/<2;3>/*),older(144))))',
+                              (KEY_INFO,), (0,))
+    listed, policy_paths = [], policy_display.policy_paths
+    monkeypatch.setattr(policy_display, 'policy_paths', lambda policy: listed.append(policy) or policy_paths(policy))
+    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq, leaves, paths:
+                        (0, 1) if seq == 351 else (0,))
+    texts = authorization_pages(monkeypatch, policy, [()] * 700, range(1, 701))
+    # The policy's paths aren't listed again for each input, which took seconds.
+    assert len(listed) < 20
+    assert [text for text in texts if text.startswith('Inputs 1-350, 352-700\n\n')]
+    assert [text for text in texts if text.startswith('Input 351\n\n')]
+    assert all(text.startswith('Input') and len(text) < 1000 for text in texts)
+
+    # Two groups that alternate have no ranges, and every page starts with the numbers.
+    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq, leaves, paths:
+                        (0, 1) if seq % 2 else (0,))
+    texts = authorization_pages(monkeypatch, policy, [()] * 700, range(1, 701))
+    assert len(texts) >= 2 and all(text.startswith('350 of 700 inputs\n\n') for text in texts)
+
+
+def test_the_review_says_when_memory_ran_out(monkeypatch):
+    shown, results = [], []
+
+    class Page:
+        def __init__(self, text):
+            shown.append(text)
+
+        async def show(self):
+            pass
+
+    def out_of_memory():
+        raise MemoryError
+        yield
+
+    monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(ErrorPage=Page))
+    policy = MiniscriptPolicy('Test', 'BTC', 'wsh(pk(@0/**))', (KEY_INFO,), (0,))
+    flow = SimpleNamespace(psbt=SimpleNamespace(active_policy=policy, inputs=[None], input_iter=out_of_memory),
+                           set_result=results.append)
+    asyncio.run(flow_method('sign_psbt_common_flow.py', 'SignPsbtCommonFlow', 'show_policy_authorization')(flow))
+    assert results == [None]
+    assert len(shown) == 1 and shown[0].startswith('Passport ran out of memory.')
 
 
 def test_an_import_shows_every_review_page_to_its_end(monkeypatch):
@@ -98,10 +152,10 @@ def test_authorization_preserves_path_results(monkeypatch, compatible_sets, expe
     import policy_display
     policy = MiniscriptPolicy('Test', 'BTC', 'wsh(or_d(pk(@0/<0;1>/*),and_v(v:pk(@0/<2;3>/*),older(144))))',
                               (KEY_INFO,), (0,))
-    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq, leaves:
+    monkeypatch.setattr(policy_display, 'compatible_path_indexes', lambda policy, version, lock, seq, leaves, paths:
                         compatible_sets[seq])
-    plans = [SimpleNamespace(policy_id=policy.policy_id) for _ in compatible_sets]
-    text = '\n'.join(authorization_pages(monkeypatch, policy, plans, range(len(compatible_sets))))
+    count = len(compatible_sets)
+    text = '\n'.join(authorization_pages(monkeypatch, policy, [()] * count, range(count)))
     assert expected in text
     assert ('Policy Name' in text) == (not compatible_sets)
     # Inputs that allow different paths are shown apart, each with its own paths, also

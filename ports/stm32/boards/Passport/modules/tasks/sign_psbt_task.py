@@ -66,8 +66,8 @@ async def sign_psbt_task(on_done, psbt):
                     # but in other cases, no more signatures are possible
                     continue
 
-                plan = inp.policy_spend_plan
-                if plan is not None and plan.script_context == 'p2tr':
+                policy_input = inp.policy_leaves is not None
+                if policy_input and inp.is_taproot:
                     # A registered Taproot policy: exactly the key path and leaves its
                     # plan names, which the review showed, each with its own sighash.
                     # The plan already leaves out what the PSBT has signed.
@@ -75,6 +75,7 @@ async def sign_psbt_task(on_done, psbt):
                     if utxo.nValue != inp.amount:
                         raise AssertionError('Input #%d changed after it was checked' % in_idx)
                     history.verify_amount(txi.prevout, inp.amount, in_idx)
+                    plan = inp.checked_plan(psbt, in_idx, utxo.scriptPubKey)
                     plan.assert_taproot_scope(in_idx, inp.tap_subpaths, utxo.scriptPubKey,
                                               inp.sighash)
                     del utxo
@@ -127,8 +128,8 @@ async def sign_psbt_task(on_done, psbt):
                 if inp.is_segwit:
                     history.verify_amount(txi.prevout, inp.amount, in_idx)
 
-                if inp.policy_spend_plan:
-                    inp.policy_spend_plan.assert_p2wsh_scope(
+                if policy_input:
+                    inp.checked_plan(psbt, in_idx, utxo.scriptPubKey).assert_p2wsh_scope(
                         in_idx, inp.subpaths, utxo.scriptPubKey,
                         inp.get(inp.witness_script), inp.sighash,
                         inp.required_key, inp.part_sig)
@@ -145,7 +146,7 @@ async def sign_psbt_task(on_done, psbt):
                     digest = psbt.make_txn_segwit_sighash(in_idx, txi,
                                                           inp.amount, script_code, inp.sighash)
 
-                policy_multisig = inp.is_multisig and inp.policy_spend_plan is not None
+                policy_multisig = inp.is_multisig and policy_input
                 if policy_multisig:
                     signing_keys = tuple(sorted(inp.required_key))
                     added_sigs = {}
