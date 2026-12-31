@@ -57,6 +57,17 @@ def _try_microsd(bad_fs_ok=False):
         return False
 
 
+def inserted_card_id():
+    # Which card is in the slot now. None without a card, or if it doesn't answer.
+    # cid() is what a card said when it was powered up, and that card may be gone since.
+    sd = pyb.SDCard()
+    sd.power(0)
+    if not sd.power(1):
+        # A card that isn't ready yet gets another try.
+        sd.power(1)
+    return sd.cid()
+
+
 class CardMissingError(RuntimeError):
     pass
 

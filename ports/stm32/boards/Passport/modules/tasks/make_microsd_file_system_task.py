@@ -14,13 +14,16 @@ import pyb
 from errors import Error
 
 
-async def make_microsd_file_system_task(on_done):
+async def make_microsd_file_system_task(on_done, card_id):
+    # card_id: the card that format_microsd_task() erased
     from os import VfsFat
+    from files import inserted_card_id
 
     sd = pyb.SDCard()
     assert sd
 
-    if not sd.present():
+    # Another card may have taken its place, and the user only agreed to erase the first one.
+    if inserted_card_id() != card_id:
         await on_done(Error.MICROSD_CARD_MISSING)
         return
 

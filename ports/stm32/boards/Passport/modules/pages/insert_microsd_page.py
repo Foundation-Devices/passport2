@@ -15,7 +15,9 @@ UNREADABLE_TEXT = "Passport can't read this microSD card.\n\nUse a card formatte
 
 class InsertMicroSDPage(StatusPage):
     def __init__(self, text=None, card_header=None,
-                 statusbar=None, left_micron=microns.Back, right_micron=microns.Retry):
+                 statusbar=None, left_micron=microns.Back, right_micron=microns.Retry, any_card=False):
+        # Format Card can use a card that Passport can't mount.
+        self.any_card = any_card
         # Unless the caller gives its own, the text and header follow the slot.
         self.slot_text = text is None
         self.slot_header = card_header is None
@@ -42,6 +44,9 @@ class InsertMicroSDPage(StatusPage):
         # A card was inserted or removed while the page is open. A card Passport can
         # mount resumes the flow. Otherwise the page says why it can't go on: the card
         # inserted can't be read, or the slot is empty again.
+        if self.any_card:
+            usable = pyb.SDCard().present()
+
         if not usable:
             import common
 

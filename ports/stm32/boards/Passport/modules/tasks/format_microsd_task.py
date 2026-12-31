@@ -18,7 +18,9 @@ from errors import Error
 
 async def format_microsd_task(on_progress, on_done):
     # Erase and re-format SD card. Not a fully secure erase, because that is too slow.
+    # Gives on_done() the card it erased, for the step that creates the file system.
     from common import system
+    from files import inserted_card_id
     sd_root = system.get_sd_root()
 
     try:
@@ -29,13 +31,11 @@ async def format_microsd_task(on_progress, on_done):
     sd = pyb.SDCard()
     assert sd
 
-    if not sd.present():
-        await on_done(Error.MICROSD_CARD_MISSING)
+    # This also re-reads the card details (like size) from the current card
+    card_id = inserted_card_id()
+    if card_id is None:
+        await on_done(None, Error.MICROSD_FORMAT_ERROR if sd.present() else Error.MICROSD_CARD_MISSING)
         return
-
-    # power cycle so card details (like size) are re-read from current card
-    sd.power(0)
-    sd.power(1)
 
     cutoff = 1024       # arbitrary
     blk = bytearray(512)
@@ -47,6 +47,9 @@ async def format_microsd_task(on_progress, on_done):
     on_progress(0)
     await sleep_ms(1)
     for bnum in range(cutoff):
+        if not sd.present():
+            await on_done(None, Error.MICROSD_CARD_MISSING)
+            return
         sd.writeblocks(bnum, blk)
 
         # Updating about every 10%, otherwise it just slows everything down
@@ -56,4 +59,4 @@ async def format_microsd_task(on_progress, on_done):
             on_progress(percent)
             await sleep_ms(1)
 
-    await on_done(None)
+    await on_done(card_id, None)

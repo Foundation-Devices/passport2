@@ -56,6 +56,15 @@ try:
     pyb.SDCard.ejected = False
     assert page.on_card_change(True) is True
 
+    # Format Card goes on with any card, but not without one.
+    pyb.SDCard.ejected = True
+    page = InsertMicroSDPage(any_card=True)
+    assert page.on_card_change(False) is False
+    assert page.text == 'Please insert a\nmicroSD card.'
+    pyb.SDCard.ejected = False
+    assert page.on_card_change(False) is True
+    assert page.text == 'Please insert a\nmicroSD card.'
+
     # A caller's own text and header are kept.
     count = len(common.ui.headers)
     page = InsertMicroSDPage(text='Insert the backup card.', card_header={'title': 'Backup'})
