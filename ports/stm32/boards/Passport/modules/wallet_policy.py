@@ -1149,6 +1149,7 @@ class WalletPolicyRegistry:
         self.invalid_records = []
         with RegistrationKey(settings=self.settings) as key:
             for record in self._records():
+                policy = None  # Before the next one is parsed, also when this one was skipped.
                 if registration_id is not None and _registration_id(record) != registration_id:
                     continue
                 try:
@@ -1162,7 +1163,6 @@ class WalletPolicyRegistry:
                     continue
                 # Outside the try: a failure to read the seed isn't a corrupt record.
                 use(policy, key.state(policy))
-                policy = None
 
     def list_states(self, fingerprint=None, registration_id=None):
         found = []
@@ -1190,16 +1190,22 @@ class WalletPolicyRegistry:
             for wallet in wallets:
                 yield StandardMultisigPolicy(wallet)
 
+    def _states_of(self, registration_id):
+        # No policy has None as its ID, but list_states() takes it as all of them.
+        if registration_id is None:
+            return []
+        return self.list_states(registration_id=registration_id)
+
     def get(self, registration_id):
         from registration_mac import VERIFIED
-        for policy, state in self.list_states(registration_id=registration_id):
+        for policy, state in self._states_of(registration_id):
             if state == VERIFIED:
                 return policy
         return None
 
     def find(self, registration_id):
         # The policy and its state, also one held back or refused by its MAC.
-        found = self.list_states(registration_id=registration_id)
+        found = self._states_of(registration_id)
         return found[0] if found else (None, None)
 
     def find_same(self, policy):

@@ -533,7 +533,7 @@ def test_registry_validates_records_and_quarantines_corruption():
 
 
 @pytest.mark.usefixtures('seed')
-def test_policies_are_checked_one_at_a_time():
+def test_policies_are_checked_one_at_a_time(monkeypatch):
     from registration_mac import VERIFIED
     settings = MockSettings()
     registry = WalletPolicyRegistry(settings)
@@ -544,20 +544,34 @@ def test_policies_are_checked_one_at_a_time():
                                   (KEY_INFO, RECOVERY_KEY_INFO), (0,))
         registry.save(policy)
         ids.append(policy.registration_id)
+    # Between the others, one of another seed.
+    registry.save(MiniscriptPolicy('Other seed', 'BTC', policy.template, (RECOVERY_KEY_INFO, KEY_INFO), (0,)))
+    settings.current['wallet_policies'].insert(1, settings.current['wallet_policies'].pop())
     del policy
     seen = []
 
     def in_memory():
         return sum(isinstance(item, MiniscriptPolicy) for item in gc.get_objects())
 
+    gc.collect()
     others = in_memory()
+    deserialize = MiniscriptPolicy.deserialize
+
+    def load(record):
+        assert in_memory() == others
+        return deserialize(record)
 
     def use(policy, state):
         assert in_memory() == others + 1
         assert state == VERIFIED
         seen.append(policy.name)
 
-    registry.for_each(use)
+    with monkeypatch.context() as patch:
+        patch.setattr(MiniscriptPolicy, 'deserialize', load)
+        registry.for_each(use)
+        assert seen == ['Vault 1', 'Other seed', 'Vault 2', 'Vault 3']
+        seen.clear()
+        registry.for_each(use, '6738736c')
     assert seen == ['Vault 1', 'Vault 2', 'Vault 3']
     # Looking one up doesn't check the others.
     settings.current['wallet_policies'][0]['t'] = 'not a policy'
@@ -565,6 +579,14 @@ def test_policies_are_checked_one_at_a_time():
     assert registry.invalid_records == []
     assert registry.find(ids[0]) == (None, None)
     assert len(registry.invalid_records) == 1
+
+
+@pytest.mark.usefixtures('seed')
+def test_no_registration_id_finds_no_policy():
+    registry = WalletPolicyRegistry(MockSettings())
+    registry.save(make_policy())
+    assert registry.get(None) is None
+    assert registry.find(None) == (None, None)
 
 
 @pytest.mark.usefixtures('seed')

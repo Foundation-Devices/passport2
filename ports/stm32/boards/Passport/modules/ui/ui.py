@@ -460,6 +460,15 @@ class UI():
         assert(active_card is not None, 'Setting page when there is no active card!')
         active_card.set_page(page)
 
+    def drop_done_page(self):
+        # A page the user has left stays in memory until the next one shows. This frees it
+        # before that, with an empty page in its place. A page still in use stays, and so
+        # does one that's sliding out: the slide takes it off the card when it ends.
+        page = self.get_active_page()
+        if page is not None and page.done and not common.keypad.is_animating():
+            from pages import Page
+            self.set_page(Page())
+
     def kill_active_card_task(self):
         if self.active_card_task is not None:
             self.active_card_task.cancel()
