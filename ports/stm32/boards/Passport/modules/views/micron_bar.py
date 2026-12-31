@@ -93,6 +93,10 @@ class MicronBar(View):
             shown.insert(0, cards[0] if window == 0 else (None, {'page_micron': microns.PagePrev}))
             shown.append(cards[-1] if window == last_window else (None, {'page_micron': microns.PageNext}))
 
+            # The mono marks are wider: more than ten of them at the usual gap reach the microns.
+            with LocalStyle(self.page_dots_container) as style:
+                style.pad_col(5 if passport.IS_COLOR or len(shown) <= 10 else 2)
+
             for i, card_desc in shown:
                 if i == self.active_card_idx:
                     # log('SELECTED')
