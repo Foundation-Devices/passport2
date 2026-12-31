@@ -518,7 +518,7 @@ def advanced_menu():
                   'text': 'Show a summary of each transaction before its details when signing.',
                   'options': [{'label': 'Show', 'value': True}, {'label': "Don't Show", 'value': False}]}},
         {'icon': 'ICON_BACKUP', 'label': 'Backup Privacy', 'submenu': backup_privacy_menu,
-         'args': {'text': 'Exclude account and derived key details for passphrase wallets from future backups.\n\n'
+         'args': {'text': 'Exclude account and derived key details for passphrase wallets from future backups.\n'
                           "These backups won't restore those details."}},
         {'icon': 'ICON_SEED', 'label': 'View Seed Words', 'flow': ViewSeedWordsFlow, 'is_visible': has_seed,
          'statusbar': {'title': 'SEED WORDS', 'icon': 'ICON_SEED'},

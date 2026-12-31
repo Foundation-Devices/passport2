@@ -183,6 +183,12 @@ class SignPsbtCommonFlow(Flow):
                     return
 
         except MemoryError:
+            if self.overview:
+                # Once more without it, from the page that didn't fit.
+                self.overview = None
+                self.review_page_index = max(0, self.review_page_index - 1)
+                self.goto(self.show_transaction_details, save_curr=False)
+                return
             from psbt_display import TOO_LARGE
             await ErrorPage(text=TOO_LARGE).show()
             self.set_result(None)
