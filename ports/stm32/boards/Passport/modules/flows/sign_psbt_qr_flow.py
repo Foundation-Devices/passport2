@@ -182,16 +182,6 @@ How would you like to proceed?"
 
         self.goto(self.confirm_finished)
 
-    async def confirm_finished(self):
-        # Unless it was saved to microSD, the signed PSBT is only in memory, and ending the
-        # flow loses it: a checkmark pressed by mistake would mean signing all over again.
-        # Short enough to show under the icon without scrolling.
-        if not await self.show_signed("Did your wallet scan the signed transaction?\n\nPassport won't save it."):
-            self.back()
-            return
-
-        self.set_result(True)
-
     async def save_to_microsd(self):
         from flows import SaveToMicroSDFlow
         from flows.sign_psbt_flow import signed_psbt_filename
@@ -215,7 +205,8 @@ How would you like to proceed?"
                                                     automatic=False,
                                                     auto_prompt=True,
                                                     progress_text=self.SAVING,
-                                                    failure_text=self.SAVE_FAILED).run()
+                                                    failure_text=self.SAVE_FAILED,
+                                                    out_of_memory_text=self.SAVE_OUT_OF_MEMORY).run()
         except MemoryError as e:
             result = await ErrorPage(text='Transaction is too large to switch to microSD. '
                                           'Finish signing via QR or start over with microSD.',

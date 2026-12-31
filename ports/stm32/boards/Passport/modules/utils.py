@@ -1474,6 +1474,7 @@ def timestamp_to_str(time):
 # This is a flow function, so it needs to be async
 async def show_card_missing(flow):
     from pages import InsertMicroSDPage
+    import microns
 
     # This makes the return type consistent with the caller
     if hasattr(flow, "return_bool") and flow.return_bool:
@@ -1485,7 +1486,8 @@ async def show_card_missing(flow):
         flow.set_result(result)
         return
 
-    retry = await InsertMicroSDPage().show()
+    left_micron = getattr(flow, 'left_micron', None) or microns.Back
+    retry = await InsertMicroSDPage(left_micron=left_micron).show()
     if retry:
         flow.back()
     else:
