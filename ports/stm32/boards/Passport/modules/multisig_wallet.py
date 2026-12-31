@@ -1386,6 +1386,9 @@ def _backup_record_usable(record, root_xfp, derive_node):
     # must drop only this record, never fail the restore of the seed.
     try:
         return _backup_record_checks_pass(record, root_xfp, derive_node)
+    except MemoryError:
+        # This says nothing about the record.
+        raise
     except Exception:
         return False
 

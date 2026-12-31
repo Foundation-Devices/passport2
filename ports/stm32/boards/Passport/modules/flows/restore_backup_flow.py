@@ -147,12 +147,24 @@ class RestoreBackupFlow(Flow):
                 await LongTextPage(card_header={'title': 'Wallet policy'}, text=warning, centered=True,
                                    left_micron=None, right_micron=microns.Checkmark).show()
 
+    async def show_out_of_memory(self):
+        await ErrorPage(text='Not enough memory to restore this backup. Restart Passport and try again.').show()
+        self.set_result(False)
+
     async def do_restore(self):
-        from tasks.restore_backup_task import restore_backup_task, apply_temporary_seed_from_backup_task
         from utils import start_task
         from flows import AutoBackupFlow, BackupFlow
-        from pages import InfoPage
+        from pages import InfoPage, Page
         from common import settings
+
+        # Free the memory of the page the code or password was entered on for this import. The
+        # spinner shows before the next redraw, so this empty page never does.
+        common.ui.set_page(Page())
+        try:
+            from tasks.restore_backup_task import restore_backup_task, apply_temporary_seed_from_backup_task
+        except MemoryError:
+            await self.show_out_of_memory()
+            return
 
         text, task = 'Restoring Backup', restore_backup_task
         if self.temporary:
@@ -222,8 +234,7 @@ class RestoreBackupFlow(Flow):
             await ErrorPage(text='Corrupt data in backup file. The backup may have been modified.').show()
             self.set_result(False)
         elif error is Error.OUT_OF_MEMORY_ERROR:
-            await ErrorPage(text='Not enough memory to restore this backup.').show()
-            self.set_result(False)
+            await self.show_out_of_memory()
         else:
             await ErrorPage(text='Unable to restore backup.').show()
             self.set_result(False)

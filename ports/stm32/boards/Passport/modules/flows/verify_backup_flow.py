@@ -133,7 +133,7 @@ class VerifyBackupFlow(Flow):
             self.set_result(False)
         elif error is Error.OUT_OF_MEMORY_ERROR:
             self.clear_credentials()
-            await ErrorPage(text='Not enough memory to verify this backup.').show()
+            await ErrorPage(text='Not enough memory to verify this backup. Restart Passport and try again.').show()
             self.set_result(False)
         else:
             self.clear_credentials()

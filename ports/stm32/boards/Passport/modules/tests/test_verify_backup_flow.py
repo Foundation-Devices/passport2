@@ -407,7 +407,7 @@ def test_terminal_failure_clears_legacy_credentials(monkeypatch, error):
 @pytest.mark.parametrize(
     ('error', 'message'),
     (
-        (Error.OUT_OF_MEMORY_ERROR, 'Not enough memory to verify this backup.'),
+        (Error.OUT_OF_MEMORY_ERROR, 'Not enough memory to verify this backup. Restart Passport and try again.'),
         (Error.CORRUPT_BACKUP_FILE, 'Corrupt data in backup file. The backup may have been modified.'),
         (object(), 'Unable to verify backup.'),
     ))

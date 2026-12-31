@@ -90,6 +90,9 @@ import uasyncio as asyncio
 import ujson
 
 import backup_reader as reader_module
+import multisig_wallet
+import tasks.restore_backup_task as restore_module
+import wallet_policy
 from multisig_wallet import MultisigWallet
 from public_constants import AF_P2SH, AF_P2WSH
 from registration_mac import VERIFIED, RegistrationKey
@@ -243,6 +246,17 @@ class MockCompat7z:
         pass
 
 
+def out_of_memory(*_args):
+    raise MemoryError()
+
+
+class LowMemoryJson:
+    @staticmethod
+    def loads(text):
+        # The accounts and wallets are the longest lines.
+        return out_of_memory() if len(text) > 200 else ujson.loads(text)
+
+
 async def run_restore():
     results = []
 
@@ -274,7 +288,22 @@ try:
         assert pa.calls == []
         assert stored.persisted == {} and stored.volatile == {} and stored.saves == 0
 
+    # Running out of memory on a line of the backup or on a check says so. It doesn't restore
+    # the seed without that setting, and doesn't call the backup corrupt.
     MockBuilder.contents = BACKUP_CONTENTS
+    for module, name, fails in (
+            (restore_module, 'ujson', LowMemoryJson),
+            (multisig_wallet, '_backup_record_checks_pass', out_of_memory),
+            (wallet_policy, 'validate_backup_policy_records', out_of_memory)):
+        original = getattr(module, name)
+        setattr(module, name, fails)
+        try:
+            assert asyncio.run(run_restore()) == [Error.OUT_OF_MEMORY_ERROR], name
+        finally:
+            setattr(module, name, original)
+        assert pa.calls == []
+        assert stored.persisted == {} and stored.volatile == {} and stored.saves == 0
+
     assert asyncio.run(run_restore()) == [None]
 finally:
     common.settings, common.pa, reader_module.compat7z, reader_module.CardSlot = originals
