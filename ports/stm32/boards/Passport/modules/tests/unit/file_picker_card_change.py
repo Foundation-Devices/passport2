@@ -76,6 +76,9 @@ card = Card()
 
 class InsertMicroSDPage:
     # The user puts a card in, and the page returns True as for a card that mounts.
+    def __init__(self, **kwargs):
+        pass
+
     async def show(self):
         card.shown.append(('insert', None))
         card.inserted = True
