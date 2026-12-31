@@ -10,6 +10,7 @@ import backup_reader
 import chains
 import common
 import compat7z
+import settings_migration
 import stash
 import trezorcrypto
 import uasyncio as asyncio
@@ -294,6 +295,25 @@ try:
         settings.exit_temporary_mode()
         assert settings.get('multisig_policy') == MUSIG_SKIP
     settings.remove('multisig_policy')
+
+    # Running out of memory after the seed is applied says so, and leaving temporary mode, as
+    # the flow then does, wipes the seed.
+    def out_of_memory():
+        raise MemoryError()
+
+    write_backup(old_secret, CODE)
+    migrate_old_settings = settings_migration.migrate_old_settings
+    settings_migration.migrate_old_settings = out_of_memory
+    try:
+        settings.enter_temporary_mode()
+        assert apply(CODE) == [Error.OUT_OF_MEMORY_ERROR]
+    finally:
+        settings_migration.migrate_old_settings = migrate_old_settings
+    temporary_seed = settings.get('temporary_seed')
+    settings.exit_temporary_mode()
+    assert temporary_seed == bytearray(len(temporary_seed))
+    assert settings.get('xfp') == MAIN_XFP
+    assert_main_unchanged()
 
     # A wrong code, a backup whose secret doesn't match its xprv, and one with another seed's
     # wallet policy change nothing.

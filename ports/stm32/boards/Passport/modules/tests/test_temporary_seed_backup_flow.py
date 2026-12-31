@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Loading a temporary seed from a microSD backup: every way out without a seed leaves
-# temporary mode, Retry after a wrong code goes straight back to the code entry, and a
-# wallet policy in the backup gets the same warning as in a restore.
+# temporary mode, Retry after a wrong code goes straight back to the code entry, a wallet
+# policy in the backup gets the same warning as in a restore, and the code page's memory is
+# free before the import that follows it.
 
 import asyncio
 import importlib.util
@@ -24,10 +25,13 @@ BACKUP = ('backup.7z', '/sd/backups/backup.7z', False)
 DIGITS = [1] * 20
 CODE_LINE = 'Enter the backup code from the Passport that created this backup.'
 SAME_SEED = 'This is the same seed as your main wallet'
+OUT_OF_MEMORY = 'Not enough memory to restore this backup. Restart Passport and try again.'
 APPLIED = ('Temporary seed applied.\n\n'
            'Back up any changes before clearing the temporary seed or restarting.')
 shown = []
 results = {}
+# When the code page's memory was freed, and what was imported after it.
+memory_events = []
 
 
 class Flow:
@@ -77,6 +81,7 @@ PAGE_NAMES = ('BackupCodePage', 'ChooserPage', 'ErrorPage', 'InfoPage', 'InsertM
 pages_module = types.ModuleType('pages')
 for page_name in PAGE_NAMES:
     setattr(pages_module, page_name, type(page_name, (Scripted,), {}))
+pages_module.Page = type('Page', (), {})
 FilePickerFlow = type('FilePickerFlow', (Scripted,), {})
 
 
@@ -102,21 +107,37 @@ class CardMissingError(Exception):
     pass
 
 
-def load(monkeypatch, same_seed=False, card_in=True, policies=(), color=True):
+class RestoreTasks(types.ModuleType):
+    # tasks.restore_backup_task, as the flow imports it.
+    applied_task = object()
+
+    def __init__(self, import_error):
+        super().__init__('tasks.restore_backup_task')
+        self.import_error = import_error
+
+    def __getattr__(self, name):
+        if name not in ('restore_backup_task', 'apply_temporary_seed_from_backup_task'):
+            raise AttributeError(name)
+        memory_events.append('import')
+        if self.import_error is not None:
+            raise self.import_error
+        return self.applied_task
+
+
+def load(monkeypatch, same_seed=False, card_in=True, policies=(), color=True, import_error=None):
     shown.clear()
     results.clear()
+    memory_events.clear()
     settings = Settings(same_seed)
     spinner_calls = []
 
     common = types.ModuleType('common')
     common.settings = settings
-    common.ui = None
+    common.ui = types.SimpleNamespace(set_page=lambda page: memory_events.append(type(page).__name__))
 
     tasks = types.ModuleType('tasks')
     tasks.save_seed_task = tasks.get_backup_code_task = object()
-    restore_tasks = types.ModuleType('tasks.restore_backup_task')
-    restore_tasks.restore_backup_task = object()
-    restore_tasks.apply_temporary_seed_from_backup_task = object()
+    restore_tasks = RestoreTasks(import_error)
 
     async def spinner_task(text, task, args=()):
         spinner_calls.append((text, task, args))
@@ -196,7 +217,7 @@ def load(monkeypatch, same_seed=False, card_in=True, policies=(), color=True):
     results.update(InfoPage=[True], ChooserPage=['backup'], FilePickerFlow=[BACKUP],
                    RecoveryModeChooserPage=[RecoveryMode.BACKUP_CODE_20_DIGITS], spinner=[])
     flow = flows.RestoreSeedFlow(temporary=True)
-    return flow, settings, spinner_calls, restore_tasks.apply_temporary_seed_from_backup_task
+    return flow, settings, spinner_calls, RestoreTasks.applied_task
 
 
 def run(flow):
@@ -235,6 +256,20 @@ def test_invalid_file_leaves_temporary_mode(monkeypatch, error, message):
     assert run(flow) is False
     assert not settings.temporary_mode
     assert shown[-1] == ('ErrorPage', message)
+
+
+@pytest.mark.parametrize('failed_import', (False, True))
+def test_out_of_memory_leaves_temporary_mode(monkeypatch, failed_import):
+    flow, settings, spinner_calls, _task = load(monkeypatch, import_error=MemoryError() if failed_import else None)
+    results.update(InfoPage=[True, True], BackupCodePage=[DIGITS], ErrorPage=[True],
+                   spinner=[Error.OUT_OF_MEMORY_ERROR])
+
+    assert run(flow) is False
+    assert not settings.temporary_mode
+    assert shown[-1] == ('ErrorPage', OUT_OF_MEMORY)
+    assert len(spinner_calls) == (not failed_import)
+    # An empty page takes the place of the code page before anything is imported.
+    assert memory_events[:2] == ['Page', 'import']
 
 
 # The text needs a page that scrolls on the mono screen.
