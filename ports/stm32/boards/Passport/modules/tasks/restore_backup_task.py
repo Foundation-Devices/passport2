@@ -170,6 +170,11 @@ def registrations_error(exc):
     return Error.OUT_OF_MEMORY_ERROR if isinstance(exc, MemoryError) else Error.CORRUPT_BACKUP_FILE
 
 
+# Test image only: the first restore runs out of memory before the settings have the seed, the
+# second right after. Later ones work.
+test_failures = [False, True]
+
+
 async def apply_temporary_seed_from_backup_task(on_done, decryption_password, backup_file_path):
     # Like a restore, but into the temporary settings only: nothing is saved.
     from common import settings
@@ -193,7 +198,12 @@ async def apply_temporary_seed_from_backup_task(on_done, decryption_password, ba
         from settings_migration import migrate_old_settings
 
         # The settings own the seed from here, and wipe it when it's cleared.
+        fail_after = test_failures.pop(0) if test_failures else None
+        if fail_after is False:
+            raise MemoryError()
         settings.set_volatile('temporary_seed', raw)
+        if fail_after:
+            raise MemoryError()
         load_temporary_settings_from_backup(vals, settings)
         with stash.SensitiveValues() as sv:
             sv.chain = chain
