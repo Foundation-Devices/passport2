@@ -4,6 +4,7 @@
 # A page that must be read to its end has Forward from the start only if all of its text
 # fits. A menu leaves the card without a header, so the page's own header takes some of
 # the text's room after the page opens: a text just too long must not count as read.
+# A question's checkmark follows the same rule, as what it accepts can be below the fold.
 
 import common
 import lvgl as lv
@@ -11,7 +12,7 @@ import microns
 import uasyncio as asyncio
 from constants import CARD_HEADER_HEIGHT, CARD_PAD_BOTTOM, CARD_PAD_LEFT, CARD_PAD_RIGHT, STATUSBAR_HEIGHT
 from display import Display
-from pages import LongTextPage
+from pages import LongQuestionPage, LongTextPage
 from views import Card
 
 
@@ -49,9 +50,16 @@ class Keypad:
         pass
 
 
-def check_page(lines):
-    page = LongTextPage(text='\n'.join(['Line'] * lines), card_header={'title': 'Wallet policy'},
-                        require_scroll_to_end=True)
+def review_page(text):
+    return LongTextPage(text=text, card_header={'title': 'Wallet policy'}, require_scroll_to_end=True)
+
+
+def question_page(text):
+    return LongQuestionPage(text=text, card_header={'title': 'Wallet policy'})
+
+
+def check_page(make_page, accept, lines):
+    page = make_page('\n'.join(['Line'] * lines))
     asyncio.run(page.display())
     # As the next screen refresh does before drawing.
     lv.scr_act().update_layout()
@@ -59,12 +67,12 @@ def check_page(lines):
     container = page.container.lvgl_root
     below = container.get_scroll_bottom()
     fits = below <= 0
-    assert (common.ui.right_micron == microns.Forward) == fits, (lines, below)
+    assert (common.ui.right_micron == accept) == fits, (lines, below)
     page.right_action(False)
     assert page.done == fits, (lines, below)
     if not fits:
         container.scroll_to_y(below, lv.ANIM.OFF)
-        assert common.ui.right_micron == microns.Forward, (lines, below)
+        assert common.ui.right_micron == accept, (lines, below)
         page.right_action(False)
         assert page.done and page.result is True, (lines, below)
 
@@ -87,10 +95,11 @@ def check_card(card_title):
     card.attach(group)
     common.ui = UI(card)
     try:
-        below = [check_page(lines) for lines in range(1, 17)]
-        # Some fit, and one goes past the screen by less than the header's height.
-        assert below[0] <= 0, below
-        assert 0 < min(room for room in below if room > 0) < CARD_HEADER_HEIGHT, below
+        for make_page, accept in ((review_page, microns.Forward), (question_page, microns.Checkmark)):
+            below = [check_page(make_page, accept, lines) for lines in range(1, 17)]
+            # Some fit, and one goes past the screen by less than the header's height.
+            assert below[0] <= 0, below
+            assert 0 < min(room for room in below if room > 0) < CARD_HEADER_HEIGHT, below
     finally:
         page = card.page
         card.detach()
