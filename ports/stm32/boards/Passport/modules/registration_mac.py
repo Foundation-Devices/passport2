@@ -10,14 +10,14 @@
 try:
     from trezorcrypto import hmac
 
-    def _hmac(key, data):
-        return hmac(hmac.SHA256, key, data).digest()
+    def _new_hmac(key):
+        return hmac(hmac.SHA256, key)
 except ImportError:  # pragma: no cover - CPython host tests
     import hashlib
     import hmac as _std_hmac
 
-    def _hmac(key, data):
-        return _std_hmac.new(bytes(key), bytes(data), hashlib.sha256).digest()
+    def _new_hmac(key):
+        return _std_hmac.new(bytes(key), digestmod=hashlib.sha256)
 
 try:
     from ubinascii import hexlify, unhexlify
@@ -41,20 +41,28 @@ def _wipe(buf):
     blank_object(buf)
 
 
+def _hmac(key, pieces):
+    mac = _new_hmac(key)
+    for piece in pieces:
+        mac.update(piece)
+    return mac.digest()
+
+
 def _encode(fields):
-    # Typed and length-prefixed, so two different lists of fields never encode the same.
-    out = bytearray()
+    # Typed and length-prefixed, so two different lists of fields never encode the same. In
+    # pieces, to be hashed in order: together they take a free block as long as the record.
+    pieces = []
     for field in fields:
         if isinstance(field, int):
-            out.extend(b'i')
+            kind = b'i'
         elif isinstance(field, str):
-            out.extend(b's')
+            kind = b's'
         else:
             raise TypeError(field)
         data = str(field).encode()
-        out.extend(len(data).to_bytes(4, 'big'))
-        out.extend(data)
-    return out
+        pieces.append(kind + len(data).to_bytes(4, 'big'))
+        pieces.append(data)
+    return pieces
 
 
 class RegistrationKey:
@@ -77,7 +85,7 @@ class RegistrationKey:
             self.key = None
         return False
 
-    def _mac(self, data):
+    def _mac(self, pieces):
         if self.key is None:
             secret, owned = self.secret, False
             if secret is None:
@@ -93,11 +101,11 @@ class RegistrationKey:
             try:
                 if not secret or not any(secret):
                     raise ValueError('No seed')
-                self.key = _hmac(secret, _LABEL)
+                self.key = _hmac(secret, (_LABEL,))
             finally:
                 if owned:
                     _wipe(secret)
-        return _hmac(self.key, data)
+        return _hmac(self.key, pieces)
 
     def sign(self, item):
         # The record to save for a MultisigWallet or MiniscriptPolicy, with its MAC.
@@ -109,11 +117,14 @@ class RegistrationKey:
             return HELD
         try:
             expected = unhexlify(item.mac)
-            data = _encode(item.mac_fields())
+            pieces = _encode(item.mac_fields())
+        except MemoryError:
+            # It says nothing about the record.
+            raise
         except Exception:
             return REFUSED
         # A failure to read the seed raises: it says nothing about the record.
-        actual = self._mac(data)
+        actual = self._mac(pieces)
         diff = len(actual) ^ len(expected)
         for a, b in zip(actual, expected):
             diff |= a ^ b

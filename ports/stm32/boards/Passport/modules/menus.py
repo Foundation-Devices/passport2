@@ -450,18 +450,19 @@ def wallet_policy_menu():
     from wallet_policy import WalletPolicyRegistry
 
     fingerprint = xfp2str(settings.get('xfp')).lower()
+    items = []
+
+    def add_item(policy, state):
+        items.append({
+            'icon': 'ICON_TWO_KEYS',
+            'label': escape_text(policy.name),
+            'submenu': wallet_policy_item_menu if state == VERIFIED else unverified_wallet_policy_item_menu,
+            'args': {'context': policy.registration_id},
+        })
+
     # Also the policies held back or refused by their MAC, to check or delete them.
-    policies = WalletPolicyRegistry(settings).list_states(fingerprint)
-    if policies:
-        items = []
-        for policy, state in policies:
-            items.append({
-                'icon': 'ICON_TWO_KEYS',
-                'label': escape_text(policy.name),
-                'submenu': wallet_policy_item_menu if state == VERIFIED else unverified_wallet_policy_item_menu,
-                'args': {'context': policy.registration_id},
-            })
-    else:
+    WalletPolicyRegistry(settings).for_each(add_item, fingerprint)
+    if not items:
         items = [{
             'icon': 'ICON_TWO_KEYS',
             'label': '(None registered)',
