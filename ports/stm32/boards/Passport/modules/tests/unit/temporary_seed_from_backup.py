@@ -10,6 +10,7 @@ import backup_reader
 import chains
 import common
 import compat7z
+import settings_migration
 import stash
 import trezorcrypto
 import uasyncio as asyncio
@@ -294,6 +295,45 @@ try:
         settings.exit_temporary_mode()
         assert settings.get('multisig_policy') == MUSIG_SKIP
     settings.remove('multisig_policy')
+
+    # Running out of memory says so and wipes the seed, whether the settings couldn't take it or
+    # had it already. Leaving temporary mode, as the flow then does, brings the main wallet back.
+    seeds = []
+    set_volatile = settings.set_volatile
+    migrate_old_settings = settings_migration.migrate_old_settings
+
+    def out_of_memory():
+        raise MemoryError()
+
+    def fail_to_take_seed(kn, v):
+        assert kn == 'temporary_seed' and v == old_secret
+        seeds.append(v)
+        raise MemoryError()
+
+    def take_seed(kn, v):
+        if kn == 'temporary_seed':
+            assert v == old_secret
+            seeds.append(v)
+        set_volatile(kn, v)
+
+    write_backup(old_secret, CODE)
+    for taken in (False, True):
+        settings.enter_temporary_mode()
+        settings.set_volatile = take_seed if taken else fail_to_take_seed
+        settings_migration.migrate_old_settings = out_of_memory
+        try:
+            assert apply(CODE) == [Error.OUT_OF_MEMORY_ERROR]
+        finally:
+            settings.set_volatile = set_volatile
+            settings_migration.migrate_old_settings = migrate_old_settings
+        assert len(seeds) == 1
+        seed = seeds.pop()
+        assert seed == bytearray(len(seed))
+        assert (settings.temporary_overrides.get('temporary_seed') is seed) == taken
+        settings.exit_temporary_mode()
+        assert settings.get('temporary_seed') is None
+        assert settings.get('xfp') == MAIN_XFP and settings.get('units') == 'btc'
+        assert_main_unchanged()
 
     # A wrong code, a backup whose secret doesn't match its xprv, and one with another seed's
     # wallet policy change nothing.

@@ -117,22 +117,29 @@ def read_backup_secret(decryption_password, backup_file_path):
         return None, error
 
     vals = {}
-    for line in contents.decode().split('\n'):
-        if not line:
-            continue
-        if line[0] == '#':
-            continue
+    try:
+        for line in contents.decode().split('\n'):
+            if not line:
+                continue
+            if line[0] == '#':
+                continue
 
-        try:
-            k, v = line.split(' = ', 1)
-            # print("%s = %s" % (k, v))
+            try:
+                k, v = line.split(' = ', 1)
+                # print("%s = %s" % (k, v))
 
-            vals[k] = ujson.loads(v)
-        except BaseException:
-            # print("Unable to decode line: %r" % line)
-            # Keep going to give user the best chance to restore
-            pass
-    stash.blank_object(contents)
+                vals[k] = ujson.loads(v)
+            except MemoryError:
+                # The line may be fine: skipping it would lose a setting.
+                raise
+            except BaseException:
+                # print("Unable to decode line: %r" % line)
+                # Keep going to give user the best chance to restore
+                pass
+    except MemoryError:
+        return None, Error.OUT_OF_MEMORY_ERROR
+    finally:
+        stash.blank_object(contents)
 
     try:
         chain = chains.get_chain(vals.get('chain', 'BTC'))
@@ -151,15 +158,21 @@ def read_backup_secret(decryption_password, backup_file_path):
         # Verify against the xprv value (if we have it)
         if node and ('xprv' not in vals or chain.serialize_private(node) == vals['xprv']):
             return (raw, chain, node, vals), None
+    except MemoryError:
+        return None, Error.OUT_OF_MEMORY_ERROR
     except Exception:
         pass
     return None, Error.CORRUPT_BACKUP_FILE
 
 
+def registrations_error(exc):
+    # A backup isn't corrupt because Passport ran out of memory checking it.
+    return Error.OUT_OF_MEMORY_ERROR if isinstance(exc, MemoryError) else Error.CORRUPT_BACKUP_FILE
+
+
 async def apply_temporary_seed_from_backup_task(on_done, decryption_password, backup_file_path):
     # Like a restore, but into the temporary settings only: nothing is saved.
     from common import settings
-    from settings_migration import migrate_old_settings
 
     backup, error = read_backup_secret(decryption_password, backup_file_path)
     if error is not None:
@@ -169,22 +182,30 @@ async def apply_temporary_seed_from_backup_task(on_done, decryption_password, ba
 
     try:
         check_backup_registrations(raw, node, vals)
-    except Exception:
+    except Exception as exc:
         stash.blank_object(raw)
-        await on_done(Error.CORRUPT_BACKUP_FILE)
+        await on_done(registrations_error(exc))
         return
     finally:
         stash.blank_object(node)
 
-    # The settings own the seed from here, and wipe it when it's cleared.
-    settings.set_volatile('temporary_seed', raw)
-    load_temporary_settings_from_backup(vals, settings)
-    with stash.SensitiveValues() as sv:
-        sv.chain = chain
-        sv.capture_xpub(save=True)
-    migrate_old_settings()
+    try:
+        from settings_migration import migrate_old_settings
 
-    await on_done(None)
+        # The settings own the seed from here, and wipe it when it's cleared.
+        settings.set_volatile('temporary_seed', raw)
+        load_temporary_settings_from_backup(vals, settings)
+        with stash.SensitiveValues() as sv:
+            sv.chain = chain
+            sv.capture_xpub(save=True)
+        migrate_old_settings()
+    except MemoryError:
+        # The flow leaves temporary mode, which clears what was applied. Wipe the seed here, since
+        # the settings may not have taken it.
+        stash.blank_object(raw)
+        error = Error.OUT_OF_MEMORY_ERROR
+
+    await on_done(error)
 
 
 async def restore_backup_task(on_done, decryption_password, backup_file_path):
@@ -207,8 +228,8 @@ async def _restore_backup(on_done, raw, chain, node, vals):
 
     try:
         check_backup_registrations(raw, node, vals)
-    except Exception:
-        await on_done(Error.CORRUPT_BACKUP_FILE)
+    except Exception as exc:
+        await on_done(registrations_error(exc))
         return
 
     # Set the secret into the Secure Element
