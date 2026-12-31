@@ -12,7 +12,7 @@
 //! | Chip | Board |
 //! |---|---|
 //! | SPI1, PA15 CS, PE15 D/C, PA8 RST | ST7789 LCD (color) / Sharp LS018B7DH02, the SPI's NSS on PA15 (mono) |
-//! | SPI4, PE11 CS | W25Q64JV serial flash |
+//! | SPI4, PE11 CS | serial flash: W25Q64JV, 8 MB (color) / MX25V1635F, 2 MB (mono) |
 //! | I2C2 | ADP5587 keypad (0x34), CAT24C04 EEPROM (0x50), BQ27520 fuel gauge (0x55) |
 //! | UART4 TX (PA0), half duplex | ATECC608A secure element |
 //! | USART2 | the console |
@@ -39,7 +39,7 @@ use crate::devices::ovm7690::{self, Ovm7690};
 use crate::devices::rng::Rng;
 use crate::devices::sdcard::SdCard;
 use crate::devices::st7789::{self, St7789};
-use crate::devices::w25q64::W25q64;
+use crate::devices::w25q64::{self, W25q64};
 use crate::image::Screen;
 
 /// GPIO ports.
@@ -102,6 +102,14 @@ pub enum ToChip {
     Input { port: u8, pin: u8, level: bool },
     /// Characters for a UART receiver, back to back (the console's input).
     Receive { uart: u8, bytes: Vec<u8> },
+}
+
+/// The serial flash of each board.
+pub fn serial_flash(screen: Screen) -> w25q64::Part {
+    match screen {
+        Screen::Color => w25q64::W25Q64JV,
+        Screen::Mono => w25q64::MX25V1635F,
+    }
 }
 
 pub struct BoardConfig {
@@ -172,7 +180,7 @@ impl Board {
             screen: config.screen,
             lcd: St7789::new(),
             sharp: Ls018b7dh02::new(),
-            flash: W25q64::new(config.spi_flash, config.spi_flash_id),
+            flash: W25q64::new(serial_flash(config.screen), config.spi_flash, config.spi_flash_id),
             se: Atecc608::new(config.se_serial, config.se_state)?,
             se_rng: Rng::new(config.seed ^ 0x5345),
             noise: Rng::new(config.seed ^ 0x4E4F),

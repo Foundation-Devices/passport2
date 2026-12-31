@@ -38,12 +38,13 @@ use stm32h7_rax::devices::usart::{Answer, UartDevice};
 use stm32h7_rax::{Config, Event, Stm32h7};
 
 use crate::board::{
-    ADC_BOARD, Board, BoardConfig, I2C_BOARD, I2C_CAMERA, SDMMC_CARD, SPI_FLASH, SPI_LCD, ToChip, UART_CONSOLE, UART_SE,
+    ADC_BOARD, Board, BoardConfig, I2C_BOARD, I2C_CAMERA, SDMMC_CARD, SPI_FLASH, SPI_LCD, ToChip, UART_CONSOLE,
+    UART_SE, serial_flash,
 };
 use crate::control::{DISPLAY_ON, Frame};
+use crate::devices::cat24c04;
 use crate::devices::rng::Rng;
 use crate::devices::sdcard::Response;
-use crate::devices::{cat24c04, w25q64};
 use crate::file;
 use crate::image::{self, FLASH_BASE, FLASH_SIZE, FW_END, Image, Screen, USER_SETTINGS};
 
@@ -195,6 +196,19 @@ pub struct Machine {
     pub stopped: Option<Stop>,
 }
 
+/// The content of a saved serial flash, for a chip of `size`. A Founders Edition from before
+/// had one of 8 MB: the flash cache and the user settings, its last 256K, are at the end of
+/// the chip of 2 MB too, where their addresses wrap around to.
+fn fit_spi_flash(mut bytes: Vec<u8>, size: usize) -> Vec<u8> {
+    const SETTINGS: usize = 256 << 10;
+    if bytes.len() > size {
+        let settings = bytes.split_off(bytes.len() - SETTINGS);
+        bytes.truncate(size - SETTINGS);
+        bytes.extend(settings);
+    }
+    bytes
+}
+
 impl Machine {
     pub fn new(options: Options) -> Result<Self, String> {
         let state = options.state;
@@ -280,7 +294,9 @@ impl Machine {
 
         // The serial flash, the EEPROM.
         let spi_path = state.join("spiflash.bin");
-        let mut spi_flash = if spi_path.exists() { file::read(&spi_path)? } else { vec![0xFF; w25q64::SIZE] };
+        let spi_size = serial_flash(options.screen).size;
+        let mut spi_flash =
+            if spi_path.exists() { fit_spi_flash(file::read(&spi_path)?, spi_size) } else { vec![0xFF; spi_size] };
         if !existing {
             // where the first boot of each bootloader reads the key from, then erases it
             let key = match options.screen {
@@ -616,6 +632,7 @@ mod tests {
     use k256::elliptic_curve::sec1::ToEncodedPoint;
 
     use super::*;
+    use crate::devices::w25q64;
 
     #[test]
     fn a_new_passport_has_the_supply_chain_key_where_its_bootloader_reads_it() {
@@ -675,6 +692,21 @@ mod tests {
             user_pubkey: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_founders_edition_saved_with_8_mb_keeps_its_settings() {
+        const K: usize = 1 << 10;
+        let mut old = vec![0xFF; 8 << 20];
+        old[0] = 1; // a PSBT
+        old[7936 * K] = 2; // the flash cache
+        old[8064 * K] = 3; // the user settings
+        old[8192 * K - 1] = 4;
+        let new = fit_spi_flash(old.clone(), 2 << 20);
+        assert_eq!(new.len(), 2 << 20);
+        assert_eq!((new[0], new[1792 * K], new[1920 * K], new[2048 * K - 1]), (1, 2, 3, 4));
+        assert_eq!(fit_spi_flash(new.clone(), 2 << 20), new, "saved with 2 MB: as it is");
+        assert_eq!(fit_spi_flash(old.clone(), 8 << 20), old, "color");
     }
 
     #[test]

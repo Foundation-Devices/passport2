@@ -148,7 +148,7 @@ core-emu/        the machine (library and program)
   src/machine.rs     the chip, the board, the state directory, the run loop
   src/board.rs       the board: which device each pin and bus of the chip reaches
   src/devices/       ST7789 LCD, Sharp LS018B7DH02 LCD, ADP5587 keypad, ATECC608A (from
-                     prime-rax), W25Q64 flash, CAT24C04 EEPROM, BQ27520 fuel gauge, OVM7690
+                     prime-rax), W25Q64 or MX25V1635F flash, CAT24C04 EEPROM, BQ27520 fuel gauge, OVM7690
                      camera, microSD card
   src/control.rs     the control socket (the protocol of prime-rax)
   src/script.rs      the commands
@@ -167,7 +167,7 @@ and the firmware:
 | Chip | Device |
 |---|---|
 | SPI1, PA15 CS, PE15 D/C, PA8 RST | ST7789 240 × 320 LCD (color); Sharp LS018B7DH02 230 × 303 (mono) |
-| SPI4, PE11 CS | W25Q64JV serial flash, 8 MB (settings, updates; supply-chain key at 0 in the factory, color only: the mono one has it at 0x081E0000 in the internal flash) |
+| SPI4, PE11 CS | serial flash: W25Q64JV, 8 MB (color), MX25V1635F, 2 MB (mono), where an address past the end wraps around (settings, updates; supply-chain key at 0 in the factory, color only: the mono one has it at 0x081E0000 in the internal flash) |
 | I2C2 | ADP5587 keypad controller (0x34), CAT24C04 EEPROM (0x50), BQ27520 fuel gauge (0x55) |
 | UART4 TX (PA0), half duplex | ATECC608A secure element, single-wire interface |
 | USART2 | the console, 115200 |
