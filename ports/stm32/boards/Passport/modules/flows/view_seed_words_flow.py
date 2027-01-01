@@ -5,6 +5,10 @@
 
 from flows import Flow
 
+# On its own page because a hint beside the QR code would make the code smaller.
+_ZOOM_HINT = ('To copy the QR code by hand, press right on the directional pad to zoom in.\n\n'
+              'Then use the pad to move around the grid.')
+
 
 class ViewSeedWordsFlow(Flow):
     def __init__(self,
@@ -88,7 +92,7 @@ class ViewSeedWordsFlow(Flow):
 
     async def show_qr(self):
         from flows import SeedWarningFlow
-        from pages import ShowQRPage
+        from pages import InfoPage, ShowQRPage
         import microns
 
         action_text = "display your {}seed as a QR code".format(self.mention_child)
@@ -105,6 +109,10 @@ class ViewSeedWordsFlow(Flow):
             return
 
         self.seen_warning = True
+
+        if not await InfoPage(_ZOOM_HINT, left_micron=microns.Back).show():
+            return
+
         result = await ShowQRPage(qr_type=self.qr_type, qr_data=self.words, right_micron=microns.Checkmark).show()
 
         if not result:
@@ -209,8 +217,9 @@ class ViewSeedWordsFlow(Flow):
             self.back()
             return
 
-        result = await InfoPage('The following QR code contains your seed words.\n\n'
-                                'NEVER scan it from an Internet connected device.',
+        result = await InfoPage(['The following QR code contains your seed words.\n\n'
+                                 'NEVER scan it from an Internet connected device.',
+                                 _ZOOM_HINT],
                                 left_micron=microns.Back).show()
 
         if not result:
