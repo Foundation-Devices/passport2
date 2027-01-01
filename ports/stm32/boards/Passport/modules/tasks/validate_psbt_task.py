@@ -82,6 +82,10 @@ async def validate_psbt_task(on_done, psbt_len, psbt=None):
         if error_code is not None:
             del psbt
             psbt = None
+        else:
+            # The review and signing only use the policy that matched. The others would
+            # stay in memory until then, several KB each, which the review needs to draw.
+            psbt.policies = None
         gc.collect()
 
         await on_done(psbt, error_msg, error_code)
