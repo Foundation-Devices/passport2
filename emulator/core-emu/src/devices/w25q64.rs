@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The W25Q64JV serial NOR flash (U9, 8 MB) on SPI4, its chip select on PE11:
-//! the settings of the firmware. Single-wire commands only; a program or an
-//! erase keeps BUSY set for a typical time of the data sheet.
+//! The serial NOR flash (U9) on SPI4, its chip select on PE11: the settings of the
+//! firmware. A W25Q64JV of 8 MB, or on the Founders Edition an MX25V1635F of 2 MB.
+//! Each ignores the address bits above its size: an address past the end wraps around.
+//! Single-wire commands only; a program or an erase keeps BUSY set for a typical time
+//! of the data sheet. Times and commands are the W25Q64JV's for both.
 //!
 //! A power cut while BUSY leaves the operation part done ([`W25q64::persisted`]):
 //! the cells it changes, in the order it changes them, hold their new value up
@@ -26,9 +28,20 @@ const SECTOR_ERASE: u64 = 45_000_000_000; // 45 ms
 const BLOCK_ERASE: u64 = 150_000_000_000; // 150 ms
 const CHIP_ERASE: u64 = 2_000_000_000_000; // 2 s (20 s typical: shortened)
 
-pub const SIZE: usize = 8 << 20;
+/// What differs between the chips of the two Passports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub size: usize,
+    /// The answer of 9Fh: its first byte is the manufacturer, in the answer of 90h too.
+    jedec_id: [u8; 3],
+    /// The device ID of 90h and ABh.
+    device_id: u8,
+}
+
+pub const W25Q64JV: Part = Part { size: 8 << 20, jedec_id: [0xEF, 0x40, 0x17], device_id: 0x16 };
+pub const MX25V1635F: Part = Part { size: 2 << 20, jedec_id: [0xC2, 0x23, 0x15], device_id: 0x15 };
+
 const PAGE: usize = 256;
-const JEDEC_ID: [u8; 3] = [0xEF, 0x40, 0x17];
 const STATUS_BUSY: u8 = 0x01;
 const STATUS_WEL: u8 = 0x02;
 
@@ -74,6 +87,7 @@ pub enum Fault {
 }
 
 pub struct W25q64 {
+    part: Part,
     pub bytes: Vec<u8>,
     /// Goes up at each change of `bytes`, for the board to save them.
     pub generation: u64,
@@ -112,9 +126,10 @@ pub struct W25q64 {
 
 impl W25q64 {
     /// `bytes`: the content, 0xFF for an erased chip.
-    pub fn new(mut bytes: Vec<u8>, unique_id: [u8; 8]) -> Self {
-        bytes.resize(SIZE, 0xFF);
+    pub fn new(part: Part, mut bytes: Vec<u8>, unique_id: [u8; 8]) -> Self {
+        bytes.resize(part.size, 0xFF);
         Self {
+            part,
             bytes,
             generation: 0,
             selected: false,
@@ -196,8 +211,13 @@ impl W25q64 {
         }
     }
 
+    /// An address on the chip, which ignores the bits above its size.
+    fn wrap(&self, address: u32) -> u32 {
+        address & (self.part.size as u32 - 1)
+    }
+
     fn address_of(&self) -> u32 {
-        u32::from_be_bytes([0, self.command[1], self.command[2], self.command[3]]) & (SIZE as u32 - 1)
+        self.wrap(u32::from_be_bytes([0, self.command[1], self.command[2], self.command[3]]))
     }
 
     fn write_enabled(&self) -> bool {
@@ -307,11 +327,11 @@ impl W25q64 {
             0x05 => self.status[0] | (u8::from(self.busy()) * STATUS_BUSY),
             0x35 => self.status[1],
             0x15 => self.status[2],
-            0x9F if n >= 2 => JEDEC_ID.get(n - 2).copied().unwrap_or(0xFF),
+            0x9F if n >= 2 => self.part.jedec_id.get(n - 2).copied().unwrap_or(0xFF),
             // manufacturer and device ID, after 3 address bytes
-            0x90 if n >= 5 => [0xEF, 0x16][(n - 5) % 2],
+            0x90 if n >= 5 => [self.part.jedec_id[0], self.part.device_id][(n - 5) % 2],
             // the old device ID, after 3 dummy bytes
-            0xAB if n >= 5 => 0x16,
+            0xAB if n >= 5 => self.part.device_id,
             // unique ID, after 4 dummy bytes
             0x4B if n >= 6 => self.unique_id.get(n - 6).copied().unwrap_or(0xFF),
             0x03 if n == 4 => {
@@ -328,7 +348,7 @@ impl W25q64 {
                     return 0xFF;
                 }
                 let b = self.bytes[self.address as usize] ^ std::mem::take(&mut self.corrupt);
-                self.address = (self.address + 1) & (SIZE as u32 - 1);
+                self.address = self.wrap(self.address + 1);
                 b
             }
             _ => 0xFF,
@@ -375,7 +395,7 @@ mod tests {
 
     #[test]
     fn id_program_read_erase() {
-        let mut f = W25q64::new(Vec::new(), [1; 8]);
+        let mut f = W25q64::new(W25Q64JV, Vec::new(), [1; 8]);
         assert_eq!(command(&mut f, &[0x9F, 0, 0, 0]), [0xFF, 0xEF, 0x40, 0x17]);
         command(&mut f, &[0x02, 0, 0x10, 0x00, 0x12, 0x34]);
         assert_eq!(f.bytes[0x1000], 0xFF, "no write enable: no program");
@@ -393,8 +413,31 @@ mod tests {
     }
 
     #[test]
+    fn an_address_past_the_end_wraps_around() {
+        let mut f = W25q64::new(MX25V1635F, Vec::new(), [1; 8]);
+        assert_eq!(f.bytes.len(), 2 << 20);
+        assert_eq!(command(&mut f, &[0x9F, 0, 0, 0]), [0xFF, 0xC2, 0x23, 0x15]);
+        assert_eq!(command(&mut f, &[0x90, 0, 0, 0, 0, 0])[4..], [0xC2, 0x15]);
+        // where the firmware has the user settings: 8,064K, 1,920K on this chip
+        command(&mut f, &[0x06]);
+        command(&mut f, &[0x02, 0x7E, 0, 0, 0x12, 0x34]);
+        f.set_now(PAGE_PROGRAM);
+        assert_eq!(f.bytes[0x1E_0000..0x1E_0002], [0x12, 0x34]);
+        assert_eq!(command(&mut f, &[0x03, 0x1E, 0, 0, 0, 0])[4..], [0x12, 0x34]);
+        // an erase at 3,968K is at 1,920K too
+        command(&mut f, &[0x06]);
+        command(&mut f, &[0xD8, 0x3E, 0, 0]);
+        assert_eq!(f.bytes[0x1E_0000..0x1E_0002], [0xFF; 2]);
+
+        let mut f = W25q64::new(W25Q64JV, Vec::new(), [1; 8]);
+        command(&mut f, &[0x06]);
+        command(&mut f, &[0x02, 0x7E, 0, 0, 0x12]);
+        assert_eq!((f.bytes[0x7E_0000], f.bytes[0x1E_0000]), (0x12, 0xFF), "an address of its own on 8 MB");
+    }
+
+    #[test]
     fn a_cut_while_busy_leaves_the_operation_part_done() {
-        let mut f = W25q64::new(Vec::new(), [1; 8]);
+        let mut f = W25q64::new(W25Q64JV, Vec::new(), [1; 8]);
         command(&mut f, &[0x06]);
         let mut program = vec![0x02, 0, 0x10, 0x00];
         program.extend([0x00; 256]);
@@ -417,7 +460,7 @@ mod tests {
 
     #[test]
     fn an_armed_cut_falls_in_the_chosen_operation() {
-        let mut f = W25q64::new(Vec::new(), [1; 8]);
+        let mut f = W25q64::new(W25Q64JV, Vec::new(), [1; 8]);
         f.arm_cut(Some(Cut { kind: Kind::Erase, count: 2, fraction: 0.5 }));
         for (i, address) in [0x10u8, 0x20, 0x30].into_iter().enumerate() {
             f.set_now(i as u64 * SECTOR_ERASE * 2);
@@ -436,7 +479,7 @@ mod tests {
     #[test]
     fn a_cut_halfway_through_a_short_program_keeps_the_bytes_sent_first() {
         for (offset, first, rest) in [(64, 0x1040, 0x1048), (192, 0x10C0, 0x10C8), (248, 0x10F8, 0x1000)] {
-            let mut f = W25q64::new(Vec::new(), [1; 8]);
+            let mut f = W25q64::new(W25Q64JV, Vec::new(), [1; 8]);
             command(&mut f, &[0x06]);
             let mut program = vec![0x02, 0, 0x10, offset];
             program.extend([0x00; 16]);
@@ -449,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_fault_spoils_one_read_or_all() {
-        let mut f = W25q64::new(vec![0x5A; 16], [1; 8]);
+        let mut f = W25q64::new(W25Q64JV, vec![0x5A; 16], [1; 8]);
         f.fault = Fault::Once;
         assert_eq!(command(&mut f, &[0x03, 0, 0, 0, 0, 0])[4..], [0x5B, 0x5A], "the first byte, once");
         assert_eq!(command(&mut f, &[0x03, 0, 0, 0, 0, 0])[4..], [0x5A, 0x5A]);
@@ -462,7 +505,7 @@ mod tests {
 
     #[test]
     fn a_command_faster_than_the_data_sheet_allows_is_counted_once() {
-        let mut f = W25q64::new(vec![0x5A; 2], [0; 8]);
+        let mut f = W25q64::new(W25Q64JV, vec![0x5A; 2], [0; 8]);
         f.set_clock(60_000_000);
         assert_eq!(command(&mut f, &[0x0B, 0, 0, 0, 0, 0])[5], 0x5A, "Fast Read: 133 MHz");
         assert_eq!(f.too_fast, 0);
