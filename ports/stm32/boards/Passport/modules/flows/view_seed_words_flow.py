@@ -6,8 +6,8 @@
 from flows import Flow
 
 # On its own page because a hint beside the QR code would make the code smaller.
-_ZOOM_HINT = ('To copy the QR code by hand, press right on the directional pad to zoom in.\n\n'
-              'Then use the pad to move around the grid.')
+_ZOOM_HINT = ('To copy the QR code by hand, press right on the directional pad to zoom in and '
+              'see it in a grid.')
 
 
 class ViewSeedWordsFlow(Flow):

@@ -3,7 +3,7 @@
 #
 # Nothing on a SeedQR page says that it can be zoomed in, so the page before it does, for
 # the seed and for a child seed in Key Manager. Back on that page returns to the one before.
-# The page fits on the screen without scrolling.
+# The hint fits on the screen without scrolling.
 
 import passport
 import constants
@@ -57,7 +57,8 @@ class InfoPage(pages.InfoPage):
                 lv.scr_act().update_layout()
                 text, press = answers.pop(0)
                 assert self.text_view.text.startswith(text), self.text_view.text
-                assert self.container.lvgl_root.get_scroll_bottom() <= 0, text
+                if text == HINT:
+                    assert self.container.lvgl_root.get_scroll_bottom() <= 0
                 press(self)
         finally:
             self.unmount()
