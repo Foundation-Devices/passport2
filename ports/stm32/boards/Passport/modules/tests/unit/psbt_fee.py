@@ -8,9 +8,11 @@ from ustruct import pack
 
 import history
 import stash
+from exceptions import FatalPSBTIssue
 from flows.sign_psbt_common_flow import SignPsbtCommonFlow
 from psbt import psbtInputProxy, psbtObject
 from public_constants import (
+    MAX_MONEY,
     PSBT_IN_BIP32_DERIVATION,
     PSBT_IN_NON_WITNESS_UTXO,
     PSBT_IN_WITNESS_UTXO,
@@ -275,9 +277,9 @@ psbtObject.consider_outputs(verified_fee_psbt)
 assert verified_fee_psbt.warnings[0][0] == 'Huge Fee'
 
 
-def fee_warnings(total_in, total_out, change=False):
+def fee_warnings(total_in, total_out, change=False, fee_is_verified=True):
     # The fee warnings for one output of total_out sats, as change or sent away.
-    transaction = MockOutputPSBT(True)
+    transaction = MockOutputPSBT(fee_is_verified)
     transaction.total_value_in = total_in
     transaction.total_value_out = total_out
     transaction.outputs[0].is_change = change
@@ -293,6 +295,14 @@ assert fee_warnings(2001, 1000) == [('Huge Fee', 'Network fee is larger than the
 # A self-send's total is all of its outputs plus the fee.
 assert fee_warnings(1050, 1000, change=True) == []
 assert fee_warnings(3000, 1000, change=True) == [('Big Fee', 'Fee is 66.7% of total amount.')]
+
+# The outputs can't add up to more than the inputs, whoever gave the input amounts. No fee
+# at all is fine.
+for change in (False, True):
+    for verified in (False, True):
+        assert fee_warnings(1000, 1000, change, verified) == []
+        for total_out in (1001, 2000, MAX_MONEY):
+            assert_raises(FatalPSBTIssue, lambda: fee_warnings(1000, total_out, change, verified))
 
 
 class MockChain:
