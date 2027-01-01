@@ -386,6 +386,63 @@ mod tests {
     }
 
     #[test]
+    fn a_part_with_data_of_another_message_ends_the_scan() {
+        // A test that failed while holding the lock leaves nothing to undo.
+        let _ur_error =
+            UR_ERROR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut decoder = Box::new(MaybeUninit::<UR_Decoder>::uninit());
+        ur_decoder_init(&mut decoder);
+        // SAFETY: the init wrote a decoder.
+        let decoder = unsafe { decoder.assume_init_mut() };
+        let message: Vec<u8> = (0..800u32).map(|i| i as u8).collect();
+
+        let mut encoder = HeaplessEncoder::<
+            UR_ENCODER_MAX_FRAGMENT_LEN,
+            UR_ENCODER_MAX_SEQUENCE_COUNT,
+        >::new();
+        encoder.start("crypto-psbt", &message, 100);
+        for _ in 0..7 {
+            decoder.inner.receive(encoder.next_part()).unwrap();
+        }
+        // The eighth and last part, with the scan's own header but other data.
+        let UR::MultiPartDeserialized { ur_type, fragment } =
+            encoder.next_part()
+        else {
+            panic!("the encoder made another kind of part");
+        };
+        let crafted = UR::MultiPartDeserialized {
+            ur_type,
+            fragment: Part {
+                data: &[0x55; 100],
+                ..fragment
+            },
+        }
+        .to_string();
+        let mut error = UR_Error {
+            kind: UR_ErrorKind::UR_ERROR_KIND_NOT_MULTI_PART,
+            message: core::ptr::null(),
+            len: 0,
+        };
+        let mut frames = 0;
+        // SAFETY: `crafted` is a live string, and the lock keeps other tests
+        // off UR_ERROR.
+        assert!(!unsafe {
+            ur_decoder_receive(
+                decoder,
+                crafted.as_ptr(),
+                crafted.len(),
+                &mut error,
+                &mut frames,
+            )
+        });
+        assert!(matches!(error.kind, UR_ErrorKind::UR_ERROR_KIND_OTHER));
+        // An empty decoder is how UR2Decoder tells that the scan is over.
+        assert!(ur_decoder_is_empty(decoder));
+
+        scan(decoder, &message);
+    }
+
+    #[test]
     fn decoding_a_ur_without_a_type_is_unsupported() {
         // A test that failed while holding the lock leaves nothing to undo.
         let _ur_error =
@@ -445,7 +502,8 @@ mod tests {
             sequence: 1,
             sequence_count: 2,
             message_length: 2,
-            checksum: 0,
+            // The CRC32 of [1, 1], the message it completes below.
+            checksum: 0x2fc5_1328,
             data: &[1],
         };
         let serialized = UR::MultiPartDeserialized {
