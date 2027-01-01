@@ -64,8 +64,7 @@ static uint32_t _te_now_us(void) {
 
 static te_sync_t _te_sync = {.read = _te_read, .now_us = _te_now_us};
 
-// LVGL can flush a refresh in several areas, and an area bigger than its buffer in parts.
-static bool _mid_refresh;
+// LVGL flushes an area bigger than its buffer in parts.
 static bool _mid_area;
 #endif  // SCREEN_MODE_COLOR
 
@@ -107,8 +106,7 @@ void framebuffer_init() {
                           LCD_SMALL_FRAMEBUFFER_PIXELS);
 
     te_sync_init(&_te_sync);
-    _mid_refresh = false;
-    _mid_area    = false;
+    _mid_area = false;
 #endif  // SCREEN_MODE_COLOR
 
 #ifdef SCREEN_MODE_MONO
@@ -205,12 +203,12 @@ static void _lcd_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_
     // The parts of an area must show in the same frame: the first is timed as if the
     // area ran to the bottom of the screen, and the rest follow straight on.
     if (!_mid_area) {
-        uint16_t rows = disp_drv->draw_buf->last_part ? h : LCD_VER_RES - area->y1;
-        te_sync_wait(&_te_sync, area->y1, rows, w, !_mid_refresh);
+        bool     in_parts = !disp_drv->draw_buf->last_part;
+        uint16_t rows     = in_parts ? LCD_VER_RES - area->y1 : h;
+        te_sync_wait(&_te_sync, area->y1, rows, w, in_parts);
     }
     lcd_update_rect(area->x1, area->y1, w, h, (uint8_t*)color_p);
-    _mid_area    = !disp_drv->draw_buf->last_part;
-    _mid_refresh = !lv_disp_flush_is_last(disp_drv);
+    _mid_area = !disp_drv->draw_buf->last_part;
 #endif  // SCREEN_MODE_COLOR
     lv_disp_flush_ready(disp_drv);
 }

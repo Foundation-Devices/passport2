@@ -354,16 +354,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_passport_System_set_screen_brightness_obj,
 STATIC mp_obj_t mod_passport_System_busy_wait(mp_obj_t self, mp_obj_t _delay_ms) {
     uint16_t delay_ms    = mp_obj_get_int(_delay_ms);
     uint32_t start_ticks = mp_hal_ticks_ms();
-    uint32_t now_ticks   = 0;
 
-    uint32_t last_refresh_ticks = 0;
     do {
-        now_ticks = mp_hal_ticks_ms();
-        if (now_ticks - last_refresh_ticks > 50) {
-            lv_refresh();
-            last_refresh_ticks = now_ticks;
-        }
-    } while (now_ticks - start_ticks < delay_ms);
+        lv_refresh();
+    } while (mp_hal_ticks_ms() - start_ticks < delay_ms);
 
     return mp_const_none;
 }

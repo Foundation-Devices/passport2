@@ -10,8 +10,22 @@
 #
 # make_microsd_file_system_task.py - Create the new FAT file system
 
+import progress
 import pyb
 from errors import Error
+
+
+class RedrawingCard:
+    # Creating a file system writes thousands of blocks in one call: keep a spinner turning
+    # between them (see progress.py).
+    def __init__(self, sd):
+        self.readblocks = sd.readblocks
+        self.ioctl = sd.ioctl
+        self.sd = sd
+
+    def writeblocks(self, block_num, buf):
+        progress.refresh()
+        return self.sd.writeblocks(block_num, buf)
 
 
 async def make_microsd_file_system_task(on_done, card_id):
@@ -27,9 +41,8 @@ async def make_microsd_file_system_task(on_done, card_id):
         await on_done(Error.MICROSD_CARD_MISSING)
         return
 
-    # TDOO: Need this function to call lv_refr_now()
     try:
-        VfsFat.mkfs(sd)
+        VfsFat.mkfs(RedrawingCard(sd))
     except Exception as e:
         await on_done(Error.MICROSD_FORMAT_ERROR)
         return

@@ -10,6 +10,7 @@
 # restore_backup_task.py - Task for restoring Passport from a microSD backup file.
 
 import chains
+import progress
 import stash
 import ujson
 
@@ -72,6 +73,7 @@ def check_backup_registrations(raw, node, vals):
         child = node.clone()
         for element in path:
             child.derive(element)
+            progress.refresh()
         return child
 
     # Wallet policies are security-critical and cannot be restored as

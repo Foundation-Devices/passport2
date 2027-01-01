@@ -13,6 +13,7 @@ try:
 except ImportError:  # pragma: no cover - CPython host tests
     from binascii import hexlify, unhexlify
 
+import progress
 from descriptor import split_checksum
 from miniscript import (MAX_KEYS, MAX_TEMPLATE_LENGTH, Parser, check_key_expressions,
                         compile_miniscript, iter_policy_keys, satisfiable, validate)
@@ -831,6 +832,7 @@ class MiniscriptPolicy:
                 raise PolicyMismatchError('Extended key depth does not match its origin path')
             node.derive(branch, True)
             node.derive(address_index, True)
+            progress.refresh()
             public_key = bytes(node.public_key())
             if self.context != 'wsh':
                 public_key = public_key[1:]
