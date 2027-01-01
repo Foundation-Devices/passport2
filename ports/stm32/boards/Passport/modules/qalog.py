@@ -83,7 +83,7 @@ def log(kind, msg=''):
     try:
         if not _started:
             _started = True
-            log('BOOT', 'qa-1231a build, ' + _context())
+            log('BOOT', 'qa-0102 build, ' + _context())
             _log_crash()
         _seq += 1
         import utime
@@ -164,6 +164,30 @@ def end_timing(name):
     if timing is not None:
         log('TIME', '{} redraws={} total={} ms longest={} ms'.format(name, *timing))
         timing = None
+
+
+def has_circle(page):
+    return getattr(page, 'show_spinner', False) or getattr(page, 'show_progress', False)
+
+
+def start_circle():
+    try:
+        import common
+        common.system.qa_draws()
+    except Exception:
+        pass
+
+
+def end_circle(page):
+    # How evenly the loading circle turned. With a percentage it only changes with it.
+    try:
+        import common
+        draws, longest, at, slow, waited = common.system.qa_draws()
+        log('CIRCLE', '{} redraws={} longest={} ms at {} ms, over 60 ms={}, panel wait={} ms{}'.format(
+            text_of(page), draws, longest, at, slow, waited // 1000,
+            ', percentage' if page.show_progress else ''))
+    except Exception:
+        pass
 
 
 def text_of(page):

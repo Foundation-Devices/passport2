@@ -135,6 +135,8 @@ class Page(View):
         except Exception:
             title = None
         qalog.log('PAGE', '{} [{}] {}'.format(type(self).__name__, title, qa_text or ''))
+        if qalog.has_circle(self):
+            qalog.start_circle()
 
     def restore_statusbar_and_card_header(self):
         # Restore statusbar if we overrode it
@@ -159,6 +161,8 @@ class Page(View):
 
                 self.restore_statusbar_and_card_header()
 
+                if qalog.has_circle(self):
+                    qalog.end_circle(self)
                 qalog.log('KEY', '{} -> {}'.format(type(self).__name__, qalog.result_of(self, result.value)))
                 if self.qa_text or type(self).__name__ == 'FilePickerPage':
                     qalog.flush()

@@ -190,9 +190,33 @@ uint32_t framebuffer_camera_uses(void) {
     return _camera_uses;
 }
 
+// QA: what was drawn since qa_draws_reset(): screen refreshes, the longest gap between two in
+// ms and when it began, the gaps over 60 ms, and the us spent waiting for the panel.
+uint32_t        qa_draws[5];
+static uint32_t _qa_last;
+static uint32_t _qa_start;
+
+void qa_draws_reset(void) {
+    memset(qa_draws, 0, sizeof(qa_draws));
+    _qa_start = _qa_last = HAL_GetTick();
+}
+
+void qa_draws_add(void) {
+    uint32_t now = HAL_GetTick();
+    uint32_t gap = now - _qa_last;
+    if (gap > qa_draws[1]) {
+        qa_draws[1] = gap;
+        qa_draws[2] = _qa_last - _qa_start;
+    }
+    qa_draws[0] += gap >= 2;
+    qa_draws[3] += gap > 60;
+    _qa_last = now;
+}
+
 static void _lcd_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_t* color_p) {
     uint16_t w = lv_area_get_width(area);
     uint16_t h = lv_area_get_height(area);
+    qa_draws_add();
 
 #ifdef SCREEN_MODE_MONO
     mp_uint_t state = PASSPORT_KEYPAD_BEGIN_ATOMIC_SECTION();
@@ -205,7 +229,9 @@ static void _lcd_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_
     if (!_mid_area) {
         bool     in_parts = !disp_drv->draw_buf->last_part;
         uint16_t rows     = in_parts ? LCD_VER_RES - area->y1 : h;
+        uint32_t qa_from  = mp_hal_ticks_us();
         te_sync_wait(&_te_sync, area->y1, rows, w, in_parts);
+        qa_draws[4] += mp_hal_ticks_us() - qa_from;
     }
     lcd_update_rect(area->x1, area->y1, w, h, (uint8_t*)color_p);
     _mid_area = !disp_drv->draw_buf->last_part;
