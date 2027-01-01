@@ -10,6 +10,7 @@
 # multisig_wallet.py - MultisigWallet class (data only -- no UI code)
 
 
+import progress
 import stash
 import chains
 import ustruct
@@ -221,6 +222,7 @@ def make_redeem_script(M, nodes, subkey_idx):
         copy.derive(subkey_idx, True)
         # 0x21 = 33 = len(pubkey) = OP_PUSHDATA(33)
         pubkeys.append(b'\x21' + copy.public_key())
+        progress.refresh()
 
     pubkeys.sort()
 
@@ -635,6 +637,7 @@ class MultisigWallet:
             node = self.chain.deserialize_node(xpub, AF_P2SH)
             node.derive(change_idx, True)
             nodes.append(node)
+            progress.refresh()
         return nodes
 
     def address_at(self, nodes, idx):

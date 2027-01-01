@@ -9,6 +9,12 @@
 // One frame (about 17 ms) and the gap before the next.
 #define EDGE_TIMEOUT_US 25000
 
+// How long writes are timed from the last scan start seen. Waiting for the next one takes
+// half a frame on average, about three times what writing a loading circle does, and a
+// circle is redrawn every 30 ms while Passport works. The panel's clock drifts, so it can't
+// be much longer.
+#define TRUST_US 100000
+
 // The panel reads its rows in about 15.7 ms, at least 13 ms at 60 Hz. A line that
 // toggles far from that isn't TE.
 #define MIN_SCAN_US 12000
@@ -96,16 +102,20 @@ void te_sync_wait(te_sync_t* te, uint16_t y, uint16_t h, uint16_t w, bool resync
     }
 
     for (;;) {
-        int32_t t = te->now_us() - te->scan_start;
-        // Ahead of the last scan seen, behind it, or behind the next one.
-        for (int32_t from = open - frame; from <= open + frame; from += frame) {
+        uint32_t since = te->now_us() - te->scan_start;
+        if (since >= TRUST_US) {
+            if (!wait_for_scan_start(te)) {
+                return;
+            }
+            continue;
+        }
+        // Ahead of the last scan seen, behind it, or behind one of the scans since.
+        int32_t t = since;
+        for (int32_t from = open - frame; from <= t; from += frame) {
             int32_t to = from - open + close;
             if (t >= from + margin_us(from) && t <= to - margin_us(to)) {
                 return;
             }
-        }
-        if ((t < 0 || t > close + frame) && !wait_for_scan_start(te)) {
-            return;
         }
     }
 }

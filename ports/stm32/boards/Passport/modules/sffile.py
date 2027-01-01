@@ -28,6 +28,12 @@ def PADOUT(n):
     return (n + blksize - 1) & ~(blksize - 1)
 
 
+def wait_done(sf):
+    # Erasing a sector can take the chip 400 ms: keep a spinner turning (see progress.py).
+    while sf.is_busy():
+        progress.refresh()
+
+
 class SFFile:
     def __init__(self, start, length=0, max_size=1, pre_erased=False):
         if not pre_erased:
@@ -94,8 +100,7 @@ class SFFile:
 
     def wait_writable(self):
         # TODO: Could add some timeout handling here.
-        while self.sf.is_busy():
-            pass
+        wait_done(self.sf)
 
     def write(self, b):
         # immediate write, no buffering

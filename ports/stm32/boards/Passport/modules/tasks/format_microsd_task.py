@@ -52,9 +52,8 @@ async def format_microsd_task(on_progress, on_done):
             return
         sd.writeblocks(bnum, blk)
 
-        # Updating about every 10%, otherwise it just slows everything down
-        percent = int((bnum / cutoff) * 100)
-        if percent - last_percent >= 10:
+        percent = bnum * 100 // cutoff
+        if percent != last_percent:
             last_percent = percent
             on_progress(percent)
             await sleep_ms(1)

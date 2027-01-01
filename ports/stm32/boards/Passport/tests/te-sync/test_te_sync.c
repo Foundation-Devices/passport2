@@ -99,6 +99,11 @@ static int64_t timed_wait(uint16_t y, uint16_t h, uint16_t w, bool resync) {
     return (clock_ns - start) / 1000;
 }
 
+// As if the last scan start was seen so long ago that the next wait looks for a new one.
+static void forget_scan_start(void) {
+    te.scan_start = now_us() - 1000000;
+}
+
 typedef struct {
     int y, h, w;
 } area_t;
@@ -112,13 +117,15 @@ typedef struct {
 } refresh_t;
 
 // A status bar 50 rows high, cards below it, list rows 40 high under a card header,
-// a QR code and its caption, a spinner, and the camera view and its progress label,
-// drawn while the camera is on into 64 rows: the camera view comes in three parts.
+// a QR code and its caption, a loading circle, a small area, and the camera view and its
+// progress label, drawn while the camera is on into 64 rows: the camera view comes in
+// three parts.
 static const refresh_t refreshes[] = {
     {"the whole screen", 320, {{0, 320, 240}}},
     {"a card sliding", 320, {{50, 260, 240}}},
     {"a QR code", 320, {{60, 200, 224}}},
-    {"a spinner", 320, {{150, 40, 40}}},
+    {"a loading circle", 320, {{110, 100, 100}}},
+    {"a small area", 320, {{150, 40, 40}}},
     {"the camera view", 64, {{75, 176, 212}}},
     {"the progress label", 64, {{262, 20, 90}}},
     {"the status bar and a card", 320, {{0, 50, 240}, {50, 260, 240}}},
@@ -177,9 +184,15 @@ static bool tears(int object) {
 }
 
 // Flushes `r` from `t_us` as framebuffer.c does, with `draw_us` of drawing before each
-// flush after the first, and returns whether it tears.
-static bool tears_in(const refresh_t* r, int64_t t_us, int64_t draw_us, int64_t pixel, waits_t waits) {
-    start_at(PANEL, t_us);
+// flush after the first, and returns whether it tears. The last scan start seen is the
+// first one from `seen_us` before that, or none for 0.
+static bool tears_in(const refresh_t* r, int64_t t_us, int64_t seen_us, int64_t draw_us, int64_t pixel, waits_t waits) {
+    start_at(PANEL, t_us - seen_us);
+    forget_scan_start();
+    if (seen_us > 0) {
+        timed_wait(0, 1, 1, false);
+        start_at(PANEL, t_us);
+    }
     num_writes = 0;
     for (int a = 0; a < 2 && r->areas[a].h > 0; a++) {
         const area_t* area     = &r->areas[a];
@@ -191,7 +204,7 @@ static bool tears_in(const refresh_t* r, int64_t t_us, int64_t draw_us, int64_t 
                 clock_ns += draw_us * 1000;
             }
             if (y == area->y && (waits == EACH_AREA || (waits == FIRST_AREA && a == 0))) {
-                int64_t took    = timed_wait(y, more ? ROWS - y : h, area->w, a == 0);
+                int64_t took    = timed_wait(y, more ? ROWS - y : h, area->w, more);
                 longest_wait_us = took > longest_wait_us ? took : longest_wait_us;
             }
             for (int k = 0; k < h; k++) {
@@ -204,14 +217,16 @@ static bool tears_in(const refresh_t* r, int64_t t_us, int64_t draw_us, int64_t 
     return tears(0) || tears(1);
 }
 
-// Each refresh from 44 start times, with 0 to 5 ms of drawing before each flush after
-// the first.
+// Each refresh from 44 start times, with the last scan start seen up to 110 ms before and
+// 0 to 5 ms of drawing before each flush after the first.
 static int count_tears(const refresh_t* r, int64_t pixel, waits_t waits) {
     bool flushes_once = r->areas[1].h == 0 && r->areas[0].h <= 240 * r->buffer_rows / r->areas[0].w;
     int  torn         = 0;
     for (int64_t draw_us = 0; draw_us <= (flushes_once ? 0 : 5000); draw_us += 1000) {
-        for (int64_t phase = 0; phase < FRAME_US; phase += 389) {
-            torn += tears_in(r, 10 * FRAME_US + phase, draw_us, pixel, waits);
+        for (int64_t seen_us = 0; seen_us <= 110000; seen_us += 27500) {
+            for (int64_t phase = 0; phase < FRAME_US; phase += 389) {
+                torn += tears_in(r, 10 * FRAME_US + phase, seen_us, draw_us, pixel, waits);
+            }
         }
     }
     return torn;
@@ -255,6 +270,20 @@ static void test_refreshes_dont_tear(void) {
     check("waiting stays on", te.scan_us > 0);
 }
 
+static void test_a_circle_rarely_waits_for_a_scan_to_start(void) {
+    // A loading circle redrawn every 30 ms for 30 seconds, each time after 3 ms of drawing.
+    drift = 0;
+    start_at(PANEL, 3 * FRAME_US);
+    timed_init();
+    int64_t begin = clock_ns, waited = 0;
+    for (int i = 0; i < 1000; i++) {
+        clock_ns = begin + (30LL * i + 3) * 1000000;
+        waited += timed_wait(110, 100, 100, false);
+    }
+    printf("a circle waits %lld us on average\n", (long long)(waited / 1000));
+    check("a circle waits less than 3 ms on average", waited < 1000 * 3000);
+}
+
 static void test_a_line_that_isnt_te_turns_waiting_off(void) {
     static const line_t lines[] = {STUCK_LOW, STUCK_HIGH, KHZ, MAINS_50HZ};
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
@@ -266,7 +295,7 @@ static void test_a_line_that_isnt_te_turns_waiting_off(void) {
                        (unsigned)te.scan_us, (long long)took);
                 failures++;
             }
-            check("nothing waits once TE is off", timed_wait(160, 40, 240, true) == 0);
+            check("nothing waits once TE is off", timed_wait(160, 40, 240, false) == 0);
         }
     }
 }
@@ -278,15 +307,17 @@ static void test_te_that_stops_turns_waiting_off(void) {
         timed_init();
         check("TE that toggles turns waiting on", te.scan_us > 0);
         line = lines[i];
-        check("a wait for TE that stopped times out", timed_wait(160, 40, 240, true) <= EDGE_TIMEOUT_US + 4);
+        forget_scan_start();
+        check("a wait for TE that stopped times out", timed_wait(160, 40, 240, false) <= EDGE_TIMEOUT_US + 6);
         check("TE that stops turns waiting off", te.scan_us == 0);
-        check("nothing waits after", timed_wait(160, 40, 240, true) == 0);
+        check("nothing waits after", timed_wait(160, 40, 240, false) == 0);
     }
 }
 
 int main(void) {
     test_init_times_a_frame();
     test_refreshes_dont_tear();
+    test_a_circle_rarely_waits_for_a_scan_to_start();
     test_a_line_that_isnt_te_turns_waiting_off();
     test_te_that_stops_turns_waiting_off();
 

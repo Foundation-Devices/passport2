@@ -25,7 +25,8 @@ typedef struct {
 void te_sync_init(te_sync_t* te);
 
 // Returns once rows `y` to `y + h - 1`, `w` pixels wide, can be written without the
-// panel reading some of them before the write and some after. With `resync`, times
-// from the next scan start, else from the last one seen. Turns waiting off until the
-// next restart if TE stops.
+// panel reading some of them before the write and some after. Times from the last scan
+// start seen, or from the next one if that was too long ago or with `resync`: the write
+// then starts as early as it can, which leaves the most time for drawing between its
+// parts. Turns waiting off until the next restart if TE stops.
 void te_sync_wait(te_sync_t* te, uint16_t y, uint16_t h, uint16_t w, bool resync);

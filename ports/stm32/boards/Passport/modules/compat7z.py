@@ -19,6 +19,7 @@ from ubinascii import crc32
 from ustruct import unpack, pack, calcsize
 from ucollections import namedtuple
 from trezorcrypto import sha256          # uhashlib also works
+import progress
 import trezorcrypto
 from uio import BytesIO
 
@@ -304,6 +305,7 @@ class Builder(object):
         block = bytearray(16)
         crc = 0
         for pos in range(0, self.body_len, 16):
+            progress.refresh()
             if fd.readinto(block) != 16:
                 raise ValueError("Truncated file")
             decrypted = aes.decrypt(block)
@@ -378,6 +380,8 @@ class Builder(object):
             result.update(temp)
             if i % 1000 == 0 and progress_fcn:
                 progress_fcn((i * 100) // rounds)
+            if i % 32 == 0:
+                progress.refresh()
 
         if progress_fcn is not None:
             progress_fcn(100)

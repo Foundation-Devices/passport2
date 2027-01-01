@@ -46,6 +46,7 @@ def test_se_response_copy_bounds(tmp_path):
 #define DEVICE_ERROR_CODE 0x08
 #define READ_SUCCESS 0
 #define READ_FAILURE (-1)
+#define BUSY_POLLS 20
 #define BYTE_COUNTER_RANGE (UINT8_MAX + 1)
 ''' + response_constants + r'''
 #define MIN_RESPONSE_SIZE (STATUS_PAYLOAD_SIZE + SE_RESPONSE_OVERHEAD)
@@ -55,9 +56,14 @@ def test_se_response_copy_bounds(tmp_path):
 static const int opcodes[] = {FRAMED_OPCODE, OP_Info};
 static int current_opcode, not_ready_n, short_error, len_error, len_error_two;
 static int wdgtimeout, last_error, crc_errors, ln_retry, retry_out;
-static int response_length;
+static int response_length, busy_polls, redraws;
 static uint8_t response[RESPONSE_BUFFER_SIZE];
+#define LV_REFRESH() (redraws++)
 static int se_read_response(uint8_t* buffer, int capacity) {
+    if (busy_polls > 0) {
+        busy_polls--;
+        return 0;
+    }
     int copied = response_length < capacity ? response_length : capacity;
     memcpy(buffer, response, copied);
     return response_length;
@@ -85,6 +91,15 @@ int main(void) {
             assert(memcmp(output + GUARD_SIZE, response + SE_RESPONSE_COUNT_SIZE, len) == 0);
         }
     }
+    // The screen is redrawn while the chip works on a command, and only then.
+    assert(redraws == 0);
+    current_opcode = FRAMED_OPCODE;
+    prepare_response(MAX_PAYLOAD_SIZE);
+    response_length = RESPONSE_BUFFER_SIZE;
+    busy_polls = BUSY_POLLS;
+    assert(se_read(output + GUARD_SIZE, MAX_PAYLOAD_SIZE) == READ_SUCCESS);
+    assert(redraws == BUSY_POLLS);
+    assert(memcmp(output + GUARD_SIZE, response + SE_RESPONSE_COUNT_SIZE, MAX_PAYLOAD_SIZE) == 0);
     current_opcode = OP_Info;
     for (int actual = MIN_RESPONSE_SIZE; actual < INFO_RESPONSE_SIZE; actual++) {
         prepare_response(INFO_PAYLOAD_SIZE);

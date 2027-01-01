@@ -29,11 +29,11 @@ bool            lv_refresh_enabled = false;
 
 void lv_refresh() {
 #ifndef PASSPORT_BOOTLOADER
-    // Control the max update frequency here
     if (lv_refresh_enabled) {
         uint32_t now = HAL_GetTick();
 
-        if (now - last_tick >= 150) {
+        // As often as LVGL redraws while Passport is idle, so a loading circle always turns the same.
+        if (now - last_tick >= LV_DISP_DEF_REFR_PERIOD) {
             // printf("R\r\n");
             lv_refr_now(lv_disp_get_default());
             last_tick = now;

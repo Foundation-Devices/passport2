@@ -21,7 +21,7 @@ import ujson
 import trezorcrypto
 import ustruct
 import gc
-from sffile import SFFile
+from sffile import SFFile, wait_done
 from utils import to_str, call_later_ms
 from constants import SPI_FLASH_SECTOR_SIZE
 from passport import mem
@@ -457,12 +457,12 @@ class ExtSettings:
     def erase_cache_entry(self, start_pos):
         from common import sf
         # print('erase_cache_entry(): pos={}'.format(start_pos))
-        sf.wait_done()
+        wait_done(sf)
         for i in range(self.slot_size // SPI_FLASH_SECTOR_SIZE):
             addr = start_pos + (i * SPI_FLASH_SECTOR_SIZE)
             # print('{}: erasing addr={}'.format(self.name, addr))
             sf.sector_erase(addr)
-            sf.wait_done()
+            wait_done(sf)
 
     def erase_old_copies(self):
         # Each save leaves an older copy behind until its slot is reused. This erases every
