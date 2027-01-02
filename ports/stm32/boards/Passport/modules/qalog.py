@@ -23,6 +23,13 @@ timing = None
 # The card slot is busy while a flow holds it: flushing then would unmount it under them.
 card_depth = 0
 
+# 0qa1221/hold.txt on the card: '<fix> <first> <step>'. Once a transaction's checks end, the
+# review has <first> bytes less, and <step> more with every transaction opened. With <fix> 0
+# the registered wallet policies stay in memory, as before SFT-9276.
+_hold = None
+_held = None
+_holds = 0
+
 
 def _mask(text):
     # Long letter-and-digit runs are addresses, keys or hashes: keep both ends only.
@@ -83,7 +90,7 @@ def log(kind, msg=''):
     try:
         if not _started:
             _started = True
-            log('BOOT', 'qa-0102 build, ' + _context())
+            log('BOOT', 'qa-0102b build, ' + _context())
             _log_crash()
         _seq += 1
         import utime
@@ -107,10 +114,60 @@ def _log_crash():
     mem32[0x580244f4] = mem32[0x580244f4] | 1 << 16
     mem32[0x58024800] = mem32[0x58024800] | 1 << 8
     regs = [mem32[0x58004050 + 4 * i] & 0xffffffff for i in range(32)]
+    if regs[0] == 0x51445257:
+        mem32[0x58004050] = 0
+        log('DRAW FATAL', 'kept: {}, {} bytes asked, free={}, after a collection={}'.format(
+            'MemoryError' if regs[1] == 1 else 'another error', regs[4], regs[2], regs[3]))
+        return
     if regs[0] != 0x51434841:
         return
     mem32[0x58004050] = 0
     log('CRASH', ' '.join('{:08x}'.format(reg) for reg in regs[1:]))
+
+
+def keep_draw_error(e):
+    # Redrawing failed and Passport restarts. There may be no memory left to write that to the
+    # card, so it goes into the RTC's backup registers, and _log_crash() writes it after the
+    # restart. Every address is a constant, which takes no memory.
+    import gc
+    import machine
+    mem32 = machine.mem32
+    mem32[0x580244f4] = mem32[0x580244f4] | 0x10000
+    mem32[0x58024800] = mem32[0x58024800] | 0x100
+    mem32[0x58004054] = 1 if isinstance(e, MemoryError) else 2
+    mem32[0x58004058] = gc.mem_free()
+    mem32[0x5800405c] = 0
+    mem32[0x58004060] = 0
+    mem32[0x58004050] = 0x51445257
+    gc.collect()
+    mem32[0x5800405c] = gc.mem_free()
+    for word in str(e).split():
+        if word.isdigit():
+            mem32[0x58004060] = int(word)
+
+
+def hold_memory(psbt):
+    global _held, _holds
+    _held = None
+    if _hold is None:
+        psbt.policies = None
+        return
+    try:
+        fix, first, step = [int(word) for word in _hold.split()]
+        size = first + step * _holds
+        _holds += 1
+        if fix:
+            psbt.policies = None
+        log_heap('fix={} before {} bytes are held'.format(fix, size))
+        flush()
+        # Small pieces in a chain, so that they go into the gaps and need no long block.
+        while size > 0:
+            _held = (_held, bytearray(64))
+            size -= 96
+        log_heap('fix={} with them held'.format(fix))
+        flush()
+    except Exception as e:
+        log('HOLD', repr(e))
 
 
 def log_heap(kind):
@@ -214,11 +271,14 @@ def flow_started(flow):
 
 
 def flow_ended(flow, result):
+    global _held
     log('FLOW-', '{} {}'.format(getattr(flow, 'name', type(flow).__name__), result_of(flow, result)))
+    if getattr(flow, 'name', None) == 'SignPsbtCommonFlow':
+        _held = None
 
 
 def flush():
-    global _buf_len
+    global _buf_len, _hold
     if not _buf or card_depth:
         return
     try:
@@ -237,6 +297,11 @@ def flush():
             with open(folder + '/' + _FILE, 'a') as fd:
                 for line in _buf:
                     fd.write(line)
+            try:
+                with open(folder + '/hold.txt') as fd:
+                    _hold = fd.read(40)
+            except OSError:
+                _hold = None
         _buf.clear()
         _buf_len = 0
     except Exception:

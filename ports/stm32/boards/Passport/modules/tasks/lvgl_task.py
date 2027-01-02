@@ -69,6 +69,10 @@ def draw():
         except BaseException:
             pass
         try:
+            qalog.keep_draw_error(e)
+        except BaseException:
+            pass
+        try:
             # The log needs memory too, and it may have run out.
             import gc
             free = gc.mem_free()
