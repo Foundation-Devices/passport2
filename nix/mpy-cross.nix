@@ -12,6 +12,9 @@ let
     src = self + "/extmod/foundation-rust";
     cargoLock = {
       lockFile = src + "/Cargo.lock";
+      outputHashes = {
+        "foundation-ur-0.6.0" = "sha256-8AacTgUnb/YrqJwruGqRkAWxqNgQZ73gCR2eAm9txlc=";
+      };
     };
     doCheck = false;
     buildFeatures = [ "std" ];
