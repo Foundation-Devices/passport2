@@ -66,7 +66,9 @@ class MicronBar(View):
         self.add_child(self.scroll_arrow)
 
     def show_pagination(self):
-        return self.card_descs is not None and (self.force_show or (common.ui is not None and common.ui.is_top_level()))
+        # A single card has no dots: before the first menu there is only the start card.
+        return (self.card_descs is not None and len(self.card_descs) > 1 and
+                (self.force_show or (common.ui is not None and common.ui.is_top_level())))
 
     def update_pagination_dots(self):
         # # Delete existing dots
