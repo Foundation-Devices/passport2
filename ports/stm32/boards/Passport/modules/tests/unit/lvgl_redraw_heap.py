@@ -4,13 +4,15 @@
 # Once a progress page has been drawn, moving its arc and percentage takes nothing from
 # the heap: LVGL keeps its small draw buffers and circle cache between refreshes. Late in
 # a large PSBT the heap can be too fragmented to supply them again, and the redraw would
-# fail.
+# fail. Neither does drawing the texture behind every page, whose palette has fixed memory.
 
 import common
 import lvgl as lv
 import micropython
 from display import Display
 from pages import StatusPage
+from styles import Stylize
+from views import View
 
 
 class UI:
@@ -30,7 +32,6 @@ class Keypad:
 
 
 def test_redraw():
-    Display()
     original_ui, original_keypad = common.ui, common.keypad
     common.ui, common.keypad = UI(), Keypad()
     parent = lv.obj(lv.scr_act())
@@ -60,5 +61,28 @@ def test_redraw():
     common.ui, common.keypad = original_ui, original_keypad
 
 
+def test_texture():
+    # The same view as MainScreen's overlay.
+    overlay = View()
+    overlay.set_size(Display.WIDTH - 2, Display.HEIGHT - 2)
+    with Stylize(overlay) as default:
+        default.bg_img(lv.IMAGE_SCREEN_OVERLAY)
+        default.radius(8)
+    overlay.mount(lv.scr_act())
+    # The first redraws get the draw buffers, which stay allocated.
+    for _ in range(3):
+        overlay.lvgl_root.invalidate()
+        lv.refr_now(None)
+    overlay.lvgl_root.invalidate()
+    micropython.heap_lock()
+    try:
+        lv.refr_now(None)
+    finally:
+        micropython.heap_unlock()
+    overlay.unmount()
+
+
+Display()
 test_redraw()
+test_texture()
 return_value.write(b'OK')

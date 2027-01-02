@@ -41,6 +41,16 @@ static lv_res_t lv_img_decoder_built_in_line_indexed(lv_img_decoder_dsc_t * dsc,
 /**********************
  *  STATIC VARIABLES
  **********************/
+#if LV_IMG_CACHE_DEF_SIZE == 0
+/*Passport: the palette of the open image. Without an image cache only one image is open at
+ *a time, and every redraw opens the ones it draws again. A palette of 256 colors takes 512
+ *bytes in one piece, which a fragmented heap may not have.*/
+static LV_ATTRIBUTE_PALETTE struct {
+    lv_img_decoder_built_in_data_t user_data;
+    lv_color_t palette[256];
+    lv_opa_t opa[256];
+} open_image;
+#endif
 
 /**********************
  *      MACROS
@@ -380,6 +390,16 @@ lv_res_t lv_img_decoder_built_in_open(lv_img_decoder_t * decoder, lv_img_decoder
         uint32_t palette_size = 1 << px_size;
 
         /*Allocate the palette*/
+#if LV_IMG_CACHE_DEF_SIZE == 0
+        if(dsc->user_data == NULL) {
+            dsc->user_data = &open_image.user_data;
+            lv_memset_00(dsc->user_data, sizeof(lv_img_decoder_built_in_data_t));
+        }
+
+        lv_img_decoder_built_in_data_t * user_data = dsc->user_data;
+        user_data->palette                         = open_image.palette;
+        user_data->opa                             = open_image.opa;
+#else
         if(dsc->user_data == NULL) {
             dsc->user_data = lv_mem_alloc(sizeof(lv_img_decoder_built_in_data_t));
             LV_ASSERT_MALLOC(dsc->user_data);
@@ -400,6 +420,7 @@ lv_res_t lv_img_decoder_built_in_open(lv_img_decoder_t * decoder, lv_img_decoder
             lv_img_decoder_built_in_close(decoder, dsc);
             return LV_RES_INV;
         }
+#endif
 
         if(dsc->src_type == LV_IMG_SRC_FILE) {
             /*Read the palette from file*/
@@ -496,10 +517,14 @@ void lv_img_decoder_built_in_close(lv_img_decoder_t * decoder, lv_img_decoder_ds
         if(dsc->src_type == LV_IMG_SRC_FILE) {
             lv_fs_close(&user_data->f);
         }
+#if LV_IMG_CACHE_DEF_SIZE == 0
+        if(user_data != &open_image.user_data) lv_mem_free(user_data);
+#else
         if(user_data->palette) lv_mem_free(user_data->palette);
         if(user_data->opa) lv_mem_free(user_data->opa);
 
         lv_mem_free(user_data);
+#endif
         dsc->user_data = NULL;
     }
 }
