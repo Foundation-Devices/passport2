@@ -561,8 +561,7 @@ class MiniscriptPolicy:
         # See registration_mac.py.
         self.mac = None
 
-        record_len = len(json.dumps(self.serialize()))
-        if record_len > MAX_POLICY_RECORD_LENGTH:
+        if self._record_length() > MAX_POLICY_RECORD_LENGTH:
             raise PolicyResourceError('Serialized policy exceeds {} bytes'.format(MAX_POLICY_RECORD_LENGTH))
 
     @classmethod
@@ -711,6 +710,19 @@ class MiniscriptPolicy:
         if self.mac:
             record['mac'] = self.mac
         return record
+
+    def _record_length(self):
+        # len(json.dumps(self.serialize())), without a free block as long as the record.
+        length = 0
+        for name, value in self.serialize().items():
+            # The braces, colons and commas come to four characters for each entry, and the
+            # brackets and commas of a list to two for each item.
+            length += len(json.dumps(name)) + 4
+            if isinstance(value, list):
+                length += sum(len(json.dumps(item)) + 2 for item in value)
+            else:
+                length += len(json.dumps(value))
+        return length
 
     def format_overview(self):
         # Kept as a compact compatibility entry point for callers that only
@@ -1132,13 +1144,16 @@ class WalletPolicyRegistry:
         records = self.settings.get(POLICY_STORAGE_KEY, [])
         return records if isinstance(records, list) else []
 
-    def list_states(self, fingerprint=None):
-        # Each policy with its registration_mac state, used or not.
+    def for_each(self, use, fingerprint=None, registration_id=None):
+        # Calls use() with each policy and its registration_mac state, used or not. One at a
+        # time: a parsed policy takes much more memory than its record.
         from registration_mac import RegistrationKey
         self.invalid_records = []
-        found = []
         with RegistrationKey(settings=self.settings) as key:
             for record in self._records():
+                policy = None  # Before the next one is parsed, also when this one was skipped.
+                if registration_id is not None and _registration_id(record) != registration_id:
+                    continue
                 try:
                     policy = MiniscriptPolicy.deserialize(record)
                     if fingerprint is not None:
@@ -1149,7 +1164,11 @@ class WalletPolicyRegistry:
                     self.invalid_records.append((record, str(exc)))
                     continue
                 # Outside the try: a failure to read the seed isn't a corrupt record.
-                found.append((policy, key.state(policy)))
+                use(policy, key.state(policy))
+
+    def list_states(self, fingerprint=None, registration_id=None):
+        found = []
+        self.for_each(lambda policy, state: found.append((policy, state)), fingerprint, registration_id)
         return found
 
     def iter_policies(self, fingerprint=None):
@@ -1173,29 +1192,37 @@ class WalletPolicyRegistry:
             for wallet in wallets:
                 yield StandardMultisigPolicy(wallet)
 
+    def _states_of(self, registration_id):
+        # No policy has None as its ID, but list_states() takes it as all of them.
+        if registration_id is None:
+            return []
+        return self.list_states(registration_id=registration_id)
+
     def get(self, registration_id):
-        for policy in self.iter_policies():
-            if policy.registration_id == registration_id:
+        from registration_mac import VERIFIED
+        for policy, state in self._states_of(registration_id):
+            if state == VERIFIED:
                 return policy
         return None
 
     def find(self, registration_id):
         # The policy and its state, also one held back or refused by its MAC.
-        for policy, state in self.list_states():
-            if policy.registration_id == registration_id:
-                return policy, state
-        return None, None
+        found = self._states_of(registration_id)
+        return found[0] if found else (None, None)
 
     def find_same(self, policy):
         # As find(), for this wallet and signer under any policy ID. One in use comes before
         # a copy held back or refused.
-        found, found_state = None, None
+        found = [None, None]
         owned = policy.owned_key().canonical()
-        for saved, state in self.list_states():
-            if (found is None or state < found_state) and saved.owned_key().canonical() == owned and \
+
+        def compare(saved, state):
+            if (found[0] is None or state < found[1]) and saved.owned_key().canonical() == owned and \
                     saved.same_wallet(policy):
-                found, found_state = saved, state
-        return found, found_state
+                found[:] = saved, state
+
+        self.for_each(compare)
+        return found[0], found[1]
 
     def save(self, policy):
         from registration_mac import RegistrationKey

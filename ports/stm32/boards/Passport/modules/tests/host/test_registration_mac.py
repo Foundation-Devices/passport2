@@ -175,7 +175,9 @@ USED = {'iter_wallets': ['Vault'], 'get_by_idx': 'Vault', 'get_by_id': 'Vault', 
 
 
 def test_fields_are_encoded_apart():
-    encode = registration_mac._encode
+    def encode(fields):
+        return b''.join(registration_mac._encode(fields))
+
     assert encode(['ab', 'c']) != encode(['a', 'bc'])
     assert encode([1]) != encode(['1'])
     assert encode(['a', '']) != encode(['a'])
@@ -402,6 +404,18 @@ def policy_used(env, registration_id):
     return (getattr(registry.get(registration_id), 'name', None),
             [policy.name for policy in registry.iter_policies()],
             [policy.name for policy in registry.iter_policies('6738736c')])
+
+
+def test_running_out_of_memory_does_not_refuse_a_policy(env, monkeypatch):
+    # A refused one is said to be changed, and only offers to be deleted.
+    policy_registry(env).save(make_policy())
+
+    def mac_fields(_self):
+        raise MemoryError()
+
+    monkeypatch.setattr(MiniscriptPolicy, 'mac_fields', mac_fields)
+    with pytest.raises(MemoryError):
+        policy_registry(env).list_states()
 
 
 def test_policy_registration_adds_the_mac(env):

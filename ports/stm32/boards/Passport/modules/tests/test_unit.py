@@ -241,6 +241,10 @@ def test_registration_mac(test):
     assert test('registration_mac.py') == b'OK'
 
 
+def test_wallet_policies_fragmented_heap(test):
+    assert test('wallet_policies_fragmented_heap.py') == b'OK'
+
+
 def test_registration_review(test):
     assert test('registration_review.py') == b'OK'
 

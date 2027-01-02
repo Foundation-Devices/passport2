@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import gc
 import hashlib
 import json
 import builtins
@@ -500,6 +501,15 @@ def seed(monkeypatch):
         pa=types.SimpleNamespace(fetch=lambda: bytearray(range(1, 73)))))
 
 
+def test_record_length_is_that_of_its_json():
+    policy = make_policy()
+    single = MiniscriptPolicy('A "quoted" \\ name', 'BTC', 'wsh(pk(@0/**))', (KEY_INFO,), (0,))
+    for item in (policy, policy.name_keys(('', 'Family "Recovery"')), single):
+        assert item._record_length() == len(json.dumps(item.serialize()))
+        item.mac = '00' * 32
+        assert item._record_length() == len(json.dumps(item.serialize()))
+
+
 @pytest.mark.usefixtures('seed')
 def test_registry_validates_records_and_quarantines_corruption():
     settings = MockSettings()
@@ -520,6 +530,63 @@ def test_registry_validates_records_and_quarantines_corruption():
     assert registry.get(policy.registration_id).key_names == ('', 'Family Recovery')
     registry.delete(policy.registration_id)
     assert registry.get(policy.registration_id) is None
+
+
+@pytest.mark.usefixtures('seed')
+def test_policies_are_checked_one_at_a_time(monkeypatch):
+    from registration_mac import VERIFIED
+    settings = MockSettings()
+    registry = WalletPolicyRegistry(settings)
+    ids = []
+    for number in range(1, 4):
+        policy = MiniscriptPolicy('Vault {}'.format(number), 'BTC',
+                                  'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older({}))))'.format(number),
+                                  (KEY_INFO, RECOVERY_KEY_INFO), (0,))
+        registry.save(policy)
+        ids.append(policy.registration_id)
+    # Between the others, one of another seed.
+    registry.save(MiniscriptPolicy('Other seed', 'BTC', policy.template, (RECOVERY_KEY_INFO, KEY_INFO), (0,)))
+    settings.current['wallet_policies'].insert(1, settings.current['wallet_policies'].pop())
+    del policy
+    seen = []
+
+    def in_memory():
+        return sum(isinstance(item, MiniscriptPolicy) for item in gc.get_objects())
+
+    gc.collect()
+    others = in_memory()
+    deserialize = MiniscriptPolicy.deserialize
+
+    def load(record):
+        assert in_memory() == others
+        return deserialize(record)
+
+    def use(policy, state):
+        assert in_memory() == others + 1
+        assert state == VERIFIED
+        seen.append(policy.name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(MiniscriptPolicy, 'deserialize', load)
+        registry.for_each(use)
+        assert seen == ['Vault 1', 'Other seed', 'Vault 2', 'Vault 3']
+        seen.clear()
+        registry.for_each(use, '6738736c')
+    assert seen == ['Vault 1', 'Vault 2', 'Vault 3']
+    # Looking one up doesn't check the others.
+    settings.current['wallet_policies'][0]['t'] = 'not a policy'
+    assert registry.find(ids[1])[0].name == registry.get(ids[1]).name == 'Vault 2'
+    assert registry.invalid_records == []
+    assert registry.find(ids[0]) == (None, None)
+    assert len(registry.invalid_records) == 1
+
+
+@pytest.mark.usefixtures('seed')
+def test_no_registration_id_finds_no_policy():
+    registry = WalletPolicyRegistry(MockSettings())
+    registry.save(make_policy())
+    assert registry.get(None) is None
+    assert registry.find(None) == (None, None)
 
 
 @pytest.mark.usefixtures('seed')
