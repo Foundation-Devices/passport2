@@ -28,11 +28,11 @@ async def verify_firmware_signature_task(file_path, size, expected_header, on_pr
                 s.update(memoryview(expected_header)[:FW_HEADER_INFORMATION_SIZE])
 
                 pos = FW_HEADER_SIZE
-                update_display = 0
+                last_percent = -1
                 while pos < size:
-                    # Update every 50 reads.
-                    if update_display % 50 == 0:
-                        percent = int((pos / size) * 100)
+                    percent = pos * 100 // size
+                    if percent != last_percent:
+                        last_percent = percent
                         on_progress(percent)
 
                         # Allow UI to update progress.
@@ -43,8 +43,6 @@ async def verify_firmware_signature_task(file_path, size, expected_header, on_pr
                         raise ValueError("Firmware file is truncated")
                     s.update(buf[:here])
                     pos += here
-
-                    update_display += 1
     except CardMissingError:
         await on_done(Error.MICROSD_CARD_MISSING, None)
         return

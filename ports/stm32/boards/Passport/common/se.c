@@ -376,6 +376,8 @@ int se_read(uint8_t* data, uint8_t len) {
                 /* No data...probably still processing the command */
                 ERR("not ready2");
                 not_ready_n++;
+                // It says nothing until it's asked again, so there is time to redraw the screen.
+                LV_REFRESH();
             } else {
                 // a weird short-read? probably fatal, but retry
                 ERR("too short");

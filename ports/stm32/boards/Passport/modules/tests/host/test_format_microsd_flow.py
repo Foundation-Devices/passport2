@@ -68,6 +68,13 @@ def slot(monkeypatch):
         def cid(self):
             return slot.powered and slot.powered.number
 
+        def ioctl(self, op, _arg):
+            # mkfs() powers the card up through the block device it's given (1 is INIT).
+            return 0 if op == 1 and self.power(1) else 5
+
+        def readblocks(self, block, data):
+            return slot.powered is not None and slot.powered is slot.card
+
         def writeblocks(self, block, data):
             if slot.powered is None or slot.powered is not slot.card:
                 return False
@@ -79,7 +86,7 @@ def slot(monkeypatch):
     class VfsFat:
         @staticmethod
         def mkfs(sd):
-            if not sd.power(1) or slot.powered is not slot.card or not slot.card.formattable:
+            if sd.ioctl(1, 0) != 0 or not sd.readblocks(0, None) or not slot.card.formattable:
                 raise OSError(5)
             slot.card.file_systems += 1
 
