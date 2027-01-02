@@ -35,6 +35,9 @@ _holds = 0
 _last_free = 0
 _last_longest = 0
 
+# A transaction whose file name has 'without-fix' in it keeps the policies, as with <fix> 0.
+_without_fix = False
+
 
 def _mask(text):
     # Long letter-and-digit runs are addresses, keys or hashes: keep both ends only.
@@ -95,7 +98,7 @@ def log(kind, msg=''):
     try:
         if not _started:
             _started = True
-            log('BOOT', 'qa-0102b build, ' + _context())
+            log('BOOT', 'qa-0102d build, ' + _context())
             _log_crash()
         _seq += 1
         import utime
@@ -121,10 +124,15 @@ def _log_crash():
     regs = [mem32[0x58004050 + 4 * i] & 0xffffffff for i in range(32)]
     if regs[0] == 0x51445257:
         mem32[0x58004050] = 0
-        log('DRAW FATAL', 'kept: {}, {} bytes asked, free={}, after a collection={}, '
+        name = ''
+        for reg in regs[7:10]:
+            for shift in (24, 16, 8, 0):
+                if reg >> shift & 0xff:
+                    name += chr(reg >> shift & 0xff)
+        log('DRAW FATAL', 'kept: {}, {} bytes asked, free={}, after a collection={} largest={}, '
             'last measured free={} largest={}'.format(
-                'MemoryError' if regs[1] == 1 else 'another error',
-                regs[4], regs[2], regs[3], regs[5], regs[6]))
+                name or ('MemoryError' if regs[1] == 1 else 'another error'),
+                regs[4], regs[2], regs[3], regs[10], regs[5], regs[6]))
         return
     if regs[0] != 0x51434841:
         return
@@ -147,19 +155,33 @@ def keep_draw_error(e):
     mem32[0x58004060] = 0
     mem32[0x58004064] = _last_free
     mem32[0x58004068] = _last_longest
+    mem32[0x5800406c] = 0
+    mem32[0x58004070] = 0
+    mem32[0x58004074] = 0
+    mem32[0x58004078] = 0
     mem32[0x58004050] = 0x51445257
     gc.collect()
     mem32[0x5800405c] = gc.mem_free()
     for word in str(e).split():
         if word.isdigit():
             mem32[0x58004060] = int(word)
+    mem32[0x58004078] = _largest()
+    name = type(e).__name__
+    for i in range(min(len(name), 12)):
+        at = 0x5800406c + (i & ~3)
+        mem32[at] = mem32[at] | ord(name[i]) << (24 - 8 * (i & 3))
 
 
 def hold_memory(psbt):
     global _held, _holds
     _held = None
     if _hold is None:
-        psbt.policies = None
+        several = psbt.policies is not None and len(psbt.policies) > 1
+        if not _without_fix:
+            psbt.policies = None
+        # Measuring takes a moment, so only where it matters.
+        if several:
+            log_heap('before the review, unused policies {}'.format('kept' if _without_fix else 'released'))
         return
     try:
         fix, first, step, longest, down = ([int(word) for word in _hold.split()] + [0, 0])[:5]
@@ -205,6 +227,21 @@ def split_memory(longest):
     _held = (_held, lists)
 
 
+def _largest():
+    # The largest block that can be allocated.
+    low = 0
+    high = 65536
+    while high - low > 32:
+        size = (low + high) // 2
+        block = None
+        try:
+            block = bytearray(size)
+            low = size
+        except MemoryError:
+            high = size
+    return low
+
+
 def log_heap(kind):
     # Free memory after a collection, and the largest block that can still be allocated.
     global _last_free, _last_longest
@@ -212,17 +249,7 @@ def log_heap(kind):
         import gc
         gc.collect()
         free = gc.mem_free()
-        low = 0
-        high = 65536
-        while high - low > 32:
-            size = (low + high) // 2
-            block = None
-            try:
-                block = bytearray(size)
-                low = size
-            except MemoryError:
-                high = size
-        block = None
+        low = _largest()
         gc.collect()
         _last_free = free
         _last_longest = low
@@ -315,8 +342,11 @@ def flow_started(flow):
 
 
 def flow_ended(flow, result):
-    global _held
-    log('FLOW-', '{} {}'.format(getattr(flow, 'name', type(flow).__name__), result_of(flow, result)))
+    global _held, _without_fix
+    text = result_of(flow, result)
+    log('FLOW-', '{} {}'.format(getattr(flow, 'name', type(flow).__name__), text))
+    if text.startswith('file '):
+        _without_fix = 'without-fix' in text
     if getattr(flow, 'name', None) == 'SignPsbtCommonFlow':
         _held = None
 

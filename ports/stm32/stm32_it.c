@@ -158,8 +158,8 @@ void qa_crash_save(const char *what, uint32_t from, const ExceptionRegisters_t *
     for (volatile int i = 0; i < 1000 && !(PWR->CR1 & PWR_CR1_DBP); i++) {
     }
     volatile uint32_t *out = &RTC->BKP0R;
-    if (out[0] == 0x51434841) {
-        return;     // The first of several says the most.
+    if (out[0] == 0x51434841 || out[0] == 0x51445257) {
+        return;     // The first of several says the most, also a redraw that failed.
     }
     uint32_t name = 0;
     for (int i = 0; i < 4 && what[i]; i++) {
