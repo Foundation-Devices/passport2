@@ -81,16 +81,22 @@ must_fail(b'\x6a\xac')                          # OP_CHECKSIG
 must_fail(b'\x00\x01\x02')
 
 
-# The review explains a refusal, with the raw script under Technical details.
+# The review explains a refusal, with the script in hex under Technical details. Only the
+# start of a long one.
 class MockFlow:
     psbt_error_text = SignPsbtCommonFlow.psbt_error_text
 
 
-try:
-    render(b'\x6a\x61')
-except ValueError as e:
-    friendly, details = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), e)
-assert friendly == "This transaction has an output that Passport can't show, so it can't be signed.", friendly
-assert details.startswith('Technical details\n\n') and "b'ja'" in details, details
+for script, shown in ((b'\x6a\x61', '6a61'),
+                      (b'\x6a\x5d\x01a\xac', '6a5d0161ac'),
+                      (b'\x51' * 80, '51' * 80),
+                      (b'\x51' * 81, '51' * 80 + '...'),
+                      (b'\x51' * 10000, '51' * 80 + '...')):
+    try:
+        render(script)
+    except ValueError as e:
+        friendly, details = SignPsbtCommonFlow.invalid_psbt_text(MockFlow(), e)
+    assert friendly == "This transaction has an output that Passport can't show, so it can't be signed.", friendly
+    assert details == 'Technical details\n\nUnknown payment script: ' + shown, details
 
 return_value.write(b'OK')

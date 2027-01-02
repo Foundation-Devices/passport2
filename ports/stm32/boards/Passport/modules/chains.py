@@ -288,7 +288,10 @@ class ChainsBase:
                 # newline to recover the message body.
                 return 'OP_RETURN:\n{}'.format(message)
 
-        raise ValueError('Unknown payment script', repr(script))
+        # This goes on the error's details page. A script can have thousands of bytes, so only
+        # its start: 80 bytes are enough for a whole P2PK or 1-of-2 multisig script.
+        raise ValueError('Unknown payment script: {}{}'.format(b2a_hex(script[:80]).decode(),
+                                                               '...' if ll > 80 else ''))
 
 
 class BitcoinMain(ChainsBase):
