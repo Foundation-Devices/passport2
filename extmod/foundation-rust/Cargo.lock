@@ -227,7 +227,8 @@ dependencies = [
 [[package]]
 name = "foundation-ur"
 version = "0.6.0"
-source = "git+https://github.com/Foundation-Devices/foundation-rs?rev=a8287999161c586f4bb287377997c6e51cb8f807#a8287999161c586f4bb287377997c6e51cb8f807"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e916d8a81d62fe7df7221a823ac90755790f759a046b56feff26f4e67360e090"
 dependencies = [
  "bitcoin_hashes",
  "crc",
