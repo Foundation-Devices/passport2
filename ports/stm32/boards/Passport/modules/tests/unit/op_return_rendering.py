@@ -28,12 +28,8 @@ assert render(b'\x6a\x4d\x05\x00hello') == 'OP_RETURN:\nhello'  # OP_PUSHDATA2
 # A direct push of the largest size still takes its length from the opcode.
 assert render(b'\x6a\x4b' + (b'a' * 0x4b)) == 'OP_RETURN:\n{}'.format('a' * 0x4b)
 
-# Bare OP_RETURN carries no payload, but must keep the newline that
-# render_output() relies on to split the message body off the prefix.
-bare = render(b'\x6a')
-assert bare == 'OP_RETURN:\n'
-assert bare.startswith('OP_RETURN')
-assert bare.split('\n', 1)[1] == ''
+# Bare OP_RETURN carries no payload.
+assert render(b'\x6a') == 'OP_RETURN:\n'
 
 # Payloads that aren't valid UTF-8 are shown as hex instead of aborting the render.
 assert render(b'\x6a\x04\xff\xfe\xfd\xfc') == 'OP_RETURN:\nfffefdfc'

@@ -75,10 +75,10 @@ def read_inputs(values):
     return psbt
 
 
-def assert_invalid_outputs(values, invalid_idx):
+def assert_invalid_outputs(values, invalid_idx, scripts=None):
     psbt = MockPSBT(values)
     try:
-        list(psbtObject.output_iter(psbt))
+        list(psbtObject.output_iter(psbt, scripts))
     except FatalPSBTIssue as exc:
         assert '#%d' % invalid_idx in str(exc)
         assert psbt.total_value_out is None
@@ -109,10 +109,19 @@ split_maximum, parsed = read_outputs([MAX_MONEY - 1, 1])
 assert parsed == [MAX_MONEY - 1, 1]
 assert split_maximum.total_value_out == MAX_MONEY
 
+# Outputs whose script isn't asked for: their amounts still count, and the next output is
+# read from the right place.
+psbt = MockPSBT([1, 2, 3])
+parsed = [(index, tx_out.nValue, tx_out.scriptPubKey)
+          for index, tx_out in psbtObject.output_iter(psbt, [False, True, False])]
+assert parsed == [(0, 1, None), (1, 2, P2WPKH_SCRIPT), (2, 3, None)], parsed
+assert psbt.total_value_out == 6
+
 assert_invalid_outputs([-1], 0)
 assert_invalid_outputs([MAX_MONEY + 1], 0)
 assert_invalid_outputs([1, -(1 << 63)], 1)
 assert_invalid_outputs([MAX_MONEY, 1], 1)
+assert_invalid_outputs([MAX_MONEY, 1], 1, [False, False])
 
 one_input = read_inputs([1])
 assert one_input.total_value_in == 1

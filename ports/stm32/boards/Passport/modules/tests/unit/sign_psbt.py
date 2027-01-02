@@ -15,8 +15,8 @@ class MockChain:
     def render_value(self, value):
         return (str(value), 'BTC')
 
-    def render_address(self, script):
-        return 'OP_RETURN:\n{}'.format(script)
+    def op_return_message(self, script):
+        return script[1:].decode()
 
 
 class MockFlow:
@@ -47,10 +47,18 @@ class MockOutput:
         self.scriptPubKey = message
 
 
+def op_return(message):
+    return b'\x6a' + message.encode()
+
+
 def assert_op_return_output(value, message, shown=None):
-    rendered, margins = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(value, message))
+    output = MockOutput(value, op_return(message))
+    parts, margins = SignPsbtCommonFlow.render_output(MockFlow(), 'Output 1/2', output)
     # A message is no address, so its page keeps the standard margins.
     assert margins is None
+    # The message is a text of its own, and the script no longer takes memory.
+    assert len(parts) == 2 and output.scriptPubKey is None
+    rendered = '\n'.join(parts)
 
     amount_label = rendered.find('Amount')
     amount = rendered.find('{} BTC'.format(value))
@@ -91,12 +99,14 @@ rendered = assert_op_return_output(1, fullwidth, b2a_hex(fullwidth.encode()).dec
 assert rendered.endswith('\n' + b2a_hex(fullwidth.encode()).decode())
 assert 'approve' not in rendered
 
+title = recolor(HIGHLIGHT_TEXT_HEX, 'Output 1/2')
 amount_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Amount')
 message_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Message')
 destination_heading = recolor(HIGHLIGHT_TEXT_HEX, 'Destination')
 malicious_message = '{}\n0.00000001 BTC\n\n{}\nbc1qattacker'.format(
     amount_heading, destination_heading)
-rendered, _ = SignPsbtCommonFlow.render_output(MockFlow(), MockOutput(1, malicious_message))
+parts, _ = SignPsbtCommonFlow.render_output(MockFlow(), 'Output 1/2', MockOutput(1, op_return(malicious_message)))
+rendered = '\n'.join(parts)
 assert escape_text(malicious_message) in rendered
 # Forged headings in the message are escaped, so only the real ones remain.
 assert rendered.count('\n{}\n'.format(amount_heading)) == 1
@@ -106,19 +116,19 @@ assert rendered.index('\n{}\nOP_RETURN\n'.format(destination_heading)) < rendere
 assert malicious_message not in rendered
 
 address = 'bc1qvaliddestination'
-rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), MockOutput(42, address))
-assert rendered == '\n{}\n42 BTC\n\n{}\n{}'.format(
-    amount_heading, destination_heading, stylize_address(address))
+rendered, margins = SignPsbtCommonFlow.render_output(MockAddressFlow(), 'Output 1/2', MockOutput(42, address))
+assert rendered == '{}\n\n{}\n42 BTC\n\n{}\n{}'.format(
+    title, amount_heading, destination_heading, stylize_address(address))
 assert margins == MARGIN_FOR_ADDRESSES
 
 # An amount in sats shows the sats symbol before it, in place of the word.
-rendered, margins = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, address))
-assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
+rendered, margins = SignPsbtCommonFlow.render_output(MockSatsFlow(), 'Output 1/2', MockOutput(42, address))
+assert rendered == ['{}\n\n{}'.format(title, amount_heading), ('ICON_SATS', TEXT_GREY_HEX, '42'),
                     '\n{}\n{}'.format(destination_heading, stylize_address(address))]
 assert margins == MARGIN_FOR_ADDRESSES
-rendered, _ = SignPsbtCommonFlow.render_output(MockSatsFlow(), MockOutput(42, 'OP_RETURN:\nmemo'))
-assert rendered == ['\n' + amount_heading, ('ICON_SATS', TEXT_GREY_HEX, '42'),
-                    '\n{}\nOP_RETURN\n\n{}\nmemo'.format(destination_heading, message_heading)]
+rendered, _ = SignPsbtCommonFlow.render_output(MockSatsFlow(), 'Output 1/2', MockOutput(42, op_return('memo')))
+assert rendered == ['{}\n\n{}'.format(title, amount_heading), ('ICON_SATS', TEXT_GREY_HEX, '42'),
+                    '\n{}\nOP_RETURN\n\n{}'.format(destination_heading, message_heading), 'memo']
 
 # PSBT failures are reported through a recolor-enabled label, and psbt.py raises
 # plenty of messages carrying a literal '#'. Unescaped, LVGL reads that as the
@@ -169,7 +179,7 @@ assert '#' not in (friendly + details).replace('##', '')
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Invalid PSBT.') == [
     check_failed, 'Technical details\n\nInvalid PSBT.']
 too_large = ('Passport ran out of memory. Restart Passport and try again. '
-             "If that doesn't help, spend fewer coins using coin control.")
+             "If that doesn't help, spend fewer coins using coin control or use a shorter OP_RETURN message.")
 assert SignPsbtCommonFlow.psbt_error_text(MockFlow(), 'Transaction is too complex.') == too_large
 
 return_value.write(b'OK')

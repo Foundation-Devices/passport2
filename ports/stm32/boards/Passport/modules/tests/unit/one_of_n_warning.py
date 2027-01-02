@@ -41,7 +41,7 @@ class MockPSBT:
         self.self_send = False
         self.change_checks = []
 
-    def output_iter(self):
+    def output_iter(self, scripts=None):
         for index, value in enumerate(self.values):
             yield index, CTxOut(value, b'')
 
