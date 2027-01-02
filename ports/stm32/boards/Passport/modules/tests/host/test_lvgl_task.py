@@ -3,6 +3,7 @@
 
 """Host tests: an exception out of LVGL's timer handler restarts Passport."""
 
+import io
 import runpy
 import sys
 import types
@@ -31,7 +32,11 @@ def lvgl_task(monkeypatch):
         'lvgl': lvgl,
         'passport': passport,
         'uasyncio': types.SimpleNamespace(sleep_ms=None),
-        'utime': types.SimpleNamespace(ticks_ms=None),
+        'utime': types.SimpleNamespace(ticks_ms=lambda: 0, ticks_us=lambda: 0,
+                                       ticks_diff=lambda end, start: end - start),
+        'uio': types.SimpleNamespace(StringIO=io.StringIO),
+        'qalog': types.SimpleNamespace(add_time=lambda ms: None, log=lambda *args: None, flush=lambda: None,
+                                       card_depth=0),
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)

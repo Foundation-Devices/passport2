@@ -104,7 +104,9 @@ class SignPsbtMicroSDFlow(SignPsbtFlow):
     def write_final_fn(self, filename):
         from files import SameTimeAs
         from utils import HexWriter
+        import qalog
 
+        qalog.log_heap('before the final transaction is saved')
         # write out as hex too, if it's final
         with SameTimeAs(self.file_path), HexWriter(open(filename, 'w+t')) as fd:
             # save transaction, in hex

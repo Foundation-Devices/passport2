@@ -14,6 +14,9 @@ async def auto_shutdown_task():
     if passport.IS_SIMULATOR:
         return
 
+    import qalog
+    dimmed = False
+
     common.last_interaction_time = utime.ticks_ms()
 
     while True:
@@ -28,7 +31,14 @@ async def auto_shutdown_task():
         # Dim screen for 30s before shutdown
         if timeout > 0 and idle >= (timeout - 30) * 1000:
             common.display.set_brightness(2)
+            if not dimmed:
+                qalog.log('IDLE', 'dimmed after {} ms, timeout {} s'.format(idle, timeout))
+            dimmed = True
+        else:
+            dimmed = False
 
         # Shut down if last interaction is longer than (timeout) seconds ago
         if timeout > 0 and idle >= timeout * 1000:
+            qalog.log('IDLE', 'shutting down after {} ms, timeout {} s'.format(idle, timeout))
+            qalog.flush()
             common.system.shutdown()

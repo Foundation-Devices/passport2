@@ -17,6 +17,9 @@
 # every ms or so. Work asks a little less often, which still redraws on time.
 _PERIOD_MS = const(5)
 
+# QA builds only: ask as often as before SFT-9281, to compare the time signing takes.
+qa_old_pace = False
+
 # The page keeps its spinner until the work has run this long. A small PSBT is done
 # in about a second, in a few steps, so its percentage would only jump to 100.
 _SHOW_AFTER_MS = const(3000)
@@ -93,7 +96,10 @@ def refresh():
         return
     from utime import ticks_ms, ticks_diff
     now = ticks_ms()
-    if ticks_diff(now, _last) < _PERIOD_MS:
+    period = _PERIOD_MS
+    if qa_old_pace:
+        period = 100 if _page is not None and ticks_diff(now, _began) >= _SHOW_AFTER_MS else 40
+    if ticks_diff(now, _last) < period:
         return
     if _page is not None and ticks_diff(now, _began) >= _SHOW_AFTER_MS:
         percent = _start

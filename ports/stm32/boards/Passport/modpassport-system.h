@@ -70,7 +70,12 @@ STATIC mp_obj_t mod_passport_System_make_new(const mp_obj_type_t* type,
 ///     """
 ///     Perform a warm reset of the system (should be mostly the same as turning it off and then on).
 ///     """
+extern uint32_t qa_draws[5];
+extern void     qa_draws_add(void);
+extern void     qa_draws_reset(void);
+extern void qa_crash_save(const char *what, uint32_t from, const void *regs);
 STATIC mp_obj_t mod_passport_System_reset(mp_obj_t self) {
+    qa_crash_save("rset", 0, NULL);
     passport_reset();
     return mp_const_none;
 }
@@ -363,6 +368,17 @@ STATIC mp_obj_t mod_passport_System_busy_wait(mp_obj_t self, mp_obj_t _delay_ms)
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_passport_System_busy_wait_obj, mod_passport_System_busy_wait);
 
+STATIC mp_obj_t mod_passport_System_qa_draws(mp_obj_t self) {
+    qa_draws_add();
+    mp_obj_t items[5];
+    for (size_t i = 0; i < 5; i++) {
+        items[i] = mp_obj_new_int_from_uint(qa_draws[i]);
+    }
+    qa_draws_reset();
+    return mp_obj_new_tuple(5, items);
+}
+STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_passport_System_qa_draws_obj, mod_passport_System_qa_draws);
+
 /// def mod_passport_System_enable_lv_refresh(self, Int) -> None
 ///     """
 ///   Enable or disable the lv refresh.
@@ -392,6 +408,7 @@ STATIC const mp_rom_map_elem_t mod_passport_System_locals_dict_table[] = {
     {MP_ROM_QSTR(MP_QSTR_get_screen_brightness), MP_ROM_PTR(&mod_passport_System_get_screen_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_screen_brightness), MP_ROM_PTR(&mod_passport_System_set_screen_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_busy_wait), MP_ROM_PTR(&mod_passport_System_busy_wait_obj)},
+    {MP_ROM_QSTR(MP_QSTR_qa_draws), MP_ROM_PTR(&mod_passport_System_qa_draws_obj)},
     {MP_ROM_QSTR(MP_QSTR_enable_lv_refresh), MP_ROM_PTR(&mod_passport_System_enable_lv_refresh_obj)},
 };
 STATIC MP_DEFINE_CONST_DICT(mod_passport_System_locals_dict, mod_passport_System_locals_dict_table);

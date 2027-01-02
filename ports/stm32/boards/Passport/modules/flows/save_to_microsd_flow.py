@@ -116,6 +116,8 @@ class SaveToMicroSDFlow(Flow):
         import microns
         from pages import ErrorPage
         from utils import with_technical_details
+        import qalog
+        qalog.log('SAVE', 'failed: {} {}'.format(repr(error), self.filename))
 
         self.delete_cut_off_file()
 

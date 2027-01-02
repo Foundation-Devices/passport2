@@ -52,9 +52,15 @@ async def report(on_done, copy):
     # spinner until on_done() is called.
     try:
         result = await copy()
-    except CardMissingError:
+    except CardMissingError as e:
+        import qalog
+        qalog.log_exception('copy', e)
+        qalog.log_heap('copy failed')
         result = (0, None, Error.MICROSD_CARD_MISSING)
-    except Exception:
+    except Exception as e:
+        import qalog
+        qalog.log_exception('copy', e)
+        qalog.log_heap('copy failed')
         result = (0, None, Error.PSBT_INVALID)
 
     await on_done(*result)

@@ -122,10 +122,14 @@ class TextInputPage(Page):
                 self.symbol_picker = None
 
             if self.is_showing_symbols:
+                import gc
+                import qalog
+                qalog.log('SYMBOLS', 'free={} before'.format(gc.mem_free()))
                 self.symbol_picker = SymbolPicker()
                 self.add_child(self.symbol_picker)
                 self.symbol_picker.mount(self.lvgl_root)
                 self.symbol_picker.attach(self.group)
+                qalog.log('SYMBOLS', 'free={} after'.format(gc.mem_free()))
 
     def synchronize_with_t9(self):
         self.text = self.t9.get_text()
