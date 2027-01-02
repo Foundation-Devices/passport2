@@ -6,6 +6,34 @@
 from flows import Flow
 
 
+async def review_registrations():
+    # At every start, and when a passphrase is applied: each multisig wallet or wallet policy
+    # whose MAC doesn't match. The user keeps or holds back one saved without a MAC, and sees
+    # one that changed refused. Only those that the menus list for the active wallet: without
+    # its passphrase, nothing shows that a passphrase wallet exists.
+    from common import settings
+    from registration_mac import VERIFIED
+    from utils import xfp2str
+
+    try:
+        xfp = settings.get('xfp')
+        if settings.get('multisig'):
+            from flows import ReviewMultisigWalletFlow
+            from multisig_wallet import MultisigWallet
+            for ms, state in MultisigWallet.list_states():
+                if state != VERIFIED and xfp in ms.xfp_paths:
+                    await ReviewMultisigWalletFlow(ms.storage_idx).run()
+
+        if settings.get('wallet_policies'):
+            from flows.wallet_policy_flow import ReviewWalletPolicyFlow
+            from wallet_policy import WalletPolicyRegistry
+            for policy, state in WalletPolicyRegistry(settings).list_states(xfp2str(xfp).lower()):
+                if state != VERIFIED:
+                    await ReviewWalletPolicyFlow(policy.registration_id).run()
+    except Exception as e:
+        print('Registrations not reviewed: {}'.format(e))
+
+
 class MainFlow(Flow):
     def __init__(self):
         super().__init__(initial_state=self.start, name='MainFlow')
@@ -33,10 +61,7 @@ class MainFlow(Flow):
                 # The settings stay in memory, and these migrations run again on the next start.
                 print('Settings not saved: {}'.format(e))
 
-        try:
-            await self.review_registrations()
-        except Exception as e:
-            print('Registrations not reviewed: {}'.format(e))
+        await review_registrations()
 
         # Create initial cards by calling ui.update_cards()
         common.ui.update_cards(is_init=True)
@@ -47,24 +72,3 @@ class MainFlow(Flow):
         start_task(start_main_task())
 
         await self.wait_to_die()
-
-    async def review_registrations(self):
-        # At every start, each multisig wallet or wallet policy whose MAC doesn't match:
-        # the user keeps or holds back one saved without a MAC, and sees one that changed
-        # refused.
-        from common import settings
-        from registration_mac import VERIFIED
-
-        if settings.get('multisig'):
-            from flows import ReviewMultisigWalletFlow
-            from multisig_wallet import MultisigWallet
-            for ms, state in MultisigWallet.list_states():
-                if state != VERIFIED:
-                    await ReviewMultisigWalletFlow(ms.storage_idx).run()
-
-        if settings.get('wallet_policies'):
-            from flows.wallet_policy_flow import ReviewWalletPolicyFlow
-            from wallet_policy import WalletPolicyRegistry
-            for policy, state in WalletPolicyRegistry(settings).list_states():
-                if state != VERIFIED:
-                    await ReviewWalletPolicyFlow(policy.registration_id).run()

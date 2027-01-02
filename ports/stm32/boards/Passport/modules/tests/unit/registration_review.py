@@ -4,6 +4,7 @@
 # At every start, Passport shows each multisig wallet or wallet policy whose MAC
 # doesn't match: one saved without a MAC is kept or held back, a changed one refused.
 # One held back is left out of new backups, so keeping one asks for a new backup.
+# Those of a passphrase wallet are only shown with its passphrase applied.
 
 import chains
 import common
@@ -15,7 +16,7 @@ import trezorcrypto
 import uasyncio as asyncio
 import utils
 
-from flows import MainFlow, ReviewMultisigWalletFlow
+from flows import ReviewMultisigWalletFlow
 from flows.wallet_policy_flow import ReviewWalletPolicyFlow
 from multisig_wallet import MultisigWallet
 from public_constants import AF_P2SH, AF_P2WSH, AF_P2WSH_P2SH
@@ -107,6 +108,8 @@ def node_at(root, path):
 
 ROOT = trezorcrypto.bip32.from_seed(bytes(range(64)), 'secp256k1')
 COSIGNER = trezorcrypto.bip32.from_seed(bytes(range(64, 128)), 'secp256k1')
+# The same seed's wallet under a passphrase: another root.
+HIDDEN = trezorcrypto.bip32.from_seed(bytes(range(128, 192)), 'secp256k1')
 BTC = chains.get_chain('BTC')
 
 
@@ -115,8 +118,8 @@ def multisig_key(root):
     return (root.my_fingerprint(), DERIVATION, BTC.serialize_public(node_at(root, path), AF_P2SH))
 
 
-def wallet(name, m):
-    return MultisigWallet(name, (m, 2), [multisig_key(ROOT), multisig_key(COSIGNER)], name,
+def wallet(name, m, root=ROOT):
+    return MultisigWallet(name, (m, 2), [multisig_key(root), multisig_key(COSIGNER)], name,
                           addr_fmt=AF_P2WSH, deriv=DERIVATION)
 
 
@@ -134,19 +137,25 @@ async def run_tests():
     with RegistrationKey() as key:
         kept, held, changed = (key.sign(wallet('Kept', 2)), key.sign(wallet('Held', 1)),
                                key.sign(wallet('Changed', 2)))
+        hidden = key.sign(wallet('Hidden', 1, HIDDEN))
     held[3].pop('mac')
+    hidden[3].pop('mac')
     # Someone who can rewrite the flash changes its address format.
     changed[3]['ft'] = AF_P2WSH_P2SH
-    settings.set('multisig', [kept, held, changed])
+    settings.set('multisig', [kept, held, changed, hidden])
 
     policy = MiniscriptPolicy('Recovery', 'BTC', 'wsh(or_d(pk(@0/**),and_v(v:pk(@1/**),older(65535))))',
                               (policy_key(ROOT), policy_key(COSIGNER)), (0,))
     WalletPolicyRegistry(settings).save(policy)
-    settings.get('wallet_policies')[0].pop('mac')
+    hidden_policy = MiniscriptPolicy('Hidden', 'BTC', policy.template, (policy_key(HIDDEN), policy_key(COSIGNER)), (0,))
+    WalletPolicyRegistry(settings).save(hidden_policy)
+    for record in settings.get('wallet_policies'):
+        record.pop('mac')
     assert WalletPolicyRegistry(settings).find(policy.registration_id)[1] == HELD
 
-    # Settings > Multisig lists them all, and offers to check or delete the others.
-    items = menus.multisig_menu()[:3]
+    # Settings > Multisig lists them all, and offers to check or delete the others. Without
+    # its passphrase, the passphrase wallet's isn't there.
+    items = menus.multisig_menu()[:-3]
     assert [item['label'] for item in items] == ['2/2: Kept', '1/2: Held', '2/2: Changed']
     assert [item['submenu'] for item in items] == [
         menus.multisig_item_menu, menus.unverified_multisig_item_menu, menus.unverified_multisig_item_menu]
@@ -160,8 +169,9 @@ async def run_tests():
         recolor(HIGHLIGHT_TEXT_HEX, 'Policy checksum'), recolor(HIGHLIGHT_TEXT_HEX, check))
 
     # Declined and refused at the start. A declined one is left out of new backups.
+    # Nothing about the passphrase wallet's.
     answers.extend([False, False, False])
-    await MainFlow().review_registrations()
+    await flows.review_registrations()
     assert events == [
         ('InfoPage', 'Check Wallet', MULTISIG_INTRO),
         ('LongTextPage', 'Check Wallet', None),
@@ -175,7 +185,7 @@ async def run_tests():
         ('LongQuestionPage', None, keep_policy),
         ('InfoPage', None, POLICY_HELD),
     ]
-    assert multisig_states() == [('Kept', VERIFIED), ('Held', HELD), ('Changed', REFUSED)]
+    assert multisig_states() == [('Kept', VERIFIED), ('Held', HELD), ('Changed', REFUSED), ('Hidden', HELD)]
     assert not list(WalletPolicyRegistry(settings).iter_policies())
 
     # Their own entries ask again. Keeping one adds its MAC in place and asks for a new backup.
@@ -183,7 +193,7 @@ async def run_tests():
     answers.append(True)
     assert await ReviewMultisigWalletFlow(1).run()
     assert events[-2:] == [('QuestionPage', None, 'Keep this multisig wallet?'), ('InfoPage', None, MULTISIG_BACKUP)]
-    assert multisig_states() == [('Kept', VERIFIED), ('Held', VERIFIED), ('Changed', REFUSED)]
+    assert multisig_states() == [('Kept', VERIFIED), ('Held', VERIFIED), ('Changed', REFUSED), ('Hidden', HELD)]
 
     events.clear()
     answers.extend([False, True])
@@ -193,9 +203,25 @@ async def run_tests():
 
     # Only the refused one is shown at the next start.
     events.clear()
-    await MainFlow().review_registrations()
+    await flows.review_registrations()
     assert events == [('ErrorPage', None, REFUSED_MULTISIG)]
     assert not answers
+
+    # With the passphrase applied, its wallets are asked about, and only those. Declined, they
+    # are in the menu, to check or delete.
+    settings.set('xfp', HIDDEN.my_fingerprint())
+    events.clear()
+    answers.extend([False, False, False])
+    await flows.review_registrations()
+    assert [event for event in events if event[0] in ('LongTextPage', 'QuestionPage', 'ErrorPage')] == [
+        ('LongTextPage', 'Check Wallet', None), ('LongTextPage', 'Hidden', None),
+        ('QuestionPage', None, 'Keep this multisig wallet?')], events
+    assert events[-2][0] == 'LongQuestionPage' and 'Keep {}?'.format(
+        recolor(HIGHLIGHT_TEXT_HEX, 'Hidden')) in events[-2][2], events
+    assert events[-1] == ('InfoPage', None, POLICY_HELD) and not answers
+    items = menus.multisig_menu()[:-3]
+    assert [item['label'] for item in items] == ['1/2: Hidden']
+    assert items[0]['submenu'] is menus.unverified_multisig_item_menu
 
 
 originals = (common.settings, common.pa, flows.SeriesOfPagesFlow, utils.spinner_task, multisig_flow_module.LongTextPage,

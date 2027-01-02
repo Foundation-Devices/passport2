@@ -197,7 +197,13 @@ Passport clears your passphrase when you shut down. You can save an encrypted co
 
     async def finish(self):
         import common
+        import stash
+        from flows import review_registrations
         from utils import start_task
+
+        # The start only asks about the main wallet's registrations.
+        if stash.get_passphrase() not in ('', self.prev_passphrase):
+            await review_registrations()
 
         common.ui.update_cards(stay_on_last_card=True)
 
