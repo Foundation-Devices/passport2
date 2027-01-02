@@ -132,8 +132,12 @@ class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
         if await QuestionPage('Keep this multisig wallet?').show():
             self.goto(self.import_wallet)
             return
-        await InfoPage(text="This wallet won't be used, and won't be in new microSD backups, until you "
-                            "approve or delete it.").show()
+        if self.ms.in_backups():
+            text = ("This wallet won't be used, and won't be in new microSD backups, until you "
+                    "approve or delete it.")
+        else:
+            text = "This wallet won't be used until you approve or delete it."
+        await InfoPage(text=text).show()
         self.set_result(False)
 
     async def import_wallet(self):
@@ -141,4 +145,9 @@ class ReviewMultisigWalletFlow(ImportMultisigWalletFlow):
 
         await super().import_wallet()
         if self.result:
-            await InfoPage(text='Make a new microSD backup so it includes this wallet.').show()
+            if self.ms.in_backups():
+                text = 'Make a new microSD backup so it includes this wallet.'
+            else:
+                text = ("This wallet uses a passphrase, so microSD backups won't include it. To keep a "
+                        'copy, export it from Settings > Bitcoin > Multisig.')
+            await InfoPage(text=text).show()

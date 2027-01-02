@@ -400,6 +400,11 @@ class MultisigWallet:
 
         return found
 
+    def in_backups(self):
+        # Backups leave out the wallets of a passphrase (see render_backup_contents()).
+        from common import settings
+        return settings.get('root_xfp') in self.xfp_paths
+
     def get_xfp_paths(self):
         # return list of lists [xfp, *deriv]
         return list(self.xfp_paths.values())

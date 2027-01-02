@@ -1205,6 +1205,11 @@ class WalletPolicyRegistry:
                 return policy
         return None
 
+    def in_backups(self, policy):
+        # Backups leave out the policies of a passphrase wallet (see render_backup_contents()).
+        from utils import xfp2str
+        return policy.owned_key().fingerprint == xfp2str(self.settings.get('root_xfp')).lower()
+
     def find(self, registration_id):
         # The policy and its state, also one held back or refused by its MAC.
         found = self._states_of(registration_id)

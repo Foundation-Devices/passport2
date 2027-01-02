@@ -343,11 +343,17 @@ class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
         self.goto(self.show_overview)
 
     async def confirm_import(self):
+        from common import settings
         from pages import InfoPage
+        from wallet_policy import WalletPolicyRegistry
         await super().confirm_import()
         if self.done:
-            await InfoPage(text="This wallet policy won't be used, and won't be in new microSD backups, "
-                                "until you approve or delete it.").show()
+            if WalletPolicyRegistry(settings).in_backups(self.policy):
+                text = ("This wallet policy won't be used, and won't be in new microSD backups, until "
+                        'you approve or delete it.')
+            else:
+                text = "This wallet policy won't be used until you approve or delete it."
+            await InfoPage(text=text).show()
 
     async def save_policy(self):
         from common import settings
@@ -370,7 +376,12 @@ class ReviewWalletPolicyFlow(ImportWalletPolicyFlow):
         elif error is not None:
             await ErrorPage('Unable to save wallet policy.').show()
         else:
-            await InfoPage(text='Make a new microSD backup so it includes this wallet policy.').show()
+            if WalletPolicyRegistry(settings).in_backups(self.policy):
+                text = 'Make a new microSD backup so it includes this wallet policy.'
+            else:
+                text = ("This wallet policy uses a passphrase, so microSD backups won't include it. To "
+                        'keep a copy, export it from Settings > Bitcoin > Wallet Policies.')
+            await InfoPage(text=text).show()
         self.set_result(error is None)
 
 

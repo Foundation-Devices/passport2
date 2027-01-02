@@ -4,7 +4,8 @@
 # At every start, Passport shows each multisig wallet or wallet policy whose MAC
 # doesn't match: one saved without a MAC is kept or held back, a changed one refused.
 # One held back is left out of new backups, so keeping one asks for a new backup.
-# Those of a passphrase wallet are only shown with its passphrase applied.
+# Those of a passphrase wallet are only shown with its passphrase applied. Backups never
+# have them, so keeping one says to export it.
 
 import chains
 import common
@@ -34,6 +35,12 @@ POLICY_HELD = ("This wallet policy won't be used, and won't be in new microSD ba
                "delete it.")
 MULTISIG_BACKUP = 'Make a new microSD backup so it includes this wallet.'
 POLICY_BACKUP = 'Make a new microSD backup so it includes this wallet policy.'
+HIDDEN_MULTISIG_HELD = "This wallet won't be used until you approve or delete it."
+HIDDEN_POLICY_HELD = "This wallet policy won't be used until you approve or delete it."
+HIDDEN_MULTISIG_KEPT = ("This wallet uses a passphrase, so microSD backups won't include it. To keep a copy, "
+                        'export it from Settings > Bitcoin > Multisig.')
+HIDDEN_POLICY_KEPT = ("This wallet policy uses a passphrase, so microSD backups won't include it. To keep a copy, "
+                      'export it from Settings > Bitcoin > Wallet Policies.')
 REFUSED_MULTISIG = "This multisig wallet can't be verified. Delete it and import it again from your coordinator."
 DERIVATION = "m/48'/0'/0'/2'"
 events = []
@@ -216,12 +223,27 @@ async def run_tests():
     assert [event for event in events if event[0] in ('LongTextPage', 'QuestionPage', 'ErrorPage')] == [
         ('LongTextPage', 'Check Wallet', None), ('LongTextPage', 'Hidden', None),
         ('QuestionPage', None, 'Keep this multisig wallet?')], events
+    assert events[events.index(('QuestionPage', None, 'Keep this multisig wallet?')) + 1] == (
+        'InfoPage', None, HIDDEN_MULTISIG_HELD), events
     assert events[-2][0] == 'LongQuestionPage' and 'Keep {}?'.format(
         recolor(HIGHLIGHT_TEXT_HEX, 'Hidden')) in events[-2][2], events
-    assert events[-1] == ('InfoPage', None, POLICY_HELD) and not answers
+    assert events[-1] == ('InfoPage', None, HIDDEN_POLICY_HELD) and not answers
     items = menus.multisig_menu()[:-3]
     assert [item['label'] for item in items] == ['1/2: Hidden']
     assert items[0]['submenu'] is menus.unverified_multisig_item_menu
+
+    # Kept, they are in no backup.
+    answers.append(True)
+    assert await ReviewMultisigWalletFlow(3).run()
+    assert events[-1] == ('InfoPage', None, HIDDEN_MULTISIG_KEPT)
+    answers.extend([False, True])
+    assert await ReviewWalletPolicyFlow(hidden_policy.registration_id).run()
+    assert events[-1] == ('InfoPage', None, HIDDEN_POLICY_KEPT) and not answers
+
+    # A multisig with a key of each wallet is in the backups.
+    both = MultisigWallet('Both', (1, 2), [multisig_key(ROOT), multisig_key(HIDDEN)], 'Both',
+                          addr_fmt=AF_P2WSH, deriv=DERIVATION)
+    assert both.in_backups()
 
 
 originals = (common.settings, common.pa, flows.SeriesOfPagesFlow, utils.spinner_task, multisig_flow_module.LongTextPage,
@@ -230,6 +252,7 @@ originals = (common.settings, common.pa, flows.SeriesOfPagesFlow, utils.spinner_
 try:
     common.settings = MemorySettings()
     common.settings.set('xfp', ROOT.my_fingerprint())
+    common.settings.set('root_xfp', ROOT.my_fingerprint())
     common.pa = Seed()
     flows.SeriesOfPagesFlow = MockSeriesOfPagesFlow
     utils.spinner_task = mock_spinner_task

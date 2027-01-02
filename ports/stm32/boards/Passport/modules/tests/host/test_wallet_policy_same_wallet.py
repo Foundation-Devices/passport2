@@ -199,6 +199,7 @@ def test_a_copy_in_use_is_found_before_one_held_back(passport, monkeypatch):
 def test_only_one_copy_is_kept_in_use_after_an_update(passport, monkeypatch):
     # Both were saved without a MAC. The user is asked about each.
     copies = register_twice(passport, monkeypatch)
+    passport.common.settings.set('root_xfp', int.from_bytes(bytes.fromhex(copies[0].owned_key().fingerprint), 'little'))
     without_mac(passport, 0)
     without_mac(passport, 1)
     tasks = types.ModuleType('tasks.wallet_policy_task')
