@@ -4,7 +4,8 @@
 # The scrollbar shows only while a page scrolls, so a page whose text goes on below the
 # screen shows a down arrow in the footer. It hides at the end of the text and comes back
 # when the text scrolls up. A page that fits shows none, the page dots keep the footer's
-# centre, and a page that has left the screen no longer sets the arrow.
+# centre, and a page that has left the screen no longer sets the arrow. A single card, as
+# before the first menu, has no dots, so the arrow shows.
 
 import common
 import lvgl as lv
@@ -14,6 +15,7 @@ from pages import ErrorPage, LongTextPage
 from views import MicronBar
 
 LONG = 'A paragraph that needs more than one screen to read.\n\n' * 6
+CARD = {'page_micron': microns.PageDot}
 
 
 class UI:
@@ -73,10 +75,13 @@ def check_scrolling(parent, group, bar, page):
 
         # The page dots keep the centre.
         common.ui.top_level = True
-        bar.show_hide_pagination()
+        bar.set_cards([CARD, CARD], active_idx=0)
         assert not arrow_shown(bar)
+        # A single card draws none.
+        bar.set_cards([CARD], active_idx=0)
+        assert arrow_shown(bar)
         common.ui.top_level = False
-        bar.show_hide_pagination()
+        bar.set_cards([CARD, CARD], active_idx=0)
         assert arrow_shown(bar)
     finally:
         page.detach()
