@@ -19,7 +19,7 @@ import ustruct
 import utils
 
 from exceptions import FatalPSBTIssue
-from flows import ImportMultisigWalletFlow, MainFlow
+from flows import ImportMultisigWalletFlow
 from flows.wallet_policy_flow import ImportWalletPolicyFlow
 from multisig_wallet import MultisigWallet
 from psbt import psbtObject
@@ -291,7 +291,7 @@ async def run_tests():
 
     events.clear()
     answers.extend([False, False, False])
-    await MainFlow().review_registrations()
+    await flows.review_registrations()
     assert questions() == [('QuestionPage', 'Keep this multisig wallet?'),
                            ('LongQuestionPage', 'Keep' + register[len('Register'):])], events
     assert not answers

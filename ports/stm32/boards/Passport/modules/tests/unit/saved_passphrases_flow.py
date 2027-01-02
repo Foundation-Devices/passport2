@@ -4,7 +4,8 @@
 # Saving a passphrase to microSD after confirming its fingerprint, loading it from the
 # list, refusing one whose fingerprint doesn't match, cancelling, and deleting one. The
 # passphrase is really applied and the file really encrypted; the pages and the card slot
-# are replaced.
+# are replaced. A passphrase that wasn't active yet brings the question about its wallet's
+# multisig wallets and policies.
 
 import common
 import files
@@ -109,6 +110,10 @@ async def no_wait(self):
     pass
 
 
+async def mock_review():
+    events.append(('review', common.settings.get('xfp')))
+
+
 def reraise(e):
     raise e
 
@@ -166,7 +171,8 @@ async def run_tests():
     assert events[:3] == [page('InfoPage', EXPLAINER), page('TextInputPage', 'Enter Passphrase'),
                           page('QuestionPage', 'Passphrase applied.\n\nFingerprint correct?\n\n' + hidden_label)]
     assert events[3:] == [page('LongQuestionPage', SAVE_QUESTION),
-                          page('SuccessPage', 'Passphrase saved to microSD.'), ('update cards',)], events
+                          page('SuccessPage', 'Passphrase saved to microSD.'), ('review', HIDDEN_XFP),
+                          ('update cards',)], events
     assert saved() == [(HIDDEN_XFP, b'hidden')]
     with open(PATH, 'rb') as fd:
         assert b'hidden' not in fd.read()
@@ -179,16 +185,20 @@ async def run_tests():
         assert await run(flows.ApplyPassphraseFlow(), True, 'skipped', True, True, False) is True
     finally:
         MockCardSlot.present = True
-    assert events[4:] == [page('InsertMicroSDPage'), ('update cards',)], events
+    assert events[4:] == [page('InsertMicroSDPage'), ('review', common.settings.get('xfp')), ('update cards',)], events
     assert stash.get_passphrase() == 'skipped'
     assert saved() == [(HIDDEN_XFP, b'hidden')]
 
     # Load: the fingerprint matches the saved one.
     assert await run(flows.RestorePassphraseFlow(), 0, 0, True) is True
     assert events == [page('ChooserPage', 'Saved Passphrases', [hidden_label]),
-                      page('ChooserPage', None, ['Load', 'Delete']), loaded, ('update cards',)], events
+                      page('ChooserPage', None, ['Load', 'Delete']), loaded, ('review', HIDDEN_XFP),
+                      ('update cards',)], events
     assert stash.get_passphrase() == 'hidden'
     assert common.settings.get('xfp') == HIDDEN_XFP
+    # Loaded again while it's active, it has been asked already.
+    assert await run(flows.RestorePassphraseFlow(), 0, 0, True) is True
+    assert events[2:] == [loaded, ('update cards',)], events
     await cancel_load()
 
     # Refused: a passphrase saved with another fingerprint is cleared, and the page says
@@ -203,7 +213,8 @@ async def run_tests():
         failing_clear.clear()
     not_cleared = 'Fingerprint mismatch.\nExpected: {}\n\nRestart Passport to clear the passphrase.'.format(
         mismatch_label)
-    assert events[2:] == [page('ErrorPage', not_cleared), ('update cards',)], events
+    assert events[2:] == [page('ErrorPage', not_cleared), ('review', common.settings.get('xfp')),
+                          ('update cards',)], events
     assert stash.get_passphrase() == 'mismatch'
 
     assert await run(flows.RestorePassphraseFlow(), 0, 0, True) is True
@@ -240,7 +251,8 @@ async def run_tests():
         MockCardSlot.present = False
         assert await run(flows.ApplyPassphraseFlow(passphrase='hidden'), True, True, insert_other_card, True) is True
         assert events[1:] == [page('LongQuestionPage', SAVE_QUESTION), page('InsertMicroSDPage'),
-                              page('ErrorPage', saved_passphrases.CANT_OPEN), ('update cards',)], events
+                              page('ErrorPage', saved_passphrases.CANT_OPEN), ('review', HIDDEN_XFP),
+                              ('update cards',)], events
     finally:
         pyb.SDCard = real_card
         MockCardSlot.present = True
@@ -262,6 +274,7 @@ replacements = [
     (common, 'noise', Noise()),
     (utils, 'spinner_task', mock_spinner_task),
     (utils, 'start_task', lambda task: None),
+    (flows, 'review_registrations', mock_review),
     (flows.Flow, 'wait_to_die', no_wait),
     (flow_module, 'handle_fatal_error', reraise),
     (files, 'CardSlot', MockCardSlot),
