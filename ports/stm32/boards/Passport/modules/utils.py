@@ -253,10 +253,7 @@ def handle_fatal_error(exc):
     sys.print_exception(exc)
     try:
         import qalog
-        import uio
-        trace = uio.StringIO()
-        sys.print_exception(exc, trace)
-        qalog.log('FATAL', trace.getvalue().replace('\n', ' / '))
+        qalog.log('FATAL', fatal_error_text(exc).replace('\n', ' / '))
         qalog.flush()
     except Exception:
         pass
