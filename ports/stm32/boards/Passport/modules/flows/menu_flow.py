@@ -6,6 +6,7 @@
 from animations.constants import TRANSITION_DIR_POP, TRANSITION_DIR_PUSH
 from flows import Flow, PageFlow
 from pages import MenuPage, Page, ShutdownPage
+from uasyncio import sleep_ms
 import microns
 import common
 
@@ -38,7 +39,10 @@ class MenuFlow(Flow):
             self.items = self.make_items()
         except MemoryError:
             # Once more, with the memory of the page on the screen. An empty one takes its
-            # place until the menu shows.
+            # place until the menu shows. While cards slide, the old card keeps its memory
+            # until the slide ends.
+            while common.keypad.is_animating():
+                await sleep_ms(10)
             ui.set_page(Page())
             self.items = self.make_items()
         self.prev_statusbar = None

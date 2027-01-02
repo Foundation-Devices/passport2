@@ -32,8 +32,10 @@ class Page:
 
 @pytest.fixture
 def screen(monkeypatch):
-    """What each menu page showed, and each page put on the card without waiting for it."""
-    seen = SimpleNamespace(menus=[], pages=[])
+    """What each menu page showed, and each page put on the card without waiting for it.
+
+    The cards slide for the first `sliding` waits."""
+    seen = SimpleNamespace(menus=[], pages=[], sliding=0)
 
     class MenuPage:
         def __init__(self, items, *args, **kwargs):
@@ -42,8 +44,17 @@ def screen(monkeypatch):
         async def show(self):
             seen.menus.append([item['label'] for item in self.items])
 
-    ui = SimpleNamespace(is_top_level=lambda: False, set_page=seen.pages.append)
-    monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(ui=ui))
+    def set_page(page):
+        assert not seen.sliding
+        seen.pages.append(page)
+
+    async def sleep_ms(_ms):
+        seen.sliding -= 1
+
+    ui = SimpleNamespace(is_top_level=lambda: False, set_page=set_page)
+    keypad = SimpleNamespace(is_animating=lambda: seen.sliding > 0)
+    monkeypatch.setitem(sys.modules, 'common', SimpleNamespace(ui=ui, keypad=keypad))
+    monkeypatch.setitem(sys.modules, 'uasyncio', SimpleNamespace(sleep_ms=sleep_ms))
     monkeypatch.setitem(sys.modules, 'microns', SimpleNamespace(Back=None, Checkmark=None))
     monkeypatch.setitem(sys.modules, 'pages', SimpleNamespace(MenuPage=MenuPage, Page=Page, ShutdownPage=None))
     monkeypatch.setitem(sys.modules, 'flows', SimpleNamespace(Flow=Flow, PageFlow=None))
@@ -76,6 +87,22 @@ def test_a_menu_out_of_memory_is_made_again_without_the_page_before_it(screen):
     show_menu(1, dynamic=lambda: [{'label': 'Extension'}])
     assert screen.menus == [['Extension', 'Import']]
     assert [type(page) for page in screen.pages] == [Page]
+
+
+def test_a_menu_out_of_memory_during_a_slide_waits_for_its_end(screen):
+    # The old card frees its memory when the slide ends, so an earlier try has no more room.
+    screen.sliding = 3
+    show_menu(1)
+    assert screen.sliding == 0
+    assert screen.menus == [['Import']]
+    assert [type(page) for page in screen.pages] == [Page]
+
+
+def test_a_menu_that_fits_during_a_slide_does_not_wait(screen):
+    screen.sliding = 3
+    show_menu(0)
+    assert screen.sliding == 3
+    assert screen.menus == [['Import']]
 
 
 def test_a_menu_that_never_fits_still_fails(screen):
