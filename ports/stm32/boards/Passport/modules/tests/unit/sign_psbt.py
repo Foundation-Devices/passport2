@@ -157,7 +157,7 @@ class MockErrorFlow:
     psbt_error_text = SignPsbtCommonFlow.psbt_error_text
 
 
-unknown = ValueError('Unknown payment script', "b'j#a'")
+unknown = ValueError('Unknown payment script: #1')
 rendered = SignPsbtCommonFlow.invalid_psbt_text(MockErrorFlow(), unknown)
 assert rendered == ["This transaction has an output that Passport can't show, so it can't be signed.",
                     'Technical details\n\n{}'.format(escape_text(str(unknown)))], rendered
