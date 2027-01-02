@@ -212,6 +212,11 @@ def test_seedqr_zoom_page(test):
     assert test('seedqr_zoom_page.py') == b'OK'
 
 
+@pytest.mark.both_screens
+def test_seedqr_zoom_hint(test):
+    assert test('seedqr_zoom_hint.py') == b'OK'
+
+
 def test_multisig_save_task(test):
     assert test('multisig_save_task.py') == b'OK'
 
