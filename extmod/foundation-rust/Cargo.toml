@@ -55,8 +55,6 @@ default-features = false
 
 [dependencies.foundation-ur]
 version = "0.6.0"
-git = "https://github.com/Foundation-Devices/foundation-rs"
-rev = "a8287999161c586f4bb287377997c6e51cb8f807"
 default-features = false
 
 [dependencies.foundation-urtypes]
