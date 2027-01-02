@@ -2521,6 +2521,10 @@ class psbtObject(psbtProxy):
         # print('total_non_change_out={} self.total_value_out={}  total_change={}'.format(total_non_change_out,
         #       self.total_value_out, total_change))
         fee = self.calculate_fee()
+        if fee < 0:
+            # No valid transaction does this. With an unverified fee, the amounts the PSBT
+            # gives still contradict its outputs, so there is nothing sound to review.
+            raise FatalPSBTIssue('Total output amount exceeds total input amount')
         if self.total_value_out and total_non_change_out == 0:
             self.self_send = True
 
