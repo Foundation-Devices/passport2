@@ -4,13 +4,6 @@
 # Settings > Advanced > Backup Privacy: off by default, and its page shows the whole
 # explanation and the switch at once, on both screens.
 
-import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import lvgl as lv
 import menus

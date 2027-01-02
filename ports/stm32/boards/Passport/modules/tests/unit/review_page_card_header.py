@@ -6,13 +6,6 @@
 # the text's room after the page opens: a text just too long must not count as read.
 # A question's checkmark follows the same rule, as what it accepts can be below the fold.
 
-import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import lvgl as lv
 import microns

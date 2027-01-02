@@ -7,12 +7,6 @@
 # had the space and keeps its layout, with the list down to the bottom of the page.
 
 import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import lvgl as lv
 from constants import CARD_PAD_LEFT, CARD_PAD_RIGHT, CARD_PAD_BOTTOM, STATUSBAR_HEIGHT

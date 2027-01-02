@@ -4,13 +4,6 @@
 # A setting page that opens on an option below its first screen scrolls that option just
 # into view, and never past the last option.
 
-import passport
-import constants
-
-if not passport.IS_COLOR:
-    # As main.py does, before the card reads them.
-    constants.set_gen1_constants()
-
 import common
 import lvgl as lv
 import uasyncio as asyncio
