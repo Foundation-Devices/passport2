@@ -3,6 +3,7 @@
 
 """MicroPython integration smoke test for registered P2WSH policy matching."""
 
+import gc
 import uasyncio
 from ubinascii import a2b_base64, unhexlify
 from uio import BytesIO
@@ -14,6 +15,7 @@ from exceptions import FatalPSBTIssue, FraudulentChangeOutput
 from psbt import psbtObject
 from registration_mac import RegistrationKey
 from tasks.sign_psbt_task import sign_psbt_task
+from tasks.validate_psbt_task import validate_psbt_task
 from wallet_policy import MiniscriptPolicy
 
 
@@ -492,12 +494,61 @@ async def run_liana_recovery_signing_test():
     assert parsed.inputs[0].added_sigs == LIANA_RECOVERY_SIGNATURES
 
 
+async def run_other_policies_test():
+    # Checking a PSBT loads every registered policy, but the review and signing must not
+    # hold more than the one it spends from: with six registered, Passport ran out of
+    # memory drawing the review, and restarted.
+    script = LIANA_RECOVERY_DESCRIPTOR.split('#')[0]
+    records = [registered(MiniscriptPolicy.from_multipath_descriptor(
+        'Liana Recovery', 'TBTC', LIANA_RECOVERY_DESCRIPTOR, (0,)))]
+    for index in range(1, 6):
+        records.append(registered(MiniscriptPolicy.from_multipath_descriptor(
+            'Other #%d' % index, 'TBTC', script.replace('older(52596)', 'older(%d)' % index), (0,), False)))
+    common.settings.set('chain', 'TBTC')
+    common.settings.set('xfp', int.from_bytes(LIANA_RECOVERY_XFP, 'little'))
+    history.verify_amount = lambda *args: None
+
+    results = []
+
+    async def validated(psbt, error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    async def signed(error_msg, error_code):
+        results.append((error_msg, error_code))
+
+    original_cache = history.OutptValueCache
+    stash.SensitiveValues = LianaRecoverySecrets
+    history.OutptValueCache = NoValueCache
+    try:
+        # The first round also loads the modules it uses, so it isn't compared.
+        held = []
+        for count in (1, 1, len(records)):
+            common.settings.set('wallet_policies', records[:count])
+            parsed = psbtObject.read_psbt(BytesIO(a2b_base64(LIANA_RECOVERY_PSBT_BASE64)))
+            await parsed.validate()
+            gc.collect()
+            free = gc.mem_free()
+            await validate_psbt_task(validated, 0, parsed)
+            gc.collect()
+            held.append(free - gc.mem_free())
+            assert parsed.active_policy.name == 'Liana Recovery'
+        assert held[2] - held[1] < 1000, held
+
+        await sign_psbt_task(signed, parsed)
+    finally:
+        stash.SensitiveValues = FixturePublicValues
+        history.OutptValueCache = original_cache
+    assert results == [(None, None)] * 4, results
+    assert parsed.inputs[0].added_sigs == LIANA_RECOVERY_SIGNATURES
+
+
 async def run_all():
     await run_test()
     await run_already_signed_test()
     await run_single_sig_beside_policy_test()
     await run_liana_multipath_change_test()
     await run_liana_recovery_signing_test()
+    await run_other_policies_test()
 
 
 original_sensitive_values = stash.SensitiveValues
