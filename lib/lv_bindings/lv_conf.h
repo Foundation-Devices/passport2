@@ -129,6 +129,14 @@
  *0: to disable caching*/
 #define LV_IMG_CACHE_DEF_SIZE       0
 
+/*Passport: where the open image's palette goes. On the device that's the DTCM, which the
+ *MicroPython heap doesn't use. It isn't cleared at startup.*/
+#ifdef __arm__
+#define LV_ATTRIBUTE_PALETTE    __attribute__((section(".dtcm")))
+#else
+#define LV_ATTRIBUTE_PALETTE
+#endif
+
 /*Maximum buffer size to allocate for rotation. Only used if software rotation is enabled in the display driver.*/
 #define LV_DISP_ROT_MAX_BUF         (10*1024)
 
