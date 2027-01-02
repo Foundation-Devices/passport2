@@ -23,12 +23,17 @@ timing = None
 # The card slot is busy while a flow holds it: flushing then would unmount it under them.
 card_depth = 0
 
-# 0qa1221/hold.txt on the card: '<fix> <first> <step>'. Once a transaction's checks end, the
-# review has <first> bytes less, and <step> more with every transaction opened. With <fix> 0
-# the registered wallet policies stay in memory, as before SFT-9276.
+# 0qa1221/hold.txt on the card: '<fix> <first> <step> [<longest> <down>]'. Once a transaction's
+# checks end, the review has <first> bytes less, and <step> more with every transaction opened.
+# With <longest>, no free piece is longer than that, and <down> bytes less with every
+# transaction. With <fix> 0 the registered wallet policies stay in memory, as before SFT-9276.
 _hold = None
 _held = None
 _holds = 0
+
+# Free memory and the longest free piece when log_heap() last measured them.
+_last_free = 0
+_last_longest = 0
 
 
 def _mask(text):
@@ -116,8 +121,10 @@ def _log_crash():
     regs = [mem32[0x58004050 + 4 * i] & 0xffffffff for i in range(32)]
     if regs[0] == 0x51445257:
         mem32[0x58004050] = 0
-        log('DRAW FATAL', 'kept: {}, {} bytes asked, free={}, after a collection={}'.format(
-            'MemoryError' if regs[1] == 1 else 'another error', regs[4], regs[2], regs[3]))
+        log('DRAW FATAL', 'kept: {}, {} bytes asked, free={}, after a collection={}, '
+            'last measured free={} largest={}'.format(
+                'MemoryError' if regs[1] == 1 else 'another error',
+                regs[4], regs[2], regs[3], regs[5], regs[6]))
         return
     if regs[0] != 0x51434841:
         return
@@ -138,6 +145,8 @@ def keep_draw_error(e):
     mem32[0x58004058] = gc.mem_free()
     mem32[0x5800405c] = 0
     mem32[0x58004060] = 0
+    mem32[0x58004064] = _last_free
+    mem32[0x58004068] = _last_longest
     mem32[0x58004050] = 0x51445257
     gc.collect()
     mem32[0x5800405c] = gc.mem_free()
@@ -153,25 +162,52 @@ def hold_memory(psbt):
         psbt.policies = None
         return
     try:
-        fix, first, step = [int(word) for word in _hold.split()]
+        fix, first, step, longest, down = ([int(word) for word in _hold.split()] + [0, 0])[:5]
         size = first + step * _holds
+        longest = max(longest - down * _holds, 64) if longest else 0
         _holds += 1
-        if fix:
-            psbt.policies = None
-        log_heap('fix={} before {} bytes are held'.format(fix, size))
+        log_heap('fix={} before {} bytes are held, longest to be {}'.format(
+            fix, size, longest or 'as it is'))
         flush()
         # Small pieces in a chain, so that they go into the gaps and need no long block.
         while size > 0:
             _held = (_held, bytearray(64))
             size -= 96
+        if longest:
+            split_memory(longest)
+            log_heap('split, with every policy')
+        # Last, so that the memory is the same up to here with and without the fix.
+        if fix:
+            psbt.policies = None
         log_heap('fix={} with them held'.format(fix))
         flush()
     except Exception as e:
         log('HOLD', repr(e))
 
 
+def split_memory(longest):
+    # Fill every long free piece with lists, then clear them. A list shrinks where it is, to 16
+    # bytes, so that the piece ends up in shorter ones and nearly all of it is free again. The
+    # shorter lists go into what the long ones leave at the end of a piece.
+    global _held
+    piece = longest * 4 // 5
+    lists = None
+    for size in (piece + 16, piece // 2, piece // 4):
+        try:
+            while True:
+                lists = (lists, [None] * (size // 4))
+        except MemoryError:
+            pass
+    each = lists
+    while each:
+        each[1].clear()
+        each = each[0]
+    _held = (_held, lists)
+
+
 def log_heap(kind):
     # Free memory after a collection, and the largest block that can still be allocated.
+    global _last_free, _last_longest
     try:
         import gc
         gc.collect()
@@ -188,6 +224,8 @@ def log_heap(kind):
                 high = size
         block = None
         gc.collect()
+        _last_free = free
+        _last_longest = low
         log('HEAP', '{} free={} largest={}'.format(kind, free, low))
     except Exception as e:
         log('HEAP', '{} {}'.format(kind, repr(e)))
@@ -264,6 +302,12 @@ def result_of(page, result):
     if 'FilePicker' in type(page).__name__ and isinstance(result, (tuple, list)) and result:
         return 'file ' + _clean(str(result[0]))
     return '<' + type(result).__name__ + '>'
+
+
+def page_ended(page):
+    # With a hold: what is left while the page is still on the screen.
+    if _held is not None:
+        log_heap('at the end of this page')
 
 
 def flow_started(flow):

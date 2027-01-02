@@ -164,6 +164,7 @@ class Page(View):
                 if qalog.has_circle(self):
                     qalog.end_circle(self)
                 qalog.log('KEY', '{} -> {}'.format(type(self).__name__, qalog.result_of(self, result.value)))
+                qalog.page_ended(self)
                 if self.qa_text or type(self).__name__ == 'FilePickerPage':
                     qalog.flush()
                 return result.value
