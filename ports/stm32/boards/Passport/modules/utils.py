@@ -225,6 +225,22 @@ async def save_error_log_to_microsd_task(msg, filename):
         await sleep_ms(100)
 
 
+def fatal_error_text(exc):
+    import sys
+    import uio
+
+    try:
+        trace = uio.StringIO()
+        sys.print_exception(exc, trace)
+        return trace.getvalue()
+    except MemoryError:
+        # The traceback needs a free block as long as itself, and after a long session there
+        # may be none. Without a text the error wasn't shown at all, and the menu came back.
+        trace = None
+        return 'Passport ran out of memory. Restart Passport and try again.\n\n{}: {}'.format(
+            type(exc).__name__, exc)
+
+
 def handle_fatal_error(exc):
     import common
     from styles.colors import BLACK
@@ -255,11 +271,7 @@ def handle_fatal_error(exc):
         print("Exception:")
         # show stacktrace for debug photos
         try:
-            import uio
-            tmp = uio.StringIO()
-            sys.print_exception(exc, tmp)
-            msg = tmp.getvalue()
-            del tmp
+            msg = fatal_error_text(exc)
             print('===============================================================')
             print(msg)
             print('===============================================================')
